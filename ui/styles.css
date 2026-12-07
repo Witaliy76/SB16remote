@@ -1,0 +1,909 @@
+:root {
+  color-scheme: dark;
+  --bg: #121417;
+  --panel: #1a1e24;
+  --panel-2: #222831;
+  --border: #2c3340;
+  --text: #e8eaed;
+  --muted: #8b93a7;
+  --green: #3ddc84;
+  --green-dim: #1f6b45;
+  --red: #e74c3c;
+  --yellow: #f0b429;
+  --demo: #f59e0b;
+  --cyan: #5ec8ff;
+  --font: "Segoe UI", "Candara", "Trebuchet MS", sans-serif;
+  --mono: "Cascadia Mono", "Consolas", monospace;
+  --seg: repeating-linear-gradient(
+    to top,
+    #1c2430 0 3px,
+    transparent 3px 5px
+  );
+  --seg-mask: repeating-linear-gradient(
+    to top,
+    #000 0 3px,
+    transparent 3px 5px
+  );
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  background: var(--bg); color: var(--text);
+  font-family: var(--font); font-size: 12px;
+  user-select: none;
+  color-scheme: dark;
+}
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0,0,0,0); border: 0;
+}
+.hidden { display: none !important; }
+
+#app {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  height: 100vh;
+  max-height: 100vh;
+  overflow: hidden;
+}
+
+/* ---------- Top bar ---------- */
+.topbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+  padding: 5px 8px; min-height: 36px;
+  background: linear-gradient(180deg, #1c2129, #15191f);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+.tb-sep {
+  width: 1px; height: 20px; background: #3a4252; flex: 0 0 auto;
+  opacity: 0.85;
+}
+.brand { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; min-width: 0; }
+.brand-mark {
+  width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0;
+  background: linear-gradient(135deg, var(--green), #0ea5e9);
+}
+.brand-name { font-weight: 700; font-size: 13px; white-space: nowrap; }
+.demo-badge {
+  background: var(--demo); color: #111; font-weight: 800;
+  padding: 1px 5px; border-radius: 3px; font-size: 9px; white-space: nowrap;
+}
+
+.port-block { display: flex; gap: 3px; align-items: center; flex: 0 0 auto; }
+/* Wide enough for "Авто (303A:1001)" / "Авто (DEMO)" / "COM199 ★" without ellipsis */
+.port-block select {
+  width: 172px; min-width: 172px; max-width: 172px;
+  font-size: 12px; white-space: nowrap;
+  overflow: hidden; text-overflow: clip;
+}
+select, .btn, button {
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 5px;
+  padding: 3px 7px; cursor: pointer; color-scheme: dark;
+}
+.btn.ghost { padding: 3px 5px; }
+.btn.bypass,
+.btn.bypass.unknown {
+  background: #1a1f28; border-color: var(--border); color: var(--muted); font-weight: 600;
+  flex: 0 0 auto; white-space: nowrap; padding: 4px 10px;
+}
+.btn.preset {
+  min-width: 44px; padding: 3px 6px;
+  background: #1a1f28; border-color: var(--border); color: var(--muted);
+}
+.presets { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; white-space: nowrap; }
+
+.conn {
+  display: flex; align-items: center; gap: 5px; flex: 0 0 auto;
+  padding: 2px 8px; border-radius: 999px; background: #1a2220;
+  border: 1px solid var(--border); white-space: nowrap;
+  max-width: 100%;
+}
+#connLabel { flex: 0 0 auto; }
+.conn .dot { width: 8px; height: 8px; border-radius: 50%; background: #666; flex-shrink: 0; }
+.conn.online .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.conn.waiting .dot { background: #f0b429; }
+.conn.no-reply .dot { background: #f97316; }
+.conn.offline .dot { background: #888; }
+.conn .fw { color: var(--muted); font-size: 10px; }
+.badge {
+  padding: 2px 7px; border-radius: 5px; background: var(--panel-2);
+  border: 1px solid var(--border); color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 0 auto;
+}
+/* Format must stay fully readable — no ellipsis clipping of required text */
+.badge.fmt { flex: 0 0 auto; }
+
+/* ---------- Strips ---------- */
+.strips {
+  display: grid;
+  /* Keep limiter/multiband wide enough for title+CPU+toggle+gear */
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(128px, 1fr) minmax(112px, 0.95fr) minmax(0, 1.2fr);
+  gap: 4px; padding: 4px 6px;
+  overflow: hidden;
+  min-height: 0;
+  background:
+    radial-gradient(ellipse at top, #1a2330 0%, transparent 55%),
+    var(--bg);
+}
+.strip {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 5px;
+  display: flex; flex-direction: column; gap: 3px;
+  min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: hidden;
+}
+/* Output strip: let edge meter labels (0 / -48) paint fully */
+.strip-out {
+  overflow-y: visible;
+}
+.strip-h {
+  display: grid;
+  /* Title takes what it needs and is never ellipsised in a model column; the
+   * read-only marker is a small chip that may drop to the body instead. */
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px; align-items: center;
+  flex: 0 0 auto;
+}
+.strip-h h2 {
+  margin: 0; font-size: 12px; font-weight: 650; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+/* A model column title is a name from the local table, not a layout filler:
+ * truncating "Мультибенд" to "Мультибе…" is a defect, so it never ellipsises and
+ * the header gives it the room it needs. */
+.strip.strip-model .strip-h {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.strip.strip-model .strip-h h2 {
+  overflow: visible; text-overflow: clip; min-width: 0;
+}
+.strip-sep {
+  height: 1px; background: var(--border); margin: 0; flex: 0 0 auto;
+}
+.need {
+  font-size: 9px; color: var(--demo); letter-spacing: 0.02em;
+  line-height: 1.15; flex: 0 0 auto;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cpu-badge {
+  color: var(--muted); font-size: 9px;
+  padding: 1px 4px; border-radius: 3px;
+  border: 1px solid var(--border); background: #161b22;
+  font-variant-numeric: tabular-nums; flex: 0 0 auto;
+}
+.gear {
+  padding: 0 4px; opacity: 0.55; font-size: 11px; flex: 0 0 auto;
+  line-height: 1.2;
+}
+.tog { flex: 0 0 auto; }
+.tog input { display: none; }
+.tog span {
+  display: inline-block; width: 24px; height: 13px; border-radius: 999px;
+  background: #2a3140; border: 1px solid var(--border); position: relative; vertical-align: middle;
+  box-sizing: border-box;
+}
+.tog span::after {
+  content: ""; position: absolute; top: 1px; left: 6px;
+  width: 9px; height: 9px; border-radius: 50%; background: #6a7388;
+}
+/* Unknown/placeholder toggles: mid knob, grey — not "off" and not "on". */
+.tog.unknown span {
+  background: #242a34; border-color: #3a4250;
+}
+.tog.unknown span::after {
+  left: 6px; background: #7a8496;
+}
+.disabled-block { opacity: 0.72; }
+.disabled-block input, .disabled-block button, .disabled-block select {
+  cursor: not-allowed;
+}
+
+.chip-row {
+  display: flex; gap: 4px; flex-wrap: nowrap; align-items: center;
+  flex: 0 0 auto; min-width: 0; overflow: hidden;
+}
+.chip {
+  font-size: 10px; padding: 1px 6px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--muted); background: #161b22;
+  white-space: nowrap; flex: 0 0 auto;
+}
+.chip.unknown {
+  color: #8b93a3; border-color: #3a4250; background: #1a1f28;
+}
+.chip.ok { color: var(--green); border-color: #2a5a40; background: #14241c; }
+/* Linked | M-S — one segmented control, single line (mockup) */
+.chip-seg {
+  display: inline-flex; flex-wrap: nowrap; align-items: stretch;
+  border-radius: 999px; border: 1px solid var(--border); overflow: hidden;
+  flex: 0 0 auto;
+}
+.chip-seg .chip {
+  border: 0; border-radius: 0; border-right: 1px solid var(--border);
+  padding: 1px 5px;
+}
+.chip-seg .chip:last-child { border-right: 0; }
+.chip-btn {
+  font-size: 10px; padding: 2px 5px; border-radius: 4px; white-space: nowrap;
+  color: var(--muted); border-color: var(--border); background: #1a1f28;
+}
+.chip-btn.unknown {
+  color: #8b93a3; border-color: #3a4250; background: #1a1f28;
+}
+.chip-btn.on { border-color: #2f6b4a; color: #9fe7bc; }
+
+.m-read {
+  text-align: center; font-size: 11px; color: var(--muted);
+  font-variant-numeric: tabular-nums; min-height: 14px;
+}
+.m-lab { text-align: center; font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+.m-scale.abs {
+  position: relative; min-width: 22px; font-size: 9px; color: var(--muted);
+  /* Match sibling bar content box (1px border). */
+  margin: 1px 0; align-self: stretch;
+}
+.m-scale.abs span {
+  position: absolute; right: 2px; transform: translateY(-50%); line-height: 1;
+}
+
+/* Segmented empty bar (inactive GR) */
+.seg-bar {
+  width: 22px; border-radius: 3px; border: 1px solid #3a3220;
+  background: var(--seg), #12160c;
+  min-height: 0; flex: 1; align-self: stretch;
+}
+.seg-bar.empty { opacity: 0.85; }
+
+.hslider {
+  display: grid;
+  grid-template-columns: auto minmax(70px, 1fr) auto;
+  gap: 4px; align-items: center;
+  color: var(--muted); font-size: 9px; flex: 0 0 auto;
+  min-width: 0;
+}
+.hslider .hl { white-space: nowrap; }
+.hslider input[type="range"] {
+  width: 100%; min-width: 70px; accent-color: #4ade80;
+}
+.hslider .hv {
+  text-align: right; font-variant-numeric: tabular-nums; color: var(--muted);
+  min-width: 1.5em;
+}
+
+/* ---------- EQ ---------- */
+.eq-btns {
+  display: flex; gap: 4px; flex-wrap: nowrap; flex: 0 0 auto;
+}
+.eq-curve {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  grid-template-rows: 1fr 12px;
+  flex: 1.1 1 0; min-height: 48px; gap: 1px 2px;
+}
+.eq-y {
+  grid-row: 1; display: flex; flex-direction: column; justify-content: space-between;
+  font-size: 9px; color: var(--muted); text-align: right; padding-right: 2px;
+}
+.eq-plot {
+  grid-row: 1; border-radius: 4px; border: 1px solid #2a3548;
+  position: relative; overflow: hidden;
+  background:
+    linear-gradient(180deg,
+      transparent 0, transparent calc(50% - 0.5px),
+      #3a4558 calc(50% - 0.5px), #3a4558 calc(50% + 0.5px),
+      transparent calc(50% + 0.5px)),
+    repeating-linear-gradient(180deg, transparent 0, transparent calc(25% - 1px), #243044 calc(25% - 1px), #243044 25%),
+    #151a22;
+}
+.eq-plot::before {
+  /* vertical log-ish grid (visual only) */
+  content: ""; position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, transparent 0, transparent calc(23.3% - 0.5px), #243044 calc(23.3% - 0.5px), #243044 calc(23.3% + 0.5px), transparent calc(23.3% + 0.5px)),
+    linear-gradient(90deg, transparent 0, transparent calc(46.7% - 0.5px), #243044 calc(46.7% - 0.5px), #243044 calc(46.7% + 0.5px), transparent calc(46.7% + 0.5px)),
+    linear-gradient(90deg, transparent 0, transparent calc(56.7% - 0.5px), #243044 calc(56.7% - 0.5px), #243044 calc(56.7% + 0.5px), transparent calc(56.7% + 0.5px)),
+    linear-gradient(90deg, transparent 0, transparent calc(80% - 0.5px), #243044 calc(80% - 0.5px), #243044 calc(80% + 0.5px), transparent calc(80% + 0.5px));
+  pointer-events: none;
+}
+.eq-x {
+  grid-column: 2; position: relative; height: 14px;
+  font-size: 9px; color: var(--muted);
+}
+.eq-x span {
+  position: absolute; transform: translateX(-50%);
+  top: 0;
+}
+.eq-x span:first-child { transform: translateX(0); }
+.eq-x span:last-child { transform: translateX(-100%); }
+
+.eq-faders {
+  display: flex; gap: 2px; justify-content: space-between; align-items: stretch;
+  flex: 1.2 1 0; min-height: 56px; padding-top: 1px;
+}
+.eq-fader {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  flex: 1; min-width: 0; min-height: 0;
+}
+.eq-fader .f-lab { font-size: 9px; color: var(--muted); }
+.eq-fader .f-val { font-size: 9px; color: var(--muted); }
+.eq-fader .f-track {
+  position: relative; flex: 1; width: 10px; min-height: 28px;
+  border-radius: 3px; background: #2a3140; border: 1px solid #3a4254;
+}
+.eq-fader .f-zero {
+  position: absolute; left: 1px; right: 1px; top: 50%; height: 1px;
+  background: #6a7388; transform: translateY(-50%);
+}
+
+/* ---------- AGC2 ---------- */
+.agc-meters {
+  display: flex; gap: 10px; justify-content: space-around;
+  flex: 1 1 0; min-height: 0; align-items: stretch;
+}
+.agc-col {
+  display: flex; flex-direction: column; align-items: center;
+  flex: 1; min-height: 0; min-width: 0;
+}
+.agc-body {
+  display: flex; gap: 3px; align-items: stretch; flex: 1; min-height: 0; width: 100%;
+  justify-content: center;
+}
+.bidir-bar {
+  width: 26px; flex: 1; align-self: stretch; min-height: 0;
+  border-radius: 3px; border: 1px solid #2a3a30;
+  background: #121a16; position: relative;
+}
+.bidir-bar .zero-line {
+  position: absolute; left: 2px; right: 2px; top: 50%; height: 1px;
+  background: #4a5a50; transform: translateY(-50%);
+}
+
+/* ---------- Multiband ---------- */
+.mb-meters {
+  display: flex; gap: 6px; justify-content: space-around;
+  flex: 1 1 0; min-height: 0; align-items: stretch;
+}
+.gr-col {
+  display: flex; flex-direction: column; align-items: center;
+  flex: 1; min-height: 0; min-width: 0;
+}
+.gr-body {
+  display: flex; gap: 2px; align-items: stretch; flex: 1; min-height: 0;
+  justify-content: center; width: 100%;
+}
+.gr-body .seg-bar { width: 20px; }
+
+/* ---------- Limiter ---------- */
+.lim-readout {
+  font-size: 16px; font-weight: 700; text-align: center; color: var(--muted);
+  flex: 0 0 auto; letter-spacing: 0.02em;
+}
+.lim-meter {
+  display: flex; justify-content: center; gap: 4px; align-items: stretch;
+  flex: 1 1 0; min-height: 0;
+}
+.lim-meter .lim-scale { min-width: 22px; }
+.lim-meter .lim-bar { width: 30px; flex: 0 0 30px; }
+.clip-box {
+  text-align: center; padding: 5px; border-radius: 5px;
+  border: 1px solid var(--border); color: var(--muted); font-size: 11px;
+  flex: 0 0 auto; background: #141820;
+}
+
+/* ---------- Output ---------- */
+.out-main {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  flex: 1 1 0; min-height: 0; align-items: stretch;
+}
+.out-meters {
+  display: flex; flex-direction: column; gap: 2px;
+  min-height: 0; align-items: stretch; min-width: 0;
+}
+.out-meters .meter-caps {
+  display: grid; grid-template-columns: 28px 1fr 1fr; gap: 6px;
+  color: var(--muted); font-size: 10px; text-align: center; flex: 0 0 auto;
+}
+.out-meters .meter-track {
+  display: grid; grid-template-columns: 26px 1fr 1fr; gap: 4px;
+  flex: 1 1 auto; min-height: 48px; align-items: stretch;
+}
+.out-meters .scale {
+  position: relative; font-size: 9px; color: var(--muted);
+  /* Match .bars content box: 1px border top/bottom. */
+  margin: 1px 0; min-height: 0;
+  /* Allow half-height of edge labels (0 / -48); do not clip them. */
+  overflow: visible;
+}
+.out-meters .scale span {
+  position: absolute; right: 2px; transform: translateY(-50%);
+  line-height: 1; font-size: 9px; white-space: nowrap;
+}
+.out-meters .bars {
+  position: relative; justify-self: center; width: 26px; border-radius: 3px;
+  background: #0a0e14; border: 1px solid #2a3140; overflow: hidden; min-height: 0;
+}
+.out-meters .seg-dim {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: var(--seg);
+  opacity: 0.55;
+}
+/*
+ * Full-height fill; --fill is height% from bottom.
+ * Colour stops at mockup marks: red above -9, yellow -9..-15, green below -15.
+ * n=11 → -9 at 3/11, -15 at 5/11 from the top.
+ */
+.out-meters .peak, .out-meters .rms {
+  position: absolute; left: 2px; right: 2px; top: 0; bottom: 0;
+  border-radius: 2px; z-index: 2;
+  clip-path: inset(calc(100% - var(--fill, 0%)) 0 0 0);
+  -webkit-mask-image: var(--seg-mask);
+  mask-image: var(--seg-mask);
+}
+.out-meters .peak {
+  background: linear-gradient(
+    180deg,
+    #ef4444 0%,
+    #ef4444 calc(100% * 3 / 11),
+    #f59e0b calc(100% * 3 / 11),
+    #f59e0b calc(100% * 5 / 11),
+    #22c55e calc(100% * 5 / 11),
+    #22c55e 100%
+  );
+}
+.out-meters .rms {
+  left: 7px; right: 7px; z-index: 3;
+  background: rgba(255, 255, 255, 0.4);
+}
+
+.vol-block {
+  display: flex; flex-direction: column; gap: 4px;
+  align-items: center; min-height: 0;
+}
+.vol-block.vol-locked { opacity: 0.72; }
+.vol-readout {
+  font-size: 14px; font-weight: 700; color: var(--muted); text-align: center;
+  flex: 0 0 auto; min-width: 56px;
+}
+.vol-hint {
+  display: none; font-size: 9px; color: var(--muted); text-align: center;
+  line-height: 1.2; max-width: 7.5em; flex: 0 0 auto;
+}
+.vol-block.vol-locked .vol-hint { display: block; }
+.vol-btns .mute.on {
+  border-color: #6b2222; background: #3a1515; color: #ffb4b4;
+}
+.vol-row {
+  display: flex; gap: 6px; align-items: stretch; justify-content: center;
+  flex: 1 1 auto; min-height: 0;
+}
+.vol-fader {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 18px; height: 100%; min-height: 48px;
+  accent-color: #4ade80;
+}
+.vol-btns {
+  display: flex; flex-direction: column; gap: 3px; justify-content: center;
+}
+.vol-btns button { padding: 2px 6px; font-size: 10px; }
+.vol-btns .mute {
+  color: #fca5a5; border-color: #6b3030; margin-top: 4px;
+}
+
+.bal-row { margin-top: 2px; }
+.out-foot {
+  display: grid; grid-template-columns: 1fr auto; gap: 8px;
+  align-items: end; flex: 0 0 auto;
+}
+.out-toggles {
+  display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 10px;
+}
+.out-toggles .sw {
+  display: flex; align-items: center; gap: 6px;
+}
+.out-toggles .sw input { display: none; }
+.out-toggles .sw > span {
+  display: inline-block; width: 26px; height: 14px; border-radius: 999px;
+  background: #2a3140; position: relative; flex-shrink: 0;
+  border: 1px solid var(--border);
+}
+.out-toggles .sw > span::after {
+  /* Mid position = unknown (not off-left / on-right). */
+  content: ""; position: absolute; top: 1px; left: 7px;
+  width: 10px; height: 10px; border-radius: 50%; background: #7a8496;
+}
+.lufs-box {
+  border: 1px solid var(--border); border-radius: 5px;
+  background: #0c1016; padding: 4px 8px; min-width: 52px;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+}
+.lufs-lab { font-size: 9px; color: var(--muted); letter-spacing: 0.06em; }
+.lufs-val {
+  font-size: 14px; font-weight: 700; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Demo / log ---------- */
+.demo-panel {
+  margin: 0 6px 3px; padding: 3px 6px;
+  border: 1px dashed var(--demo); border-radius: 5px;
+  background: #1a160e;
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+  overflow: hidden; max-height: 30px;
+}
+.demo-title {
+  color: var(--demo); font-size: 9px; font-weight: 700; white-space: nowrap; flex: 0 0 auto;
+}
+.demo-grid {
+  display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; min-width: 0; overflow: hidden;
+}
+.demo-grid label { white-space: nowrap; font-size: 9px; }
+.demo-grid button {
+  border-color: #6b5420; background: #2a220f; padding: 1px 5px; font-size: 9px; white-space: nowrap;
+}
+
+.log-drawer {
+  position: relative;
+  border-top: 1px solid var(--border); background: #0f1217; overflow: hidden;
+  flex: 0 0 auto;
+  display: flex; flex-direction: column;
+  min-height: 28px;
+}
+.log-drawer:not(.collapsed) {
+  height: var(--log-h, 220px);
+  /* Hard cap leaves room for strips + volume at min window (~700px). */
+  max-height: min(40vh, calc(100vh - 360px));
+}
+.log-resize {
+  display: none;
+  height: 5px; cursor: ns-resize; background: transparent;
+  flex: 0 0 auto;
+}
+.log-drawer:not(.collapsed) .log-resize { display: block; }
+.log-resize:hover { background: #2a3140; }
+.log-bar {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  flex: 0 0 auto; padding: 0 4px 0 0;
+}
+.drawer-toggle {
+  flex: 0 0 auto; text-align: left; background: transparent; border: 0;
+  color: var(--muted); padding: 4px 8px; border-radius: 0; font-size: 11px;
+  white-space: nowrap;
+}
+.log-preview {
+  flex: 1 1 auto; min-width: 0;
+  font-family: var(--mono); font-size: 11px; color: #8b93a3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.log-tools {
+  display: none; flex-wrap: wrap; gap: 6px; align-items: center;
+  padding: 2px 8px 4px; flex: 0 0 auto;
+  font-size: 11px; color: var(--muted);
+  border-top: 1px solid #1a1f28;
+}
+.log-drawer:not(.collapsed) .log-tools { display: flex; }
+.log-tool { display: inline-flex; align-items: center; gap: 4px; }
+.log-tool select, .log-tool input {
+  font-size: 11px; padding: 2px 5px; max-width: 12em;
+}
+.log-search { flex: 1 1 10em; min-width: 8em; }
+.log-search input { flex: 1 1 auto; min-width: 0; width: 100%; }
+.log-paused-count {
+  font-size: 11px; color: #f0b429; white-space: nowrap;
+}
+.log-evicted {
+  font-size: 11px; color: var(--muted); white-space: nowrap;
+}
+.log-body {
+  display: none; flex: 1 1 auto; min-height: 0;
+  overflow: auto; padding: 0 8px 6px;
+  font-family: var(--mono); font-size: 11px; color: #9aa4b8;
+  color-scheme: dark; line-height: 1.35;
+}
+.log-drawer:not(.collapsed) .log-body { display: block; }
+.log-drawer.collapsed .log-preview { display: block; }
+/* Layout containment keeps long buffers cheap to append/scroll. */
+.log-line {
+  white-space: pre-wrap; word-break: break-word;
+  contain: layout style;
+}
+.log-line.hidden { display: none; }
+.log-line .lvl-EVENT { color: #7dd3fc; }
+.log-line .lvl-ERROR, .log-line .lvl-WARN { color: #fca5a5; }
+.log-line .lvl-OK { color: var(--green); }
+/* Source tag [UART] for engineering-console lines (read-only port). */
+.log-line .src-tag {
+  color: #c4a2ff; font-weight: 700;
+}
+.log-line.uart-line { color: #b9c6e0; }
+
+/* Console selector lives in the expanded drawer header. */
+.log-cons-block {
+  display: inline-flex; align-items: center; gap: 5px; flex-wrap: nowrap;
+  padding-left: 6px; margin-left: 2px; border-left: 1px solid #1a1f28;
+}
+.log-cons-status {
+  font-size: 11px; color: var(--muted); white-space: nowrap; max-width: 22em;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.log-cons-status.busy { color: #f0b429; }
+.log-cons-status.open { color: var(--green, #6ee7a8); }
+.log-cons-status.reconnect { color: #f0b429; }
+.log-cons-block .btn { padding: 2px 7px; font-size: 11px; }
+
+/* Confirmation overlay — shown before every user-started console connect. */
+.modal-overlay {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(6, 8, 11, 0.62);
+}
+.modal-overlay.hidden { display: none; }
+.modal-box {
+  min-width: 320px; max-width: min(520px, 88vw);
+  padding: 16px 18px 12px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: #171b21; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+.modal-text {
+  margin: 0 0 14px; font-size: 13px; line-height: 1.45; color: #dfe5ef;
+}
+.modal-actions {
+  display: flex; justify-content: flex-end; gap: 8px;
+}
+.modal-actions .btn { padding: 4px 14px; font-size: 12px; }
+
+/*
+ * Compact only near real CSS minimum (~806 on this machine).
+ * Default CSS viewport is ~1058 — must keep brand, fw, seps and full port label.
+ */
+@media (max-width: 860px) {
+  /* Drop only what is needed to keep port label + required chrome readable */
+  .tb-sep { display: none; }
+  .topbar { gap: 4px; padding: 4px 5px; }
+  .btn.preset { min-width: 0; padding: 3px 5px; font-size: 9px; }
+  .btn.bypass { padding: 3px 7px; font-size: 11px; }
+  .presets, .conn, .badge, .btn.bypass, .port-block, .brand { flex-shrink: 0; }
+  /* Keep select wide enough for "Авто (303A:1001)" */
+  .strips {
+    gap: 3px; padding: 3px 4px;
+    /* Мультибенд full title; lim/out keep usable mins */
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.88fr) minmax(130px, 1.05fr) minmax(110px, 0.92fr) minmax(0, 1.18fr);
+  }
+  .strip-mb .strip-h h2 { overflow: visible; text-overflow: clip; }
+  .strip { padding: 3px 4px; gap: 2px; }
+  .strip-h h2 { font-size: 11px; }
+  .cpu-badge { font-size: 9px; padding: 0 3px; }
+  .hslider { font-size: 9px; }
+  .eq-btns .chip-btn { font-size: 9px; padding: 2px 4px; }
+  .chip, .chip-seg .chip { font-size: 9px; }
+  .demo-title { display: none; }
+  .out-main { gap: 5px; }
+  .vol-readout { min-width: 48px; font-size: 13px; }
+  .out-toggles { font-size: 9px; gap: 3px; }
+}
+
+@media (max-width: 820px) {
+  /* Last resort at measured min (~806): hide brand text and fw only */
+  .brand-name { display: none; }
+  .conn .fw { display: none; }
+  .seg-bar { width: 16px; }
+  .gr-body .seg-bar { width: 14px; }
+  .bidir-bar { width: 18px; }
+  .lim-meter .lim-bar { width: 22px; flex-basis: 22px; }
+  .out-meters .bars { width: 18px; }
+  .out-meters .meter-caps,
+  .out-meters .meter-track { grid-template-columns: 24px 1fr 1fr; gap: 2px; }
+  .out-meters .scale { overflow: visible; }
+  .vol-btns .mute { font-size: 9px; padding: 2px 4px; }
+  .vol-hint { max-width: 6.5em; }
+}
+
+@media (max-height: 560px) {
+  .eq-curve { min-height: 36px; }
+  .eq-faders { min-height: 40px; }
+  .out-meters .meter-track { min-height: 36px; }
+  .vol-fader { min-height: 36px; }
+  .demo-panel { max-height: 26px; }
+}
+
+
+/* ---------- Columns built from the v0.1 model (step 2-2) ----------
+ *
+ * Everything here is read-only: the step has no SET_PARAM, so a control shows a
+ * value but never accepts one. The look follows the step-4a neutral palette �
+ * same borders, same muted text � so a populated column and an "unknown" column
+ * are clearly the same product, only one of them knows something.
+ */
+
+.strip.strip-model { gap: 2px; }
+
+/*
+ * The Output column in a model has TWO zones:
+ *
+ *   .out-fixed  - meters, volume fader, balance, LUFS: the step-4a block. It
+ *                 keeps the step-4a geometry and grows with the window.
+ *   .plist      - the model's parameters, in their own scroll area below.
+ *
+ * The block keeps a floor big enough for meters + fader + balance (the fader was
+ * 36 px at the minimum window in step 4a, so ~68 px here is comfortable), and the
+ * list is capped and shrinks first, scrolling inside itself. Without the floor
+ * the balance slider used to ride up over the fader; without the cap a
+ * 30-parameter slot squeezed the meters to zero.
+ */
+.strip-out.strip-model {
+  gap: 2px;
+  overflow: hidden;
+}
+.strip-out.strip-model .out-fixed {
+  display: flex; flex-direction: column; gap: 2px;
+  flex: 1 1 auto;
+  /* Floor: meters + fader + balance. At the 806x493 minimum with the drawer
+   * open the column is only ~322 px tall, so the floor has to be modest; the
+   * fader still ends up 92 px, twice its step-4a 36 px. */
+  min-height: 158px;
+  max-height: 100%;
+}
+.strip-out.strip-model .out-main {
+  flex: 1 1 auto;
+  min-height: 130px;
+}
+.strip-out.strip-model .vol-row {
+  flex: 1 1 auto;
+  min-height: 60px;
+}
+.strip-out.strip-model .plist {
+  /* Shrinks first, never grows past its cap, and scrolls inside itself. */
+  flex: 0 1 auto;
+  min-height: 34px;
+  max-height: 108px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+  padding-top: 2px;
+}
+
+/* Model columns are five equal tracks: the step-4a ratios were tuned for the
+ * bespoke widgets (meters, curve), which a model column does not have. */
+.strips.from-model-columns {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+/* Same override at the narrow breakpoint, where .strips is redefined. */
+@media (max-width: 1100px) {
+  .strips.from-model-columns {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* Per-column control that reveals the ADVANCED parameters (D-066/D-082). */
+.adv-toggle {
+  display: flex; align-items: center; gap: 3px;
+  font-size: 9px; color: var(--muted); background: none; border: 0;
+  padding: 1px 0; cursor: pointer; text-align: left;
+  flex: 0 0 auto; min-width: 0;
+}
+.adv-toggle:hover { color: var(--text); }
+.adv-toggle:focus-visible { outline: 1px solid var(--cyan); outline-offset: 1px; }
+.adv-toggle .adv-chev { font-size: 9px; line-height: 1; }
+.adv-toggle[aria-expanded="true"] .adv-chev { transform: rotate(90deg); }
+.adv-toggle .adv-count {
+  margin-left: auto; font-variant-numeric: tabular-nums;
+  color: var(--muted); opacity: 0.8;
+}
+
+/* Scrollable parameter list: a column can hold 41 parameters. */
+.plist {
+  display: flex; flex-direction: column; gap: 2px;
+  min-height: 0; flex: 1 1 auto; overflow-y: auto; overflow-x: hidden;
+  padding-right: 1px;
+  scrollbar-width: thin;
+  scrollbar-color: #39424f transparent;
+}
+.plist::-webkit-scrollbar { width: 5px; }
+.plist::-webkit-scrollbar-thumb { background: #39424f; border-radius: 3px; }
+
+.prow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "lab lab lab" "ctl ctl val";
+  gap: 1px 4px; align-items: center;
+  padding: 1px 0; min-width: 0;
+}
+.prow.hidden { display: none; }
+
+.prow .plab {
+  grid-area: lab;
+  font-size: 9px; color: var(--muted); line-height: 1.15;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  min-width: 0;
+}
+/* An id used instead of a label: monospace and dimmer, so a missing translation
+ * is visible at a glance without looking broken. */
+.prow .plab.no-label { font-family: var(--mono); opacity: 0.85; }
+.prow .plab.adv-mark::after {
+  content: " �"; color: var(--muted); opacity: 0.6;
+}
+
+.prow .pctl { grid-area: ctl; min-width: 0; }
+
+/* Read-only slider: the thumb sits at the real value, the value text stays
+ * readable, and the control is clearly not operable. Dimming is what makes
+ * read-only visible — a label alone is not enough. */
+.prow input[type="range"] {
+  width: 100%; min-width: 40px; height: 12px; margin: 0;
+  accent-color: #4ade80;
+  cursor: not-allowed;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.prow input[type="range"]:disabled { opacity: 0.55; }
+.prow input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
+.prow input[type="range"]:disabled::-webkit-slider-runnable-track {
+  filter: saturate(0.35) brightness(0.82);
+}
+
+.prow .pval {
+  grid-area: val;
+  font-size: 10px; color: var(--text);
+  font-variant-numeric: tabular-nums; text-align: right;
+  white-space: nowrap; min-width: 2.2em;
+  /* The value is the readable part of a read-only control: never dimmed. */
+  opacity: 1;
+}
+.prow .pval .punit { color: var(--muted); font-size: 9px; margin-left: 2px; }
+
+/* BOOL / ENUM chips: same shapes as step 4a, with a known value. Read-only is
+ * shown as a dimmed, inert chip — NOT the neutral "unknown" look, because these
+ * values are known. */
+.prow .pchip {
+  display: inline-block; font-size: 9px; padding: 0 5px; border-radius: 999px;
+  border: 1px solid #3a4250; background: #1a1f28; color: var(--muted);
+  white-space: nowrap; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis;
+  cursor: not-allowed; user-select: none;
+  opacity: 0.62;
+}
+.prow .pchip.on { color: var(--green); border-color: #2a5a40; background: #14241c; }
+.prow .pchip.off { color: #8b93a3; }
+.prow .pchip.enum { color: var(--text); }
+
+/* A parameter that is in the model but has no value or no label: neutral, not
+ * red � it is "unknown", the same meaning as in step 4a. */
+.prow.unknown .plab,
+.prow.unknown .pval,
+.prow.unknown .pchip { color: #8b93a3; }
+.prow.unknown .pchip { border-color: #3a4250; background: #1a1f28; }
+
+/* A generic column: a block type this pult version has no design for yet. */
+.strip.generic .strip-h h2 { font-style: italic; }
+.strip.generic .gen-note {
+  font-size: 9px; color: var(--muted); flex: 0 0 auto;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Model status chip in the top bar. The full sentence lives in the tooltip; the
+ * visible text is short enough for the 806 px window, where the long
+ * "модель v1 · 134 парам. · layout_fp 0x..." used to overflow the window.
+ *
+ * No max-width: a cap here clipped the text INSIDE the chip ("модель v1 · 13…")
+ * even when the bar had room. The chip shrinks only when the bar really runs out,
+ * and min-width: 0 lets flex do that. */
+.model-note {
+  font-size: 9px; color: var(--muted); flex: 0 1 auto; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: #161b22; padding: 1px 6px;
+  font-variant-numeric: tabular-nums; cursor: help;
+}
+.model-note .mn-fp { color: var(--cyan); }
+
+@media (max-width: 900px) {
+  /* Never below 9 px: the layout check rejects smaller text, and 9 px is the
+   * floor legibility in this UI. Narrow columns ellipsise instead. */
+  .prow .plab { font-size: 9px; }
+  .prow .pval { font-size: 9px; }
+}

@@ -1,0 +1,129 @@
+"""SB16 Pult desktop entry (pywebview + local UI)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import tkinter as tk
+from tkinter import messagebox
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from bridge import PultBridge  # noqa: E402
+from webview2_check import detect_webview2_runtime, missing_runtime_message, WEBVIEW2_DOWNLOAD_URL  # noqa: E402
+from window_geom import (  # noqa: E402
+    PREFERRED_MIN_SIZE,
+    PREFERRED_SIZE,
+    fit_window_to_work_area,
+    work_area_from_webview_screen,
+)
+
+
+def _show_missing_webview2() -> None:
+    root = tk.Tk()
+    root.withdraw()
+    messagebox.showerror(
+        "SB16 Пульт — нет WebView2",
+        missing_runtime_message(),
+    )
+    root.destroy()
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="SB16 Пульт")
+    p.add_argument(
+        "--demo",
+        action="store_true",
+        help="In-process fake module (no real serial port)",
+    )
+    p.add_argument(
+        "--volume-on-subscribe",
+        action="store_true",
+        help="Demo only: emit DSP_VOLUME after accepted DSP_SUBSCRIBE (planned SB change)",
+    )
+    p.add_argument(
+        "--demo-v0",
+        action="store_true",
+        help="Demo only: emulate the v0 firmware (no CAPS/DESC/STATE at all)",
+    )
+    return p.parse_args(argv)
+
+
+def _window_geometry():
+    """Compute initial window size from the primary screen work area."""
+    import webview
+
+    # pywebview 6.2.1: webview.screens → guilib.get_screens()
+    # WinForms: Bounds + WorkingArea on Screen.frame (winforms.py get_screens ~1078–1100).
+    screens = webview.screens
+    if not screens:
+        return fit_window_to_work_area(
+            preferred_size=PREFERRED_SIZE,
+            preferred_min_size=PREFERRED_MIN_SIZE,
+            work_size=PREFERRED_SIZE,
+            work_origin=(0, 0),
+        )
+    primary = screens[0]
+    work_size, work_origin = work_area_from_webview_screen(primary)
+    return fit_window_to_work_area(
+        preferred_size=PREFERRED_SIZE,
+        preferred_min_size=PREFERRED_MIN_SIZE,
+        work_size=work_size,
+        work_origin=work_origin,
+    )
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+
+    ok, _ver = detect_webview2_runtime()
+    if not ok:
+        _show_missing_webview2()
+        print("WebView2 Runtime missing:", WEBVIEW2_DOWNLOAD_URL, file=sys.stderr)
+        return 2
+
+    import webview
+
+    ui = os.path.join(ROOT, "ui", "index.html")
+    bridge = PultBridge(
+        demo=args.demo,
+        volume_on_subscribe=args.volume_on_subscribe,
+        demo_model_version=0 if args.demo_v0 else 1,
+    )
+    geom = _window_geometry()
+
+    window = webview.create_window(
+        "SB16 Пульт" + (" — ДЕМО" if args.demo else ""),
+        url=ui,
+        js_api=bridge,
+        width=int(geom["width"]),
+        height=int(geom["height"]),
+        min_size=tuple(geom["min_size"]),  # type: ignore[arg-type]
+        x=int(geom["x"]),
+        y=int(geom["y"]),
+        background_color="#121417",
+    )
+
+    def on_start():
+        bridge.start()
+
+    def on_closing():
+        # Stop transport on close so DSP_SUBSCRIBE(0,0) is always sent.
+        bridge.close()
+        return True
+
+    try:
+        window.events.closing += on_closing
+    except Exception:
+        pass
+
+    webview.start(on_start, gui="edgechromium")
+    bridge.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

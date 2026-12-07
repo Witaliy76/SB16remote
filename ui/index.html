@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>SB16 Пульт</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">SB16 Пульт</span>
+        <span id="demoBadge" class="demo-badge hidden">ДЕМО</span>
+      </div>
+
+      <span class="tb-sep" aria-hidden="true"></span>
+
+      <label class="port-block">
+        <span class="sr-only">Порт</span>
+        <select id="portSelect" title="Порт модуля"></select>
+        <button type="button" id="btnRefreshPorts" class="btn ghost" title="Обновить список портов">↻</button>
+      </label>
+
+      <div id="connStatus" class="conn offline" title="Статус связи">
+        <span class="dot"></span>
+        <span id="connLabel">Нет связи</span>
+        <span id="fwLabel" class="fw"></span>
+      </div>
+
+      <span class="tb-sep" aria-hidden="true"></span>
+
+      <div class="presets disabled-block" title="нужен протокол v0.1">
+        <button type="button" class="btn preset" disabled>Эфир</button>
+        <button type="button" class="btn preset" disabled>Речь</button>
+        <button type="button" class="btn preset" disabled>Ночь</button>
+      </div>
+
+      <span class="tb-sep" aria-hidden="true"></span>
+
+      <button type="button" class="btn bypass unknown" disabled title="нужен протокол v0.1">BYPASS</button>
+
+      <span class="tb-sep" aria-hidden="true"></span>
+
+      <div class="badge cpu" title="нужен протокол v0.1">CPU —</div>
+      <div id="fmtBadge" class="badge fmt">—</div>
+    </header>
+
+    <main class="strips" id="strips">
+      <!--
+        The five columns below are the step-4a neutral layout: no model, or a v0
+        module. When a complete v0.1 model arrives, app.js replaces the contents of
+        #strips with columns built from the model (step 2-2), keeping the same
+        chain order tone > agc2 > multiband > limiter > out (D-106).
+      -->
+      <!-- Tone / EQ -->
+      <section class="strip strip-eq disabled-block" data-strip="eq" title="нужен протокол v0.1">
+        <header class="strip-h">
+          <h2>Тон / EQ</h2>
+          <span class="cpu-badge">—</span>
+          <label class="tog unknown" title="состояние неизвестно"><input type="checkbox" disabled /><span></span></label>
+          <button type="button" class="gear" disabled aria-label="Настройки">⚙</button>
+        </header>
+        <div class="strip-sep"></div>
+        <div class="need">нужен протокол v0.1</div>
+
+        <div class="eq-btns">
+          <button type="button" class="chip-btn unknown" disabled>HPF 32 Гц</button>
+          <button type="button" class="chip-btn unknown" disabled>LPF 18 кГц</button>
+          <button type="button" class="chip-btn unknown" disabled>Tilt</button>
+        </div>
+
+        <div class="eq-curve" aria-hidden="true">
+          <div class="eq-y">
+            <span>+12</span><span>+6</span><span>0</span><span>−6</span><span>−12</span>
+          </div>
+          <div class="eq-plot">
+            <!-- no curve line — inactive -->
+          </div>
+          <div class="eq-x">
+            <span style="left:0%">20</span>
+            <span style="left:23.3%">100</span>
+            <span style="left:46.7%">500</span>
+            <span style="left:56.7%">1k</span>
+            <span style="left:80%">5k</span>
+            <span style="left:100%">20k</span>
+          </div>
+        </div>
+
+        <div class="eq-faders">
+          <div class="eq-fader"><span class="f-lab">LS</span><div class="f-track"><i class="f-zero"></i></div><span class="f-val">—</span></div>
+          <div class="eq-fader"><span class="f-lab">60</span><div class="f-track"><i class="f-zero"></i></div><span class="f-val">—</span></div>
+          <div class="eq-fader"><span class="f-lab">200</span><div class="f-track"><i class="f-zero"></i></div><span class="f-val">—</span></div>
+          <div class="eq-fader"><span class="f-lab">600</span><div class="f-track"><i class="f-zero"></i></div><span class="f-val">—</span></div>
+          <div class="eq-fader"><span class="f-lab">2k</span><div class="f-track"><i class="f-zero"></i></div><span class="f-val">—</span></div>
+          <div class="eq-fader"><span class="f-lab">6k</span><div class="f-track"><i class="f-zero"></i></div><span class="f-val">—</span></div>
+          <div class="eq-fader"><span class="f-lab">12k</span><div class="f-track"><i class="f-zero"></i></div><span class="f-val">—</span></div>
+          <div class="eq-fader"><span class="f-lab">HS</span><div class="f-track"><i class="f-zero"></i></div><span class="f-val">—</span></div>
+        </div>
+      </section>
+
+      <!-- AGC2 -->
+      <section class="strip strip-agc disabled-block" data-strip="agc2" title="нужен протокол v0.1">
+        <header class="strip-h">
+          <h2>AGC2</h2>
+          <span class="cpu-badge">—</span>
+          <label class="tog unknown" title="состояние неизвестно"><input type="checkbox" disabled /><span></span></label>
+          <button type="button" class="gear" disabled>⚙</button>
+        </header>
+        <div class="strip-sep"></div>
+        <div class="need">нужен протокол v0.1</div>
+
+        <div class="chip-row">
+          <span class="chip unknown">Активен</span>
+          <span class="chip-seg" title="Linked | M-S">
+            <span class="chip unknown">Linked</span><span class="chip unknown">M-S</span>
+          </span>
+        </div>
+
+        <div class="agc-meters">
+          <div class="agc-col">
+            <div class="m-read">—</div>
+            <div class="agc-body">
+              <div class="m-scale abs">
+                <span style="top:0%">+6</span>
+                <span style="top:25%">+3</span>
+                <span style="top:50%">0</span>
+                <span style="top:75%">−3</span>
+                <span style="top:100%">−6</span>
+              </div>
+              <div class="bidir-bar"><i class="zero-line"></i></div>
+            </div>
+            <div class="m-lab">НЧ</div>
+          </div>
+          <div class="agc-col">
+            <div class="m-read">—</div>
+            <div class="agc-body">
+              <div class="m-scale abs">
+                <span style="top:0%">+6</span>
+                <span style="top:25%">+3</span>
+                <span style="top:50%">0</span>
+                <span style="top:75%">−3</span>
+                <span style="top:100%">−6</span>
+              </div>
+              <div class="bidir-bar"><i class="zero-line"></i></div>
+            </div>
+            <div class="m-lab">ВЧ</div>
+          </div>
+        </div>
+
+        <label class="hslider"><span class="hl">Цель</span>
+          <input type="range" disabled />
+          <span class="hv">—</span>
+        </label>
+        <label class="hslider"><span class="hl">Глубина</span>
+          <input type="range" disabled />
+          <span class="hv">—</span>
+        </label>
+      </section>
+
+      <!-- Multiband -->
+      <section class="strip strip-mb disabled-block" data-strip="mb" title="нужен протокол v0.1">
+        <header class="strip-h">
+          <h2>Мультибенд</h2>
+          <span class="cpu-badge">—</span>
+          <label class="tog unknown" title="состояние неизвестно"><input type="checkbox" disabled /><span></span></label>
+          <button type="button" class="gear" disabled>⚙</button>
+        </header>
+        <div class="strip-sep"></div>
+        <div class="need">нужен протокол v0.1</div>
+
+        <div class="chip-row">
+          <span class="chip unknown">Eco · 3 пол.</span>
+        </div>
+
+        <div class="mb-meters">
+          <div class="gr-col">
+            <div class="m-read">—</div>
+            <div class="gr-body">
+              <div class="m-scale abs">
+                <span style="top:0%">0</span>
+                <span style="top:50%">−6</span>
+                <span style="top:100%">−12</span>
+              </div>
+              <div class="seg-bar empty"></div>
+            </div>
+            <div class="m-lab">НЧ</div>
+          </div>
+          <div class="gr-col">
+            <div class="m-read">—</div>
+            <div class="gr-body">
+              <div class="m-scale abs">
+                <span style="top:0%">0</span>
+                <span style="top:50%">−6</span>
+                <span style="top:100%">−12</span>
+              </div>
+              <div class="seg-bar empty"></div>
+            </div>
+            <div class="m-lab">СЧ</div>
+          </div>
+          <div class="gr-col">
+            <div class="m-read">—</div>
+            <div class="gr-body">
+              <div class="m-scale abs">
+                <span style="top:0%">0</span>
+                <span style="top:50%">−6</span>
+                <span style="top:100%">−12</span>
+              </div>
+              <div class="seg-bar empty"></div>
+            </div>
+            <div class="m-lab">ВЧ</div>
+          </div>
+        </div>
+
+        <label class="hslider"><span class="hl">Плотность</span>
+          <input type="range" disabled />
+          <span class="hv">—</span>
+        </label>
+        <label class="hslider"><span class="hl">Порог</span>
+          <input type="range" disabled />
+          <span class="hv">—</span>
+        </label>
+      </section>
+
+      <!-- Limiter -->
+      <section class="strip strip-lim disabled-block" data-strip="lim" title="нужен протокол v0.1">
+        <header class="strip-h">
+          <h2>Лимитер</h2>
+          <span class="cpu-badge">—</span>
+          <label class="tog unknown" title="состояние неизвестно"><input type="checkbox" disabled /><span></span></label>
+          <button type="button" class="gear" disabled>⚙</button>
+        </header>
+        <div class="strip-sep"></div>
+        <div class="need">нужен протокол v0.1</div>
+
+        <div class="lim-readout">— dB</div>
+
+        <div class="lim-meter">
+          <div class="m-scale abs lim-scale">
+            <span style="top:0%">0</span>
+            <span style="top:25%">−3</span>
+            <span style="top:50%">−6</span>
+            <span style="top:75%">−9</span>
+            <span style="top:100%">−12</span>
+          </div>
+          <div class="seg-bar empty lim-bar"></div>
+        </div>
+
+        <label class="hslider"><span class="hl">Потолок</span>
+          <input type="range" disabled />
+          <span class="hv">—</span>
+        </label>
+        <div class="clip-box">Клип: —</div>
+      </section>
+
+      <!-- Output -->
+      <section class="strip strip-out out-strip" data-strip="out">
+        <header class="strip-h">
+          <h2>Выход</h2>
+          <span class="cpu-badge" title="нужен протокол v0.1">—</span>
+          <label class="tog unknown" title="состояние неизвестно"><input type="checkbox" disabled /><span></span></label>
+          <button type="button" class="gear" disabled title="нужен протокол v0.1">⚙</button>
+        </header>
+        <div class="strip-sep"></div>
+
+        <div class="out-main">
+          <div class="out-meters" id="outMeters">
+            <div class="meter-caps" aria-hidden="true">
+              <span></span><span>L</span><span>R</span>
+            </div>
+            <div class="meter-track">
+              <div class="scale" id="outScale"></div>
+              <div class="bars" id="barsL">
+                <div class="seg-dim" aria-hidden="true"></div>
+                <div class="peak" id="peakL"></div>
+                <div class="rms" id="rmsL"></div>
+              </div>
+              <div class="bars" id="barsR">
+                <div class="seg-dim" aria-hidden="true"></div>
+                <div class="peak" id="peakR"></div>
+                <div class="rms" id="rmsR"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="vol-block" id="volBlock" title="">
+            <div id="volReadout" class="vol-readout">—</div>
+            <div id="volHint" class="vol-hint">Модуль ещё не сообщил громкость</div>
+            <div class="vol-row">
+              <input id="volFader" class="vol-fader" type="range" min="-6000" max="0" step="50" value="-1400" disabled />
+              <div class="vol-btns">
+                <button type="button" id="volPlus" disabled>+1</button>
+                <button type="button" id="volMinus" disabled>−1</button>
+                <button type="button" class="mute" id="volMute" disabled>Mute</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <label class="hslider bal-row" id="balRow"><span class="hl">Баланс</span>
+          <input id="balSlider" type="range" min="-12" max="12" step="1" value="0" disabled />
+          <span id="balReadout" class="hv">—</span>
+        </label>
+
+        <div class="out-foot">
+          <div class="out-toggles disabled-block" title="нужен протокол v0.1">
+            <label class="sw"><input type="checkbox" disabled /><span></span> Нормализация</label>
+            <label class="sw"><input type="checkbox" disabled /><span></span> Тонкомпенсация</label>
+            <label class="sw"><input type="checkbox" disabled /><span></span> Ночной режим</label>
+          </div>
+          <div class="lufs-box" title="нужен протокол v0.1">
+            <span class="lufs-lab">LUFS</span>
+            <span class="lufs-val">—</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside id="demoPanel" class="demo-panel hidden">
+      <span class="demo-title">Демо (не живой модуль)</span>
+      <div class="demo-grid">
+        <label><input type="checkbox" id="demoSilence" /> Тишина</label>
+        <label><input type="checkbox" id="demoStopMeters" /> Стоп метров</label>
+        <button type="button" id="demoUnplug">Откл. кабель</button>
+        <button type="button" id="demoReplug">Подкл. кабель</button>
+        <button type="button" id="demoReboot">Reboot</button>
+        <button type="button" id="demoFormat">FORMAT</button>
+        <button type="button" id="demoVolKey">Vol +1</button>
+        <button type="button" id="demoLog">LOG</button>
+      </div>
+    </aside>
+
+    <footer class="log-drawer collapsed" id="logDrawer" style="--log-h: 220px">
+      <div class="log-resize" id="logResize" title="Потяните, чтобы изменить высоту"></div>
+      <div class="log-bar" id="logBar">
+        <button type="button" class="drawer-toggle" id="logToggle">
+          <span id="logTitle">Логи</span>
+          <span id="logChevron">▴</span>
+        </button>
+        <span class="log-preview" id="logPreview">—</span>
+      </div>
+      <div class="log-tools" id="logTools">
+        <label class="log-tool">Источник
+          <select id="logSource">
+            <option value="all">все</option>
+            <option value="proto">протокол</option>
+            <option value="uart">UART</option>
+          </select>
+        </label>
+        <label class="log-tool">Уровень
+          <select id="logLevel">
+            <option value="all">все</option>
+            <option value="warn">предупреждения и ошибки</option>
+            <option value="error">ошибки</option>
+          </select>
+        </label>
+        <label class="log-tool log-search">Поиск
+          <input type="search" id="logSearch" placeholder="текст…" autocomplete="off" />
+        </label>
+        <span class="log-cons-block">
+          <label class="log-tool" title="Консоль модуля по USB-UART (только чтение)">Консоль
+            <select id="consoleSelect"></select>
+          </label>
+          <button type="button" id="consoleConnect" class="btn ghost">Подключить</button>
+          <button type="button" id="consoleDisconnect" class="btn ghost hidden">Отключить</button>
+          <span class="log-cons-status" id="consoleStatus"></span>
+        </span>
+        <button type="button" id="logPause" class="btn ghost">Пауза</button>
+        <span class="log-paused-count hidden" id="logPausedCount"></span>
+        <span class="log-evicted hidden" id="logEvicted"></span>
+        <button type="button" id="logClear" class="btn ghost">Очистить</button>
+      </div>
+      <div class="log-body" id="logBody"></div>
+    </footer>
+  </div>
+
+  <!-- Read-only console connect confirmation (owner decision, step 4b). -->
+  <div class="modal-overlay hidden" id="consoleModal" role="dialog" aria-modal="true"
+       aria-labelledby="consoleModalText">
+    <div class="modal-box">
+      <p class="modal-text" id="consoleModalText">Модуль может перезагрузиться. Звук на время прервётся. Подключить консоль?</p>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="consoleModalOk">ОК</button>
+        <button type="button" class="btn ghost" id="consoleModalCancel">Отмена</button>
+      </div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

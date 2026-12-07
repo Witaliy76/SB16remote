@@ -1,0 +1,2283 @@
+/* SB16 Pult UI — local only. Driven by get_state() / get_meters() polling. */
+
+(function () {
+  "use strict";
+
+  // Must match meter_scale.METER_MARKS_DB (piecewise-linear, equal label spacing).
+  const METER_MARKS_DB = [0, -3, -6, -9, -12, -15, -18, -24, -30, -36, -42, -48];
+  const STATE_MS = 250;
+  const METERS_MS = 40; // ~25 Hz
+  const LOG_DOM_KEEP = 2000;
+  const LOG_H_MIN = 100;
+  const LOG_MAIN_RESERVE = 360; // strips + volume usable at ~700px window
+
+  const els = {
+    demoBadge: document.getElementById("demoBadge"),
+    demoPanel: document.getElementById("demoPanel"),
+    portSelect: document.getElementById("portSelect"),
+    btnRefresh: document.getElementById("btnRefreshPorts"),
+    connStatus: document.getElementById("connStatus"),
+    connLabel: document.getElementById("connLabel"),
+    fwLabel: document.getElementById("fwLabel"),
+    fmtBadge: document.getElementById("fmtBadge"),
+    outScale: document.getElementById("outScale"),
+    barsL: document.getElementById("barsL"),
+    barsR: document.getElementById("barsR"),
+    peakL: document.getElementById("peakL"),
+    peakR: document.getElementById("peakR"),
+    rmsL: document.getElementById("rmsL"),
+    rmsR: document.getElementById("rmsR"),
+    volReadout: document.getElementById("volReadout"),
+    volHint: document.getElementById("volHint"),
+    volBlock: document.getElementById("volBlock"),
+    volFader: document.getElementById("volFader"),
+    volPlus: document.getElementById("volPlus"),
+    volMinus: document.getElementById("volMinus"),
+    volMute: document.getElementById("volMute"),
+    balRow: document.getElementById("balRow"),
+    balSlider: document.getElementById("balSlider"),
+    balReadout: document.getElementById("balReadout"),
+    logDrawer: document.getElementById("logDrawer"),
+    logToggle: document.getElementById("logToggle"),
+    logChevron: document.getElementById("logChevron"),
+    logBody: document.getElementById("logBody"),
+    logTitle: document.getElementById("logTitle"),
+    logPreview: document.getElementById("logPreview"),
+    logResize: document.getElementById("logResize"),
+    logSource: document.getElementById("logSource"),
+    logLevel: document.getElementById("logLevel"),
+    logSearch: document.getElementById("logSearch"),
+    logPause: document.getElementById("logPause"),
+    logPausedCount: document.getElementById("logPausedCount"),
+    logEvicted: document.getElementById("logEvicted"),
+    logClear: document.getElementById("logClear"),
+    consoleSelect: document.getElementById("consoleSelect"),
+    consoleConnect: document.getElementById("consoleConnect"),
+    consoleDisconnect: document.getElementById("consoleDisconnect"),
+    consoleStatus: document.getElementById("consoleStatus"),
+    consoleModal: document.getElementById("consoleModal"),
+    consoleModalOk: document.getElementById("consoleModalOk"),
+    consoleModalCancel: document.getElementById("consoleModalCancel"),
+    strips: document.getElementById("strips"),
+  };
+
+  let lastState = null;
+  let lastLogSeq = 0;
+  let portsSig = null;
+  let logFollow = true;
+  let logPaused = false;
+  let logPausedArrived = 0;
+  let logPausedOverflow = 0;
+  let logPausedQueue = [];
+  let logPending = [];
+  let logDomCount = 0;
+  let logEvicted = 0;
+  // Lines lost inside Python before this client fetched them (bridge log_meta.missed).
+  let logMissed = 0;
+  let logGeneration = 0;
+  let logTitleText = "";
+  let logHeightPx = 220;
+  let logSettingsReady = false;
+  let volGesture = false;
+  let balGesture = false;
+  // Console selector state mirrored from the bridge.
+  let consoleSig = null;
+  let consoleChoice = "off";
+  let consolePort = "";
+  let consoleModalResolve = null;
+  // pywebview 6.2.1 js_bridge_call runs each API call on its own Thread
+  // (webview/util.py ~247–336) — serialize volume TX and ignore stale results.
+  let actionSeq = 0;
+  let volChain = Promise.resolve();
+
+  function dbToMeterPct(db) {
+    if (db === null || db === undefined || Number.isNaN(db)) return 0;
+    const marks = METER_MARKS_DB;
+    if (db >= marks[0]) return 100;
+    if (db <= marks[marks.length - 1]) return 0;
+    const n = marks.length - 1;
+    for (let i = 0; i < n; i++) {
+      const hi = marks[i];
+      const lo = marks[i + 1];
+      if (db <= hi && db >= lo) {
+        const t = hi === lo ? 0 : (hi - db) / (hi - lo);
+        const topFrac = (i + t) / n;
+        return (1 - topFrac) * 100;
+      }
+    }
+    return 0;
+  }
+
+  function buildScale() {
+    els.outScale.innerHTML = "";
+    const n = METER_MARKS_DB.length - 1;
+    METER_MARKS_DB.forEach(function (db, i) {
+      const span = document.createElement("span");
+      span.textContent = String(db);
+      span.style.top = (i / n) * 100 + "%";
+      span.dataset.db = String(db);
+      els.outScale.appendChild(span);
+    });
+  }
+  buildScale();
+
+  /** Measure label centers vs bar-fill tops for the given dB marks (DOM px). */
+  window.__pult_measure_scale = function () {
+    const bars = els.barsL;
+    const scale = els.outScale;
+    if (!bars || !scale) return { error: "missing" };
+    const barRect = bars.getBoundingClientRect();
+    const cs = getComputedStyle(bars);
+    const bt = parseFloat(cs.borderTopWidth) || 0;
+    const bb = parseFloat(cs.borderBottomWidth) || 0;
+    const contentTop = barRect.top + bt;
+    const contentH = barRect.height - bt - bb;
+    const out = [];
+    scale.querySelectorAll("span").forEach(function (span) {
+      const db = parseFloat(span.dataset.db);
+      const lr = span.getBoundingClientRect();
+      const labelCenter = lr.top + lr.height / 2;
+      const pct = dbToMeterPct(db);
+      const fillTop = contentTop + contentH * (1 - pct / 100);
+      out.push({
+        db: db,
+        labelCenter: labelCenter,
+        fillTop: fillTop,
+        delta: labelCenter - fillTop,
+      });
+    });
+    return {
+      contentTop: contentTop,
+      contentH: contentH,
+      barOuterH: barRect.height,
+      scaleH: scale.getBoundingClientRect().height,
+      marks: out,
+      maxAbs: out.reduce(function (m, x) { return Math.max(m, Math.abs(x.delta)); }, 0),
+    };
+  };
+
+  function rectsOverlap(a, b, pad) {
+    pad = pad || 0;
+    return !(
+      a.right <= b.left + pad ||
+      a.left >= b.right - pad ||
+      a.bottom <= b.top + pad ||
+      a.top >= b.bottom - pad
+    );
+  }
+
+  /** DOM check: no top-bar intersections; no child beyond strip/topbar bounds. */
+  window.__pult_layout_check = function () {
+    const eps = 1.5;
+    const issues = [];
+    const viewport = {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      devicePixelRatio: window.devicePixelRatio,
+    };
+
+    const topbar = document.querySelector(".topbar");
+    if (topbar) {
+      const tb = topbar.getBoundingClientRect();
+      const kids = Array.prototype.filter.call(topbar.children, function (el) {
+        if (el.classList && el.classList.contains("tb-sep")) {
+          const cs = getComputedStyle(el);
+          if (cs.display === "none") return false;
+        }
+        if (el.classList && el.classList.contains("brand")) {
+          // brand may hide text but mark stays
+        }
+        const r = el.getBoundingClientRect();
+        return r.width > 0.5 && r.height > 0.5;
+      });
+      for (let i = 0; i < kids.length; i++) {
+        const ri = kids[i].getBoundingClientRect();
+        if (ri.left < tb.left - eps || ri.right > tb.right + eps ||
+            ri.top < tb.top - eps || ri.bottom > tb.bottom + eps) {
+          issues.push({
+            kind: "topbar_clip",
+            el: kids[i].id || kids[i].className,
+            left: ri.left, right: ri.right, tbLeft: tb.left, tbRight: tb.right,
+          });
+        }
+        for (let j = i + 1; j < kids.length; j++) {
+          const rj = kids[j].getBoundingClientRect();
+          if (rectsOverlap(ri, rj, 0.5)) {
+            issues.push({
+              kind: "topbar_overlap",
+              a: kids[i].id || kids[i].className,
+              b: kids[j].id || kids[j].className,
+            });
+          }
+        }
+      }
+      // Required visible elements
+      ["portSelect", "connStatus", "fmtBadge"].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) {
+          issues.push({ kind: "missing_required", id: id });
+        }
+      });
+      const bypass = topbar.querySelector(".btn.bypass");
+      if (bypass) {
+        const r = bypass.getBoundingClientRect();
+        if (r.width < 1 || r.right > tb.right + eps) {
+          issues.push({ kind: "bypass_clip", right: r.right, tbRight: tb.right });
+        }
+      }
+    }
+
+    document.querySelectorAll(".strip").forEach(function (strip) {
+      const sr = strip.getBoundingClientRect();
+      const must = strip.querySelectorAll(".strip-h h2, .cpu-badge, .tog, .gear");
+      must.forEach(function (el) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 0.5 || r.height < 0.5) {
+          issues.push({ kind: "header_invisible", strip: strip.dataset.strip, el: el.className || el.tagName });
+          return;
+        }
+        if (r.left < sr.left - eps || r.right > sr.right + eps ||
+            r.top < sr.top - eps || r.bottom > sr.bottom + eps) {
+          issues.push({
+            kind: "strip_clip",
+            strip: strip.dataset.strip,
+            el: el.className || el.tagName,
+            right: r.right, stripRight: sr.right,
+          });
+        }
+      });
+      strip.querySelectorAll(".hslider input[type=range]").forEach(function (inp) {
+        const r = inp.getBoundingClientRect();
+        if (r.width + 0.5 < 70) {
+          issues.push({
+            kind: "slider_narrow",
+            strip: strip.dataset.strip,
+            width: r.width,
+          });
+        }
+      });
+      const seg = strip.querySelector(".chip-seg");
+      if (seg) {
+        const r = seg.getBoundingClientRect();
+        const cs = getComputedStyle(seg);
+        if (cs.flexWrap === "wrap" || seg.scrollHeight > seg.clientHeight + 2) {
+          issues.push({ kind: "chip_seg_wrap", strip: strip.dataset.strip });
+        }
+        // Both parts on one line: height roughly one chip
+        if (r.height > 28) {
+          issues.push({ kind: "chip_seg_tall", strip: strip.dataset.strip, height: r.height });
+        }
+      }
+    });
+
+    const bodyScroll =
+      document.documentElement.scrollHeight > document.documentElement.clientHeight + 2 ||
+      document.body.scrollHeight > document.body.clientHeight + 2;
+    if (bodyScroll) issues.push({ kind: "page_scroll" });
+
+    document.querySelectorAll(".strip, .strips").forEach(function (el) {
+      if (el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2) {
+        issues.push({
+          kind: "column_scroll",
+          el: el.className,
+          sh: el.scrollHeight, ch: el.clientHeight,
+          sw: el.scrollWidth, cw: el.clientWidth,
+        });
+      }
+    });
+
+    // Truncated <select> selected text (visible value wider than control).
+    document.querySelectorAll("select").forEach(function (sel) {
+      const opt = sel.options[sel.selectedIndex];
+      if (!opt) return;
+      const cs = getComputedStyle(sel);
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.font = cs.font || (cs.fontSize + " " + cs.fontFamily);
+      const textW = ctx.measureText(opt.text).width;
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      const arrow = 18; // native dropdown arrow
+      if (textW + padL + padR + arrow > sel.clientWidth + 1) {
+        issues.push({
+          kind: "select_truncated",
+          id: sel.id || "",
+          text: opt.text,
+          textW: textW,
+          clientW: sel.clientWidth,
+        });
+      }
+    });
+
+    // No visible text below 9 px.
+    const textNodes = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue || !node.nodeValue.trim()) continue;
+      const parent = node.parentElement;
+      if (!parent) continue;
+      const cs = getComputedStyle(parent);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      if (parseFloat(cs.opacity || "1") < 0.05) continue;
+      const r = parent.getBoundingClientRect();
+      if (r.width < 0.5 || r.height < 0.5) continue;
+      const px = parseFloat(cs.fontSize);
+      if (!Number.isNaN(px) && px + 0.05 < 9) {
+        textNodes.push({
+          kind: "font_too_small",
+          fontSize: px,
+          text: node.nodeValue.trim().slice(0, 40),
+          el: parent.className || parent.tagName,
+        });
+      }
+    }
+    // Deduplicate by el+size
+    const seen = {};
+    textNodes.forEach(function (t) {
+      const k = t.el + "|" + t.fontSize;
+      if (!seen[k]) {
+        seen[k] = true;
+        issues.push(t);
+      }
+    });
+
+    // Clipped scale / strip-header labels (e.g. meter 0/-48, «Мультибенд»).
+    function pushIfClipped(el, kind, extra) {
+      if (!el) return;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 0.5 || r.height < 0.5) return;
+      let parent = el.parentElement;
+      while (parent && parent !== document.body) {
+        const pcs = getComputedStyle(parent);
+        const pr = parent.getBoundingClientRect();
+        // Only real CSS clipping (not scrollHeight inflated by absolute labels).
+        const clips =
+          pcs.overflow === "hidden" ||
+          pcs.overflow === "clip" ||
+          pcs.overflowX === "hidden" ||
+          pcs.overflowX === "clip" ||
+          pcs.overflowY === "hidden" ||
+          pcs.overflowY === "clip";
+        if (clips) {
+          const eps = 0.75;
+          if (
+            r.top < pr.top - eps ||
+            r.bottom > pr.bottom + eps ||
+            r.left < pr.left - eps ||
+            r.right > pr.right + eps
+          ) {
+            const item = {
+              kind: kind,
+              el: el.className || el.tagName,
+              text: (el.textContent || "").trim().slice(0, 40),
+            };
+            if (extra) Object.assign(item, extra);
+            issues.push(item);
+            return;
+          }
+        }
+        parent = parent.parentElement;
+      }
+    }
+    document.querySelectorAll(".out-meters .scale span").forEach(function (span) {
+      pushIfClipped(span, "label_clipped", { db: span.dataset.db });
+    });
+    document.querySelectorAll(".strip-h h2").forEach(function (h2) {
+      const cs = getComputedStyle(h2);
+      if (cs.textOverflow === "ellipsis" && h2.scrollWidth > h2.clientWidth + 1) {
+        issues.push({
+          kind: "title_ellipsis",
+          strip: (h2.closest(".strip") || {}).dataset
+            ? h2.closest(".strip").dataset.strip
+            : "",
+          text: (h2.textContent || "").trim(),
+        });
+      }
+      pushIfClipped(h2, "label_clipped");
+    });
+
+    // ---- step 2-2b regressions: the Output block and the model note --------
+    //
+    // These four checks exist because these exact defects shipped once: the
+    // parameter list squeezed the meters block, the balance slider rode up over
+    // the fader, Mute was covered, and the model note overflowed the window.
+    const outStrip = document.querySelector('section[data-strip="out"]');
+    if (outStrip) {
+      const fader = document.getElementById("volFader");
+      const bal = document.getElementById("balSlider");
+      const mute = document.getElementById("volMute");
+      const sr = outStrip.getBoundingClientRect();
+      const gr = function (el) { return el ? el.getBoundingClientRect() : null; };
+      const overlaps = function (a, b) {
+        return !!(a && b) && !(
+          a.right <= b.left || a.left >= b.right ||
+          a.bottom <= b.top || a.top >= b.bottom
+        );
+      };
+      if (overlaps(gr(bal), gr(fader))) {
+        issues.push({ kind: "bal_overlaps_fader" });
+      }
+      if (overlaps(gr(mute), gr(fader))) {
+        issues.push({ kind: "mute_overlaps_fader" });
+      }
+      // Only the vertical fader has a usable-height requirement; the balance
+      // slider is horizontal and 16 px tall by design.
+      [["volFader", fader], ["balSlider", bal], ["volMute", mute]].forEach(
+        function (spec) {
+          const r = gr(spec[1]);
+          if (!r) {
+            issues.push({ kind: "volume_control_missing", id: spec[0] });
+            return;
+          }
+          if (r.width < 1 || r.height < 1) {
+            issues.push({ kind: "volume_control_invisible", id: spec[0] });
+          }
+          if (r.right > sr.right + eps || r.bottom > sr.bottom + eps) {
+            issues.push({
+              kind: "volume_control_clipped",
+              id: spec[0],
+              right: r.right, stripRight: sr.right,
+            });
+          }
+        }
+      );
+      const faderBox = gr(fader);
+      // Step 4a gave the fader 36 px at this minimum window; anything below that
+      // is the list having taken its space, which is the regression to catch.
+      if (faderBox && faderBox.height > 0 && faderBox.height < 36) {
+        issues.push({ kind: "volume_fader_too_short", id: "volFader", h: faderBox.height });
+      }
+      // A model column's parameter list must not take space from the block: the
+      // list and .out-fixed must not overlap.
+      const fixedBox = outStrip.querySelector(".out-fixed");
+      const outList = outStrip.querySelector(".plist");
+      if (fixedBox && outList && overlaps(gr(fixedBox), gr(outList))) {
+        issues.push({ kind: "plist_overlaps_volume_block" });
+      }
+    }
+    const modelNote = document.getElementById("modelNote");
+    if (modelNote) {
+      const nr = modelNote.getBoundingClientRect();
+      if (nr.right > document.documentElement.clientWidth + eps ||
+          nr.left < -eps) {
+        issues.push({
+          kind: "model_note_clipped",
+          right: nr.right,
+          clientWidth: document.documentElement.clientWidth,
+        });
+      }
+      // A chip that fits the bar can still clip its own text (a max-width on the
+      // chip did exactly that: "модель v1 · 13…" with room to spare).
+      if (modelNote.scrollWidth > modelNote.clientWidth + 1) {
+        issues.push({
+          kind: "model_note_text_clipped",
+          scrollW: modelNote.scrollWidth,
+          clientW: modelNote.clientWidth,
+          text: (modelNote.textContent || "").trim(),
+        });
+      }
+    }
+
+    return {
+      viewport: viewport,
+      ok: issues.length === 0,
+      issues: issues,
+    };
+  };
+
+  function setBar(el, db) {
+    el.style.setProperty("--fill", dbToMeterPct(db) + "%");
+  }
+
+  function blankMeters() {
+    setBar(els.peakL, null);
+    setBar(els.peakR, null);
+    setBar(els.rmsL, null);
+    setBar(els.rmsR, null);
+  }
+
+  function applyMeters(m) {
+    if (!m || !m.out_peak_db) {
+      blankMeters();
+      return;
+    }
+    setBar(els.peakL, m.out_peak_db[0]);
+    setBar(els.peakR, m.out_peak_db[1]);
+    setBar(els.rmsL, m.out_rms_db ? m.out_rms_db[0] : null);
+    setBar(els.rmsR, m.out_rms_db ? m.out_rms_db[1] : null);
+  }
+
+  function formatBadge(fmt) {
+    if (!fmt || !fmt.rate_hz) {
+      els.fmtBadge.textContent = "—";
+      return;
+    }
+    const khz = (fmt.rate_hz / 1000).toFixed(1);
+    const bits = fmt.slot_bits != null ? fmt.slot_bits + " bit" : "? bit";
+    els.fmtBadge.textContent = khz + " kHz · " + bits;
+  }
+
+  function setConnection(st) {
+    const status = st.link_status || (st.connected ? "online" : (st.port_open ? "waiting" : "offline"));
+    els.connStatus.classList.remove("online", "offline", "waiting", "no-reply");
+    if (status === "online") {
+      els.connStatus.classList.add("online");
+      els.connLabel.textContent = "Подключено";
+      els.fwLabel.textContent = st.firmware ? ("fw " + st.firmware) : "";
+    } else if (status === "no_reply") {
+      els.connStatus.classList.add("no-reply");
+      els.connLabel.textContent = "Нет ответа";
+      els.fwLabel.textContent = "";
+    } else if (status === "waiting") {
+      els.connStatus.classList.add("waiting");
+      els.connLabel.textContent = "Порт открыт…";
+      els.fwLabel.textContent = "";
+    } else {
+      els.connStatus.classList.add("offline");
+      els.connLabel.textContent = "Нет связи";
+      els.fwLabel.textContent = "";
+    }
+  }
+
+  function portsSignature(st) {
+    const ports = st.ports || [];
+    let s = (st.demo ? "1" : "0") + "|";
+    for (let i = 0; i < ports.length; i++) {
+      const p = ports[i];
+      s += p.device + (p.is_esp32s3 ? "*" : "") + ";";
+    }
+    return s;
+  }
+
+  function fillPorts(st) {
+    const sel = els.portSelect;
+    const sig = portsSignature(st);
+    const focused = document.activeElement === sel;
+    if (sig !== portsSig) {
+      portsSig = sig;
+      const keep = sel.value;
+      sel.innerHTML = "";
+      const auto = document.createElement("option");
+      auto.value = "auto";
+      auto.textContent = st.demo ? "Авто (DEMO)" : "Авто (303A:1001)";
+      sel.appendChild(auto);
+      (st.ports || []).forEach(function (p) {
+        const o = document.createElement("option");
+        o.value = "manual:" + p.device;
+        const mark = p.is_esp32s3 ? " ★" : "";
+        o.textContent = p.device + mark;
+        sel.appendChild(o);
+      });
+      if (focused && keep) sel.value = keep;
+    }
+    if (!focused) {
+      if (st.port_mode === "manual" && st.port_manual) {
+        sel.value = "manual:" + st.port_manual;
+      } else {
+        sel.value = "auto";
+      }
+    }
+  }
+
+  function nearLogBottom() {
+    const body = els.logBody;
+    return body.scrollHeight - body.scrollTop - body.clientHeight < 10;
+  }
+
+  function normalizeLogLevel(level) {
+    const u = String(level || "").toUpperCase();
+    if (u === "ERROR" || u === "ERR") return "ERROR";
+    if (u === "WARN" || u === "WARNING") return "WARN";
+    return u || "LOG";
+  }
+
+  /** Source of a log entry: "uart" for console lines, "proto" otherwise. */
+  function logSource(entry) {
+    const src = entry && entry.src ? String(entry.src).toUpperCase() : "";
+    return src === "UART" ? "uart" : "proto";
+  }
+
+  function logMatchesFilter(level, text, filterLevel, query, src, filterSrc) {
+    const lvl = normalizeLogLevel(level);
+    if (filterLevel === "error") {
+      if (lvl !== "ERROR") return false;
+    } else if (filterLevel === "warn") {
+      if (lvl !== "ERROR" && lvl !== "WARN") return false;
+    }
+    if (filterSrc === "uart" && src !== "uart") return false;
+    if (filterSrc === "proto" && src !== "proto") return false;
+    if (query) {
+      const hay = String(text || "").toLowerCase();
+      if (hay.indexOf(query) < 0) return false;
+    }
+    return true;
+  }
+
+  function currentLogFilter() {
+    return {
+      level: (els.logLevel && els.logLevel.value) || "all",
+      source: (els.logSource && els.logSource.value) || "all",
+      query: ((els.logSearch && els.logSearch.value) || "").trim().toLowerCase(),
+    };
+  }
+
+  function applyLogFilters() {
+    const f = currentLogFilter();
+    const kids = els.logBody.children;
+    for (let i = 0; i < kids.length; i++) {
+      const line = kids[i];
+      const ok = logMatchesFilter(
+        line.dataset.level,
+        line.dataset.text,
+        f.level,
+        f.query,
+        line.dataset.src,
+        f.source
+      );
+      line.classList.toggle("hidden", !ok);
+    }
+  }
+
+  function formatLogPreview(entry) {
+    if (!entry) return "—";
+    const lvl = entry.level || "?";
+    const text = entry.text || "";
+    const tag = logSource(entry) === "uart" ? "[UART] " : "";
+    return (entry.ts || "") + " " + tag + "[" + lvl + "] " + text;
+  }
+
+  function updateLogTitle(st) {
+    if (!els.logTitle) return;
+    let port = "";
+    if (st) {
+      if (st.demo) port = "демо";
+      else if (st.opened_port) port = String(st.opened_port);
+      else if (st.port_mode === "manual" && st.port_manual) port = String(st.port_manual);
+      else port = "порт не открыт";
+    }
+    let title = port ? "Логи · " + port : "Логи";
+    const cons = st && st.console ? st.console : null;
+    const cport = cons ? String(cons.connected_port || cons.port || "") : "";
+    if (cons && cport && (cons.mode === "auto" || cons.mode === "manual") &&
+        (cons.state === "open" || cons.state === "connecting" ||
+         cons.state === "busy" || cons.state === "reconnect")) {
+      title += " · консоль " + cport;
+    }
+    if (title !== logTitleText) {
+      logTitleText = title;
+      els.logTitle.textContent = title;
+    }
+  }
+
+  function setLogPreviewFromEntry(entry) {
+    if (els.logPreview) els.logPreview.textContent = formatLogPreview(entry);
+  }
+
+  /**
+   * Lines dropped from the view (DOM trim + paused-queue overflow) plus the
+   * lines Python lost before this client could fetch them (``logMissed``,
+   * tracked by the bridge as unfetched evictions). Previously the latter were
+   * lost silently when more than LOG_KEEP lines arrived between two polls.
+   */
+  function evictedTotal() {
+    // While paused the overflow is reported next to "+N" instead.
+    return logEvicted + logMissed + (logPaused ? 0 : logPausedOverflow);
+  }
+
+  function updateEvictedLabel() {
+    if (!els.logEvicted) return;
+    const n = evictedTotal();
+    if (n > 0) {
+      els.logEvicted.textContent = "вытеснено: " + n;
+      els.logEvicted.classList.remove("hidden");
+    } else {
+      els.logEvicted.textContent = "";
+      els.logEvicted.classList.add("hidden");
+    }
+  }
+
+  function makeLogLine(entry, filter) {
+    const line = document.createElement("div");
+    const isUart = logSource(entry) === "uart";
+    line.className = isUart ? "log-line uart-line" : "log-line";
+    line.dataset.seq = String(entry.seq || 0);
+    line.dataset.level = normalizeLogLevel(entry.level);
+    line.dataset.text = String(entry.text || "");
+    line.dataset.src = isUart ? "uart" : "proto";
+    if (isUart) {
+      const tag = document.createElement("span");
+      tag.className = "src-tag";
+      tag.textContent = "[UART] ";
+      line.appendChild(tag);
+    }
+    const lvl = document.createElement("span");
+    lvl.className = "lvl-" + (entry.level || "");
+    lvl.textContent = "[" + (entry.level || "?") + "] ";
+    line.appendChild(document.createTextNode((entry.ts || "") + " "));
+    line.appendChild(lvl);
+    line.appendChild(document.createTextNode(entry.text || ""));
+    if (!logMatchesFilter(line.dataset.level, line.dataset.text, filter.level, filter.query, line.dataset.src, filter.source)) {
+      line.classList.add("hidden");
+    }
+    return line;
+  }
+
+  /** One fragment, one trim, one scroll write, one preview update per batch. */
+  function renderLogBatch(batch) {
+    if (!batch || !batch.length) return;
+    const body = els.logBody;
+    const f = currentLogFilter();
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < batch.length; i++) {
+      frag.appendChild(makeLogLine(batch[i], f));
+    }
+    body.appendChild(frag);
+    logDomCount += batch.length;
+    const excess = logDomCount - LOG_DOM_KEEP;
+    if (excess > 0) {
+      for (let i = 0; i < excess; i++) body.removeChild(body.firstChild);
+      logDomCount -= excess;
+      logEvicted += excess;
+    }
+    setLogPreviewFromEntry(batch[batch.length - 1]);
+    updateEvictedLabel();
+    // Single geometry read/write per batch.
+    if (logFollow) body.scrollTop = body.scrollHeight;
+  }
+
+  function isLogCollapsed() {
+    return !els.logDrawer || els.logDrawer.classList.contains("collapsed");
+  }
+
+  /** Collapsed: keep the newest window in memory only — DOM stays untouched. */
+  function appendToBacklog(batch) {
+    for (let i = 0; i < batch.length; i++) logPending.push(batch[i]);
+    const excess = logPending.length - LOG_DOM_KEEP;
+    if (excess > 0) {
+      logPending.splice(0, excess);
+      logEvicted += excess;
+    }
+    setLogPreviewFromEntry(batch[batch.length - 1]);
+    updateEvictedLabel();
+  }
+
+  function enqueuePaused(entry) {
+    logPausedQueue.push(entry);
+    logPausedArrived += 1;
+    if (logPausedQueue.length > LOG_DOM_KEEP) {
+      const over = logPausedQueue.length - LOG_DOM_KEEP;
+      logPausedQueue.splice(0, over);
+      logPausedOverflow += over;
+    }
+    updatePausedCount();
+  }
+
+  /** Apply a get_logs reply, unless "Очистить" invalidated the request. */
+  function applyLogReply(res, gen) {
+    if (gen !== logGeneration) return false;
+    if (!res || !res.lines) return false;
+    if (typeof res.missed === "number") logMissed = res.missed;
+    const lines = res.lines;
+    if (!lines.length) {
+      updateLogTitle(lastState);
+      updateEvictedLabel();
+      return false;
+    }
+    ingestLogLines(lines);
+    return true;
+  }
+
+  async function fetchNewLogs() {
+    const gen = logGeneration;
+    const res = await call("get_logs", lastLogSeq);
+    applyLogReply(res, gen);
+  }
+
+  function updatePausedCount() {
+    if (!els.logPausedCount) return;
+    if (logPaused && logPausedArrived > 0) {
+      let txt = "+" + logPausedArrived;
+      if (logPausedOverflow > 0) txt += " (+" + logPausedOverflow + " вытеснено)";
+      els.logPausedCount.textContent = txt;
+      els.logPausedCount.classList.remove("hidden");
+    } else {
+      els.logPausedCount.textContent = "";
+      els.logPausedCount.classList.add("hidden");
+    }
+  }
+
+  function clampLogHeight(px) {
+    const vh = window.innerHeight || 700;
+    const maxByReserve = Math.max(LOG_H_MIN, vh - LOG_MAIN_RESERVE);
+    const maxByFrac = Math.floor(vh * 0.4);
+    const maxH = Math.max(LOG_H_MIN, Math.min(maxByReserve, maxByFrac));
+    return Math.max(LOG_H_MIN, Math.min(maxH, Math.round(px)));
+  }
+
+  function applyLogHeight(px, persist) {
+    logHeightPx = clampLogHeight(px);
+    if (els.logDrawer) {
+      els.logDrawer.style.setProperty("--log-h", logHeightPx + "px");
+    }
+    if (persist && logSettingsReady) {
+      call("set_ui_settings", {
+        log_drawer_height_px: logHeightPx,
+        log_drawer_open: !els.logDrawer.classList.contains("collapsed"),
+      });
+    }
+  }
+
+  function setLogDrawerOpen(open, persist) {
+    if (!els.logDrawer) return;
+    els.logDrawer.classList.toggle("collapsed", !open);
+    if (els.logChevron) els.logChevron.textContent = open ? "▾" : "▴";
+    if (open) {
+      applyLogHeight(logHeightPx, false);
+      // Render whatever accumulated while collapsed — one batch, one layout.
+      const backlog = logPending;
+      logPending = [];
+      if (backlog.length) {
+        logDomCount = els.logBody.children.length;
+        renderLogBatch(backlog);
+      }
+      if (!logPaused) {
+        logFollow = true;
+        els.logBody.scrollTop = els.logBody.scrollHeight;
+      }
+    }
+    if (persist && logSettingsReady) {
+      call("set_ui_settings", {
+        log_drawer_open: !!open,
+        log_drawer_height_px: logHeightPx,
+      });
+    }
+  }
+
+  async function loadUiSettings() {
+    try {
+      const s = await call("get_ui_settings");
+      if (s && typeof s.log_drawer_height_px === "number") {
+        logHeightPx = clampLogHeight(s.log_drawer_height_px);
+      }
+      applyLogHeight(logHeightPx, false);
+      if (s && s.log_drawer_open) setLogDrawerOpen(true, false);
+      else setLogDrawerOpen(false, false);
+    } catch (e) { /* defaults */ }
+    logSettingsReady = true;
+  }
+
+  // ---- read-only console selector (step 4b) -----------------------------
+
+  const CONSOLE_STATE_TEXT = {
+    off: "",
+    connecting: "подключение…",
+    open: "консоль подключена",
+    busy: "переподключение…",
+    reconnect: "переподключение…",
+    stopped: "",
+  };
+
+  function consolePortsSignature(cons) {
+    const ports = cons && cons.ports ? cons.ports : [];
+    let s = "";
+    for (let i = 0; i < ports.length; i++) {
+      const p = ports[i];
+      s += p.device + ":" + (p.vid_pid || "") + ":" + (p.bridge || "") + ";";
+    }
+    return s + "|" + ((cons && cons.auto_port) || "") + "|" +
+      ((cons && cons.auto_reason) || "");
+  }
+
+  function selectConsoleValue(cons) {
+    const sel = els.consoleSelect;
+    if (!sel) return;
+    const mode = cons ? String(cons.mode || "off") : "off";
+    const port = cons ? String(cons.port || "") : "";
+    const autoPort = (cons && cons.auto_port) || "";
+    if (mode === "auto" && autoPort) sel.value = "auto";
+    else if (mode === "manual" && port) sel.value = "port:" + port;
+    else sel.value = "off";
+    if (!sel.value) sel.value = "off";
+  }
+
+  /** Fill "Выкл / Авто / COMx" — real port names only, no native port. */
+  function fillConsoleSelect(cons, focused) {
+    const sel = els.consoleSelect;
+    if (!sel) return;
+    const keep = focused ? sel.value : null;
+    sel.innerHTML = "";
+    const off = document.createElement("option");
+    off.value = "off";
+    off.textContent = "Выкл";
+    sel.appendChild(off);
+
+    const autoPort = (cons && cons.auto_port) || "";
+    const auto = document.createElement("option");
+    auto.value = "auto";
+    if (autoPort) {
+      auto.textContent = "Авто";
+      auto.title = "USB-UART мост: " + autoPort;
+    } else {
+      auto.textContent = "Авто недоступно";
+      auto.setAttribute("disabled", "disabled");
+      auto.title = (cons && cons.auto_reason) || "USB-UART мост не найден";
+    }
+    sel.appendChild(auto);
+
+    ((cons && cons.ports) || []).forEach(function (p) {
+      const o = document.createElement("option");
+      o.value = "port:" + p.device;
+      o.textContent = p.device;
+      const bits = [];
+      if (p.vid_pid) bits.push(p.vid_pid);
+      if (p.bridge) bits.push(p.bridge);
+      if (p.description) bits.push(p.description);
+      o.title = bits.join(" · ");
+      sel.appendChild(o);
+    });
+
+    if (keep) sel.value = keep;
+    else selectConsoleValue(cons);
+    if (!sel.value) sel.value = "off";
+  }
+
+  function updateConsoleUi(st) {
+    const cons = st && st.console ? st.console : null;
+    const focused = document.activeElement === els.consoleSelect;
+    const sig = consolePortsSignature(cons);
+    if (els.consoleSelect) {
+      // Rebuild only when the real port list changed (keeps focus/selection).
+      if (sig !== consoleSig || !els.consoleSelect.options.length) {
+        consoleSig = sig;
+        fillConsoleSelect(cons, focused);
+      } else if (!focused) {
+        selectConsoleValue(cons);
+      }
+    }
+    if (cons) {
+      consoleChoice = cons.mode || "off";
+      consolePort = cons.port || "";
+    }
+    const state = cons ? String(cons.state || "off") : "off";
+    const running = !!(cons && cons.mode !== "off" &&
+      (state === "open" || state === "connecting" || state === "busy" ||
+       state === "reconnect"));
+    if (els.consoleConnect) {
+      els.consoleConnect.classList.toggle("hidden", running);
+      els.consoleConnect.disabled = !cons || cons.mode === "off";
+    }
+    if (els.consoleDisconnect) {
+      els.consoleDisconnect.classList.toggle("hidden", !running);
+    }
+    if (els.consoleStatus) {
+      let text = "";
+      if (state === "busy") text = "порт занят · переподключение…";
+      else if (state === "reconnect") text = "переподключение…";
+      else if (state === "connecting") text = "подключение…";
+      else if (state === "open") {
+        const p = cons.connected_port || cons.port || "";
+        text = "консоль " + p;
+        if (cons.lines) text += " · " + cons.lines + " стр.";
+      }
+      els.consoleStatus.textContent = text;
+      els.consoleStatus.title = (cons && cons.message) || text;
+      els.consoleStatus.className = "log-cons-status " + state;
+    }
+  }
+
+  /** Modal overlay gate: every user-started connect goes through it. */
+  function askConsoleConfirm() {
+    return new Promise(function (resolve) {
+      if (!els.consoleModal) {
+        resolve(false);
+        return;
+      }
+      consoleModalResolve = resolve;
+      els.consoleModal.classList.remove("hidden");
+      if (els.consoleModalOk) {
+        try { els.consoleModalOk.focus(); } catch (e) { /* ignore */ }
+      }
+    });
+  }
+
+  function closeConsoleModal(ok) {
+    if (els.consoleModal) els.consoleModal.classList.add("hidden");
+    const r = consoleModalResolve;
+    consoleModalResolve = null;
+    if (r) r(!!ok);
+  }
+
+  function consoleModalOpen() {
+    return !!(els.consoleModal && !els.consoleModal.classList.contains("hidden"));
+  }
+
+  async function connectConsoleFlow() {
+    const val = (els.consoleSelect && els.consoleSelect.value) || "off";
+    if (val === "off") return { ok: false, error: "off" };
+    let mode = "off";
+    let port = "";
+    if (val === "auto") mode = "auto";
+    else if (val.indexOf("port:") === 0) {
+      mode = "manual";
+      port = val.slice(5);
+    }
+    // Modal first, so the confirmation appears immediately on the click.
+    const confirmed = await askConsoleConfirm();
+    if (!confirmed) return { ok: false, error: "cancelled" };
+    // Remember the choice (it also survives the next start; nothing opens then).
+    try {
+      await call("set_console_choice", mode, port);
+    } catch (e) { /* ignore */ }
+    let res = null;
+    try {
+      res = await call("connect_console");
+    } catch (e) { /* ignore */ }
+    try {
+      const st = await call("get_state");
+      if (st) applyState(st);
+    } catch (e2) { /* ignore */ }
+    return res || { ok: false };
+  }
+
+  function applyState(st) {
+    lastState = st;
+    if (st.demo) {
+      els.demoBadge.classList.remove("hidden");
+      els.demoPanel.classList.remove("hidden");
+    } else {
+      els.demoBadge.classList.add("hidden");
+      els.demoPanel.classList.add("hidden");
+    }
+    fillPorts(st);
+    setConnection(st);
+    formatBadge(st.format);
+    if (!st.port_open || st.link_status === "offline") {
+      blankMeters();
+    }
+    applyVolumeUi(st.volume_ui || null);
+    updateLogTitle(st);
+    updateConsoleUi(st);
+    // The model itself is not in the polled state (only a summary), so this only
+    // decides whether to ask for it; see pollModel().
+    applyModelSummary(st.model);
+  }
+
+  // ---- columns from the v0.1 model (step 2-2, read-only) ----------------
+
+  /** Highest model epoch already rendered. -1 = nothing rendered yet. */
+  let modelEpoch = -1;
+  /** Per-column "Показать дополнительно" state, by slot name. */
+  let advShown = {};
+  /** The strips element's step-4a children, kept to restore the neutral look. */
+  let neutralStrips = null;
+  let modelRequestInFlight = false;
+
+  /**
+   * Decide from the polled summary whether the columns must change.
+   *
+   * A summary of null means "no model": v0 firmware, no answer, or a reconnect.
+   * That must go back to the untouched step-4a layout, including dropping any
+   * values from the previous model — no stale numbers may survive.
+   */
+  function applyModelSummary(summary) {
+    if (!summary) {
+      if (modelEpoch !== -1) {
+        modelEpoch = -1;
+        advShown = {};
+        restoreNeutralStrips();
+      }
+      return;
+    }
+    if (summary.epoch === modelEpoch) return; // nothing new; nothing to fetch
+    pollModel();
+  }
+
+  function keepNeutralStrips() {
+    if (neutralStrips) return;
+    const strips = els.strips;
+    if (!strips) return;
+    neutralStrips = Array.prototype.slice.call(strips.children);
+  }
+
+  function restoreNeutralStrips() {
+    const strips = els.strips;
+    if (!strips) return;
+    // Re-insert the original nodes in their original order (they were detached,
+    // not cloned, so all their listeners and live meter elements survive).
+    strips.innerHTML = "";
+    if (neutralStrips) {
+      for (let i = 0; i < neutralStrips.length; i++) {
+        const node = neutralStrips[i];
+        // The Output strip gains the model's list/badge in place; strip that
+        // back off so the neutral look is exactly step 4a again.
+        stripModelAdditions(node);
+        node.classList.remove("strip-model", "strip-generic", "generic");
+        delete node.dataset.slot;
+        strips.appendChild(node);
+      }
+    }
+    const note = document.getElementById("modelNote");
+    if (note) note.remove();
+    delete window.__pultModel;
+    setStripsColumns(false);
+  }
+
+  /** Remove the model-only parts a reused node may have gained. */
+  function stripModelAdditions(node) {
+    if (!node || !node.querySelectorAll) return;
+    const extra = node.querySelectorAll(".plist, .adv-toggle, .gen-note, .ro-badge");
+    for (let i = 0; i < extra.length; i++) extra[i].remove();
+    // Unwrap .out-fixed so the step-4a flex layout applies again.
+    const fixed = node.querySelectorAll(":scope > .out-fixed");
+    for (let i = 0; i < fixed.length; i++) {
+      const box = fixed[i];
+      while (box.firstChild) node.insertBefore(box.firstChild, box);
+      box.remove();
+    }
+    restoreOutputPlaceholders(node);
+  }
+
+  /**
+   * Put the step-4a placeholder toggles back where a model control replaced them.
+   *
+   * The neutral look must return exactly, so the placeholders are recreated from
+   * the same shape index.html uses (`<label class="sw"><input type="checkbox"
+   * disabled /><span></span> Text</label>`) — nothing here is a new design.
+   */
+  function restoreOutputPlaceholders(node) {
+    if (!node || !node.querySelector) return;
+    if (!node.querySelector(".placeholder-swap")) return;
+    const swaps = node.querySelectorAll(".placeholder-swap");
+    for (let i = 0; i < swaps.length; i++) swaps[i].remove();
+    const toggles = node.querySelector(".out-toggles");
+    if (!toggles || toggles.querySelector(".sw")) return;
+    ["Нормализация", "Тонкомпенсация", "Ночной режим"].forEach(function (text) {
+      const label = document.createElement("label");
+      label.className = "sw";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.disabled = true;
+      const knob = document.createElement("span");
+      label.appendChild(input);
+      label.appendChild(knob);
+      label.appendChild(document.createTextNode(" " + text));
+      toggles.appendChild(label);
+    });
+  }
+
+  /** Five equal columns (model) vs. the tuned step-4a ratios (neutral). */
+  function setStripsColumns(fromModel) {
+    if (!els.strips) return;
+    els.strips.classList.toggle("from-model-columns", !!fromModel);
+  }
+
+  async function pollModel() {
+    if (modelRequestInFlight) return;
+    modelRequestInFlight = true;
+    let res = null;
+    try {
+      res = await call("get_model", modelEpoch);
+    } catch (e) { /* survive */ }
+    modelRequestInFlight = false;
+    if (!res) return;
+    if (res.changed === false) {
+      // The epoch the bridge holds is the one already on screen.
+      if (typeof res.epoch === "number") modelEpoch = res.epoch;
+      return;
+    }
+    renderModel(res);
+  }
+
+  function fmtNum(v, decimals) {
+    if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+    const n = Number(v);
+    let t = n.toFixed(decimals);
+    if (t.charAt(0) === "-" && Number(t) === 0) t = t.slice(1);
+    return t;
+  }
+
+  function paramDecimals(p) {
+    if (p.step > 0) {
+      let d = 0;
+      let s = p.step;
+      while (d < 2 && Math.abs(s - Math.round(s)) > 1e-9) { s *= 10; d += 1; }
+      return d;
+    }
+    const span = Math.abs(p.max - p.min);
+    if (span >= 100) return 0;
+    if (span >= 10) return 1;
+    return 2;
+  }
+
+  /** Read-only in this step: the tooltip every model control carries. */
+  const READ_ONLY_TIP = "Только чтение: запись параметров появится позже";
+
+  function buildParamRow(p) {
+    const row = document.createElement("div");
+    row.className = "prow";
+    row.dataset.id = p.id;
+    row.dataset.advanced = p.advanced ? "1" : "0";
+    if (p.value === null || p.value === undefined) row.classList.add("unknown");
+
+    const lab = document.createElement("span");
+    lab.className = "plab" + (p.has_label ? "" : " no-label") +
+      (p.advanced ? " adv-mark" : "");
+    lab.textContent = p.name;
+    lab.title = p.id;
+    row.appendChild(lab);
+
+    const ctl = document.createElement("span");
+    ctl.className = "pctl";
+    row.appendChild(ctl);
+
+    const val = document.createElement("span");
+    val.className = "pval";
+    row.appendChild(val);
+
+    if (p.type === 2) {
+      // BOOL: a chip reading on/off, never a checkbox that could be clicked.
+      const on = p.value !== null && p.value !== undefined && Number(p.value) >= 0.5;
+      const chip = document.createElement("span");
+      chip.className = "pchip " + (p.value === null ? "" : (on ? "on" : "off"));
+      chip.textContent = p.text;
+      // Inert and unfocusable: read-only, but the value itself stays crisp.
+      chip.setAttribute("aria-disabled", "true");
+      chip.tabIndex = -1;
+      ctl.appendChild(chip);
+      val.textContent = "";
+    } else if (p.type === 3) {
+      // ENUM: the chosen item's text (§3.2.3 ENUM_ITEMS).
+      const chip = document.createElement("span");
+      chip.className = "pchip enum";
+      chip.textContent = p.text;
+      chip.title = (p.enum && p.enum.length ? p.enum.join(" · ") + "\n" : "") + READ_ONLY_TIP;
+      chip.setAttribute("aria-disabled", "true");
+      chip.tabIndex = -1;
+      ctl.appendChild(chip);
+      val.textContent = "";
+    } else {
+      // Numeric: a disabled range at the real value, plus the value and unit.
+      const input = document.createElement("input");
+      input.type = "range";
+      input.disabled = true;           // read-only: no SET_PARAM in this step
+      input.tabIndex = -1;             // and not reachable by Tab either
+      input.setAttribute("aria-readonly", "true");
+      input.min = String(p.min);
+      input.max = String(p.max);
+      input.step = p.step > 0 ? String(p.step) : "any";
+      input.value = String(p.value === null || p.value === undefined ? p.min : p.value);
+      ctl.appendChild(input);
+      val.textContent = p.text;
+      if (p.unit) {
+        const u = document.createElement("span");
+        u.className = "punit";
+        u.textContent = p.unit;
+        val.appendChild(u);
+      }
+    }
+    // The range is part of "shown": the tooltip carries min…max and the step,
+    // which is what a disabled slider cannot say by itself.
+    const dec = paramDecimals(p);
+    row.title = p.name + " · " + p.id + "\n" +
+      fmtNum(p.min, dec) + " … " + fmtNum(p.max, dec) +
+      (p.unit ? " " + p.unit : "") +
+      (p.step > 0 ? " · шаг " + fmtNum(p.step, dec) : "") +
+      "\n" + READ_ONLY_TIP;
+    return row;
+  }
+
+  /**
+   * A parameter the local table knows for this slot but the model does not
+   * contain. Shown neutrally (§ step-4a "unknown"), never as a live control, so
+   * the strip does not silently lose a row when a build drops a parameter.
+   */
+  function buildUnknownRow(entry) {
+    const row = document.createElement("div");
+    row.className = "prow unknown";
+    row.dataset.id = entry.id;
+    row.dataset.advanced = "0";
+    row.dataset.missing = "1";
+    const lab = document.createElement("span");
+    lab.className = "plab" + (entry.name === entry.id ? " no-label" : "");
+    lab.textContent = entry.name;
+    lab.title = entry.id;
+    row.appendChild(lab);
+    const ctl = document.createElement("span");
+    ctl.className = "pctl";
+    const chip = document.createElement("span");
+    chip.className = "pchip";
+    chip.textContent = "нет в модели";
+    ctl.appendChild(chip);
+    row.appendChild(ctl);
+    const val = document.createElement("span");
+    val.className = "pval";
+    val.textContent = "—";
+    row.appendChild(val);
+    row.title = entry.id + "\nмодуль не прислал этот параметр\nтолько чтение";
+    return row;
+  }
+
+  /** The parameter list for a column, including "нет в модели" rows.
+   *
+   * `skip` holds parameters already rendered elsewhere (the Output column puts
+   * a parameter into its step-4a placeholder instead of the list), so no
+   * parameter can appear twice.
+   */
+  function buildParamList(col, skip) {
+    const list = document.createElement("div");
+    list.className = "plist";
+    const present = {};
+    for (let i = 0; i < col.params.length; i++) {
+      const p = col.params[i];
+      present[p.id] = true;
+      if (skip && skip[p.id]) continue;
+      list.appendChild(buildParamRow(p));
+    }
+    // A parameter this slot is expected to have (it has a label) but the model
+    // does not contain: show it neutrally instead of dropping the row.
+    const expected = (col.expected || []);
+    let missing = 0;
+    for (let i = 0; i < expected.length; i++) {
+      if (present[expected[i].id]) continue;
+      list.appendChild(buildUnknownRow(expected[i]));
+      missing += 1;
+    }
+    if (missing) list.title = missing + " параметр(ов) нет в модели";
+    return list;
+  }
+
+  /** Per-column "Дополнительно" control; null when the column has none. */
+  function buildAdvancedToggle(col, section) {
+    if (!col.advanced_count) return null;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "adv-toggle";
+    btn.setAttribute("aria-expanded", "false");
+    const chev = document.createElement("span");
+    chev.className = "adv-chev";
+    chev.textContent = "▸";
+    btn.appendChild(chev);
+    const txt = document.createElement("span");
+    txt.textContent = "Дополнительно";
+    btn.appendChild(txt);
+    const cnt = document.createElement("span");
+    cnt.className = "adv-count";
+    cnt.textContent = String(col.advanced_count);
+    btn.appendChild(cnt);
+    btn.addEventListener("click", function () {
+      toggleAdvanced(col.slot_name, section, btn);
+    });
+    return btn;
+  }
+
+  /**
+   * Render one column from a model column. A column the pult has no design for
+   * (`known === false`) gets the same generic list, marked as such — a new block
+   * type still shows its grouped parameters instead of disappearing.
+   */
+  function buildColumn(col) {
+    const section = document.createElement("section");
+    section.className = "strip strip-model" + (col.known ? "" : " strip-generic generic");
+    section.dataset.strip = col.slot_name;
+    section.dataset.slot = String(col.slot);
+
+    const head = document.createElement("header");
+    head.className = "strip-h";
+    const h2 = document.createElement("h2");
+    h2.textContent = col.title;
+    h2.title = col.slot_name;
+    head.appendChild(h2);
+    // Read-only badge instead of the step-4a CPU/toggle/gear cluster: there is
+    // nothing to switch off and no settings screen in this step.
+    const ro = document.createElement("span");
+    ro.className = "cpu-badge ro-badge";
+    ro.textContent = "только чтение";
+    ro.title = READ_ONLY_TIP;
+    head.appendChild(ro);
+    section.appendChild(head);
+
+    const sep = document.createElement("div");
+    sep.className = "strip-sep";
+    section.appendChild(sep);
+
+    if (!col.known) {
+      const note = document.createElement("div");
+      note.className = "gen-note";
+      note.textContent = "новый блок · " + col.slot_name;
+      note.title = "Пульт не знает этот блок; параметры показаны как есть";
+      section.appendChild(note);
+    }
+
+    section.appendChild(buildParamList(col));
+    const adv = buildAdvancedToggle(col, section);
+    if (adv) section.appendChild(adv);
+    applyAdvancedVisibility(col.slot_name, section);
+    return section;
+  }
+
+  function applyAdvancedVisibility(slotName, section) {
+    const show = !!advShown[slotName];
+    const rows = section.querySelectorAll(".prow");
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.advanced === "1") rows[i].classList.toggle("hidden", !show);
+    }
+  }
+
+  function toggleAdvanced(slotName, section, btn) {
+    advShown[slotName] = !advShown[slotName];
+    btn.setAttribute("aria-expanded", advShown[slotName] ? "true" : "false");
+    applyAdvancedVisibility(slotName, section);
+  }
+
+  function renderModel(model) {
+    if (!els.strips || !model || !model.columns) return;
+    keepNeutralStrips();
+    // Replace every column except the Output strip: that one owns the live meter
+    // bars and the volume/balance controls, which are v0 features that keep
+    // working with a v0.1 model (volume is DSP_SET_VOLUME, not SET_PARAM). Losing
+    // them would break working functionality, so its node is reused and only the
+    // model's parameter list inside it is rebuilt.
+    const outStrip = findNeutralStrip("out");
+    els.strips.innerHTML = "";
+    for (let i = 0; i < model.columns.length; i++) {
+      const col = model.columns[i];
+      if (col.slot_name === "out" && outStrip) {
+        els.strips.appendChild(buildOutputColumn(col, outStrip));
+      } else {
+        els.strips.appendChild(buildColumn(col));
+      }
+    }
+    modelEpoch = model.epoch;
+    setStripsColumns(true);
+
+    let note = document.getElementById("modelNote");
+    if (!note) {
+      note = document.createElement("div");
+      note.id = "modelNote";
+      note.className = "model-note";
+      const bar = document.querySelector(".topbar");
+      if (bar) bar.appendChild(note);
+    }
+    note.innerHTML = "";
+    const chip = document.createElement("span");
+    chip.textContent = "модель v" + model.proto + " · " + model.param_count + " п.";
+    note.appendChild(chip);
+    note.title = "Прочитано из модуля, только для чтения\n" +
+      "протокол v" + model.proto +
+      " · параметров " + model.param_count +
+      " · слотов " + model.slot_count +
+      "\nlayout_fp 0x" + (Number(model.layout_fp) >>> 0).toString(16).toUpperCase().padStart(8, "0");
+
+    // Test hooks: what the page actually built, without scraping the DOM.
+    window.__pultModel = {
+      epoch: modelEpoch,
+      columns: model.columns.length,
+      slots: model.columns.map(function (c) { return c.slot_name; }),
+      params: model.columns.reduce(function (n, c) { return n + c.params.length; }, 0),
+      readOnly: true,
+    };
+  }
+
+  function findNeutralStrip(slot) {
+    if (!neutralStrips) return null;
+    for (let i = 0; i < neutralStrips.length; i++) {
+      const s = neutralStrips[i];
+      if (s.dataset && s.dataset.strip === slot) return s;
+    }
+    return null;
+  }
+
+  /**
+   * The Output column keeps its step-4a body (meters, fader, balance) and gains
+   * the model's parameter list underneath. Everything already wired in app.js
+   * (`els.peakL`, `els.volFader`, ...) therefore keeps pointing at a live node.
+   *
+   * The body is wrapped in `.out-fixed`: a block that never flexes and never
+   * shrinks, so the parameter list below it cannot take space from the fader.
+   * A parameter the model has also REPLACES its step-4a placeholder toggle, so
+   * "Нормализация" is shown once, from the model, in the placeholder's place.
+   */
+  function buildOutputColumn(col, node) {
+    node.classList.add("strip-model");
+    node.classList.toggle("strip-generic", !col.known);
+    node.dataset.slot = String(col.slot);
+    // Drop a list left by a previous model before adding the new one: no stale
+    // value may survive a rebuild.
+    stripModelAdditions(node);
+
+    const head = node.querySelector(".strip-h");
+    if (head) {
+      const badge = document.createElement("span");
+      badge.className = "cpu-badge ro-badge";
+      badge.textContent = "только чтение";
+      badge.title = READ_ONLY_TIP;
+      head.appendChild(badge);
+    }
+
+    // A parameter that owns a step-4a placeholder is rendered in the placeholder.
+    const inModel = {};
+    for (let i = 0; i < col.params.length; i++) inModel[col.params[i].id] = col.params[i];
+    // `swapped` collects ONLY the ids that moved into a placeholder: those must
+    // be skipped by the list, everything else of the slot still belongs in it.
+    col.swapped = {};
+    fillOutputPlaceholders(node, col, inModel);
+
+    // Wrap the step-4a body FIRST, before the list exists: the loop takes every
+    // remaining child into .out-fixed, so the list must be appended afterwards,
+    // as a sibling. (Appending it first put it INSIDE the flexing block, where it
+    // collapsed to a few pixels and showed no parameters at all.)
+    const fixed = document.createElement("div");
+    fixed.className = "out-fixed";
+    while (node.children.length > 2) {
+      fixed.appendChild(node.children[2]);
+    }
+    node.appendChild(fixed);
+
+    // The list and the ADVANCED control are siblings of .out-fixed, not part of
+    // it, so they can never take space from the meters or the fader.
+    node.appendChild(buildParamList(col, col.swapped));
+    const adv = buildAdvancedToggle(col, node);
+    if (adv) node.appendChild(adv);
+    applyAdvancedVisibility(col.slot_name, node);
+    return node;
+  }
+
+  /** Map a step-4a output placeholder to the model parameter that replaces it. */
+  const OUT_PLACEHOLDERS = [
+    { sel: '.out-toggles .sw:nth-child(1)', id: "out.norm_on" },
+    { sel: '.out-toggles .sw:nth-child(2)', id: "out.loud_on" },
+    { sel: '.out-toggles .sw:nth-child(3)', id: "out.night_on" },
+    { sel: ".lufs-box .lufs-val", id: null }, // LUFS is a meter, not a parameter
+  ];
+
+  /**
+   * Replace each placeholder toggle with the model's control for the same
+   * parameter, in the same place, when the model has it. The placeholder is
+   * removed, never left next to the model row: one parameter, one control.
+   */
+  function fillOutputPlaceholders(node, col, inModel) {
+    for (let i = 0; i < OUT_PLACEHOLDERS.length; i++) {
+      const spec = OUT_PLACEHOLDERS[i];
+      if (!spec.id) continue;
+      const el = node.querySelector(spec.sel);
+      if (!el) continue;
+      const param = inModel[spec.id];
+      if (!param) continue;
+      const sw = el.closest ? el.closest(".sw") || el : el;
+      const row = buildParamRow(param);
+      row.classList.add("placeholder-swap");
+      if (sw && sw.parentNode) sw.parentNode.replaceChild(row, sw);
+      col.swapped[spec.id] = true;
+    }
+  }
+
+  function ingestLogLines(lines) {
+    if (!lines || !lines.length) return 0;
+    const fresh = [];
+    for (let i = 0; i < lines.length; i++) {
+      const entry = lines[i];
+      const seq = entry.seq || 0;
+      if (seq <= lastLogSeq) continue;
+      lastLogSeq = seq;
+      fresh.push(entry);
+    }
+    if (!fresh.length) {
+      updateLogTitle(lastState);
+      return 0;
+    }
+    // Paused: DOM is frozen; queue bounded lines for resume.
+    if (logPaused) {
+      for (let i = 0; i < fresh.length; i++) enqueuePaused(fresh[i]);
+      // The collapsed preview must keep following the newest line even while
+      // the view is paused — otherwise collapsing shows a stale line.
+      setLogPreviewFromEntry(fresh[fresh.length - 1]);
+      return fresh.length;
+    }
+    if (isLogCollapsed()) appendToBacklog(fresh);
+    else renderLogBatch(fresh);
+    updateLogTitle(lastState);
+    return fresh.length;
+  }
+
+  // Test hooks (filter / pause) — no behavior change for users.
+  window.__pultLog = {
+    matchesFilter: logMatchesFilter,
+    normalizeLevel: normalizeLogLevel,
+    getLastSeq: function () { return lastLogSeq; },
+    getPaused: function () { return logPaused; },
+    getPausedArrived: function () { return logPausedArrived; },
+    getPausedOverflow: function () { return logPausedOverflow; },
+    getQueued: function () { return logPausedQueue.length; },
+    getPending: function () { return logPending.length; },
+    getEvicted: function () { return evictedTotal(); },
+    getDomCount: function () { return els.logBody ? els.logBody.children.length : 0; },
+    getTopSeq: function () {
+      const first = els.logBody && els.logBody.firstElementChild;
+      return first ? Number(first.dataset.seq) : 0;
+    },
+    getScrollTop: function () { return els.logBody ? els.logBody.scrollTop : 0; },
+    getHeight: function () { return logHeightPx; },
+    getGeneration: function () { return logGeneration; },
+    getTitle: function () { return logTitleText; },
+    getEvictedLabel: function () {
+      return els.logEvicted ? els.logEvicted.textContent : "";
+    },
+    getPausedLabel: function () {
+      return els.logPausedCount ? els.logPausedCount.textContent : "";
+    },
+    getVisibleCount: function () {
+      const body = els.logBody;
+      if (!body) return 0;
+      let n = 0;
+      for (let i = 0; i < body.children.length; i++) {
+        if (!body.children[i].classList.contains("hidden")) n++;
+      }
+      return n;
+    },
+    ingestLines: ingestLogLines,
+    // Simulate a get_logs reply that arrives after "Очистить".
+    applyReply: applyLogReply,
+    isOpen: function () {
+      return els.logDrawer && !els.logDrawer.classList.contains("collapsed");
+    },
+    getMissed: function () { return logMissed; },
+    getPreview: function () { return els.logPreview ? els.logPreview.textContent : ""; },
+    setMissed: function (n) { logMissed = Number(n) || 0; updateEvictedLabel(); },
+    getSourceFilter: function () {
+      return (els.logSource && els.logSource.value) || "all";
+    },
+    getUartCount: function () {
+      const body = els.logBody;
+      if (!body) return 0;
+      let n = 0;
+      for (let i = 0; i < body.children.length; i++) {
+        if (body.children[i].dataset.src === "uart") n++;
+      }
+      return n;
+    },
+  };
+
+  // Console test hooks (no behaviour change for users).
+  window.__pultConsole = {
+    isModalOpen: consoleModalOpen,
+    /** Connect without touching the modal (simulates an outside click path). */
+    connect: function () { return connectConsoleFlow(); },
+    cancel: function () { closeConsoleModal(false); },
+    ok: function () { closeConsoleModal(true); },
+    getChoice: function () { return consoleChoice; },
+    getPort: function () { return consolePort; },
+    getOptions: function () {
+      const sel = els.consoleSelect;
+      if (!sel) return [];
+      const out = [];
+      for (let i = 0; i < sel.options.length; i++) {
+        out.push({
+          value: sel.options[i].value,
+          text: sel.options[i].textContent,
+          disabled: !!sel.options[i].disabled,
+        });
+      }
+      return out;
+    },
+    getStatusText: function () {
+      return els.consoleStatus ? els.consoleStatus.textContent : "";
+    },
+    getTitle: function () { return logTitleText; },
+    isConnectVisible: function () {
+      return !!(els.consoleConnect && !els.consoleConnect.classList.contains("hidden"));
+    },
+    isDisconnectVisible: function () {
+      return !!(els.consoleDisconnect && !els.consoleDisconnect.classList.contains("hidden"));
+    },
+    /** Last state applied to the UI (evaluate_js cannot await JS promises). */
+    getState: function () {
+      if (!lastState) return null;
+      return {
+        console: lastState.console || null,
+        log_meta: lastState.log_meta || null,
+        demo: !!lastState.demo,
+      };
+    },
+  };
+
+  function applyVolumeUi(ui) {
+    if (lastState) lastState.volume_ui = ui;
+    const locked = !ui || ui.locked;
+    if (els.volBlock) {
+      els.volBlock.classList.toggle("vol-locked", locked);
+      els.volBlock.title = locked ? (ui && ui.hint) || "" : "";
+    }
+    if (els.volHint) {
+      els.volHint.textContent = (ui && ui.hint) || "Модуль ещё не сообщил громкость";
+    }
+    if (els.volReadout) {
+      els.volReadout.textContent = (ui && ui.readout) || "—";
+    }
+    const disable = locked;
+    [els.volFader, els.volPlus, els.volMinus, els.volMute, els.balSlider].forEach(function (el) {
+      if (el) el.disabled = disable;
+    });
+    if (els.balRow) els.balRow.classList.toggle("disabled-block", locked);
+
+    if (!ui || locked) {
+      if (els.balReadout) els.balReadout.textContent = "—";
+      if (els.volMute) els.volMute.classList.remove("on");
+      return;
+    }
+    if (!volGesture && els.volFader && ui.fader_cdb != null) {
+      els.volFader.value = String(ui.fader_cdb);
+    }
+    if (els.volMute) {
+      els.volMute.classList.toggle("on", !!ui.mute);
+      els.volMute.textContent = ui.mute ? "Mute ●" : "Mute";
+    }
+    // Follow module whenever the user is not actively dragging balance
+    // (focus alone must not freeze the thumb).
+    if (els.balSlider && ui.balance_thumb != null && !balGesture) {
+      els.balSlider.value = String(ui.balance_thumb);
+    }
+    if (els.balReadout && ui.balance_db != null && !balGesture) {
+      const b = ui.balance_db;
+      els.balReadout.textContent = (b > 0 ? "+" : "") + String(b);
+    }
+  }
+
+  function api() {
+    return window.pywebview && window.pywebview.api;
+  }
+
+  async function call(method) {
+    const a = api();
+    if (!a || !a[method]) return null;
+    const args = Array.prototype.slice.call(arguments, 1);
+    return await a[method].apply(a, args);
+  }
+
+  function scheduleState() {
+    setTimeout(pollState, STATE_MS);
+  }
+
+  function scheduleMeters() {
+    setTimeout(pollMeters, METERS_MS);
+  }
+
+  async function pollState() {
+    const seq = actionSeq;
+    try {
+      const st = await call("get_state");
+      // Ignore a poll that finished after a newer user action (out-of-order js_api).
+      if (seq !== actionSeq) {
+        scheduleState();
+        return;
+      }
+      if (st) applyState(st);
+    } catch (e) { /* survive */ }
+    try {
+      await fetchNewLogs();
+    } catch (e2) { /* survive */ }
+    scheduleState();
+  }
+
+  async function pollMeters() {
+    try {
+      const m = await call("get_meters");
+      if (m) applyMeters(m);
+      else blankMeters();
+    } catch (e) { /* survive */ }
+    scheduleMeters();
+  }
+
+  els.btnRefresh.addEventListener("click", async function () {
+    await call("refresh_ports");
+    try {
+      const st = await call("get_state");
+      if (st) applyState(st);
+    } catch (e) { /* ignore */ }
+  });
+
+  els.portSelect.addEventListener("change", async function () {
+    const v = els.portSelect.value;
+    if (v === "auto") await call("set_port", "auto", "");
+    else if (v.indexOf("manual:") === 0) await call("set_port", "manual", v.slice(7));
+    try {
+      const st = await call("get_state");
+      if (st) applyState(st);
+    } catch (e) { /* ignore */ }
+  });
+
+  els.logBody.addEventListener("scroll", function () {
+    if (logPaused) return;
+    logFollow = nearLogBottom();
+  });
+
+  if (els.logSource) {
+    els.logSource.addEventListener("change", applyLogFilters);
+  }
+
+  // ---- console controls -------------------------------------------------
+  if (els.consoleSelect) {
+    els.consoleSelect.addEventListener("change", async function () {
+      const v = els.consoleSelect.value;
+      let mode = "off";
+      let port = "";
+      if (v === "auto") mode = "auto";
+      else if (v.indexOf("port:") === 0) {
+        mode = "manual";
+        port = v.slice(5);
+      }
+      try { await call("set_console_choice", mode, port); } catch (e) { /* ignore */ }
+      try {
+        const st = await call("get_state");
+        if (st) applyState(st);
+      } catch (e2) { /* ignore */ }
+    });
+  }
+  if (els.consoleConnect) {
+    els.consoleConnect.addEventListener("click", function () {
+      connectConsoleFlow();
+    });
+  }
+  if (els.consoleDisconnect) {
+    els.consoleDisconnect.addEventListener("click", async function () {
+      try { await call("disconnect_console"); } catch (e) { /* ignore */ }
+      try {
+        const st = await call("get_state");
+        if (st) applyState(st);
+      } catch (e2) { /* ignore */ }
+    });
+  }
+  if (els.consoleModalOk) {
+    els.consoleModalOk.addEventListener("click", function () { closeConsoleModal(true); });
+  }
+  if (els.consoleModalCancel) {
+    els.consoleModalCancel.addEventListener("click", function () { closeConsoleModal(false); });
+  }
+  if (els.consoleModal) {
+    els.consoleModal.addEventListener("click", function (ev) {
+      // Click on the dimmed backdrop = cancel.
+      if (ev.target === els.consoleModal) closeConsoleModal(false);
+    });
+  }
+  document.addEventListener("keydown", function (ev) {
+    if (!consoleModalOpen()) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      closeConsoleModal(false);
+    } else if (ev.key === "Enter") {
+      ev.preventDefault();
+      closeConsoleModal(true);
+    }
+  });
+
+  els.logToggle.addEventListener("click", function () {
+    const open = els.logDrawer.classList.contains("collapsed");
+    setLogDrawerOpen(open, true);
+  });
+
+  if (els.logLevel) {
+    els.logLevel.addEventListener("change", applyLogFilters);
+  }
+  if (els.logSearch) {
+    els.logSearch.addEventListener("input", applyLogFilters);
+  }
+  if (els.logPause) {
+    els.logPause.addEventListener("click", function () {
+      logPaused = !logPaused;
+      els.logPause.textContent = logPaused ? "Продолжить" : "Пауза";
+      els.logPause.classList.toggle("on", logPaused);
+      if (!logPaused) {
+        // Resume: one batch, then jump to the end.
+        const queued = logPausedQueue;
+        logPausedQueue = [];
+        logPausedArrived = 0;
+        // Lines pushed out of the paused queue are gone for good — keep them
+        // in the evicted total after leaving pause.
+        logEvicted += logPausedOverflow;
+        logPausedOverflow = 0;
+        updatePausedCount();
+        logFollow = true;
+        if (queued.length) {
+          if (isLogCollapsed()) appendToBacklog(queued);
+          else {
+            logDomCount = els.logBody.children.length;
+            renderLogBatch(queued);
+          }
+        }
+        els.logBody.scrollTop = els.logBody.scrollHeight;
+        updateEvictedLabel();
+      } else {
+        logFollow = false;
+      }
+    });
+  }
+  if (els.logClear) {
+    els.logClear.addEventListener("click", async function () {
+      // Invalidate any in-flight get_logs before it can re-add cleared lines.
+      logGeneration += 1;
+      try {
+        await call("clear_logs");
+      } catch (e) { /* ignore */ }
+      els.logBody.innerHTML = "";
+      logDomCount = 0;
+      logPending = [];
+      logPausedQueue = [];
+      logEvicted = 0;
+      logMissed = 0;
+      logPausedOverflow = 0;
+      logPausedArrived = 0;
+      updatePausedCount();
+      setLogPreviewFromEntry(null);
+      try {
+        const res = await call("get_logs", 0);
+        if (res && typeof res.last_seq === "number") lastLogSeq = res.last_seq;
+        if (res && typeof res.missed === "number") logMissed = res.missed;
+      } catch (e2) { /* ignore */ }
+      updateEvictedLabel();
+      updateLogTitle(lastState);
+    });
+  }
+
+  if (els.logResize) {
+    els.logResize.addEventListener("pointerdown", function (ev) {
+      if (els.logDrawer.classList.contains("collapsed")) return;
+      ev.preventDefault();
+      const startY = ev.clientY;
+      const startH = logHeightPx;
+      const ptr = ev.pointerId;
+      try { els.logResize.setPointerCapture(ptr); } catch (e) { /* ignore */ }
+
+      function onMove(e) {
+        // Dragging the top edge up increases height.
+        const next = startH + (startY - e.clientY);
+        applyLogHeight(next, false);
+      }
+      function onUp() {
+        els.logResize.removeEventListener("pointermove", onMove);
+        els.logResize.removeEventListener("pointerup", onUp);
+        els.logResize.removeEventListener("pointercancel", onUp);
+        applyLogHeight(logHeightPx, true);
+      }
+      els.logResize.addEventListener("pointermove", onMove);
+      els.logResize.addEventListener("pointerup", onUp);
+      els.logResize.addEventListener("pointercancel", onUp);
+    });
+  }
+
+  window.addEventListener("resize", function () {
+    if (!els.logDrawer.classList.contains("collapsed")) {
+      applyLogHeight(logHeightPx, false);
+    }
+  });
+
+  function enqueueVolume(opts) {
+    const seq = ++actionSeq;
+    volChain = volChain.then(async function () {
+      const res = await call(
+        "apply_volume",
+        opts.volume_cdb,
+        opts.mute,
+        opts.balance_db,
+        opts.gesture || null
+      );
+      if (seq !== actionSeq) return null;
+      if (res && res.volume_ui) applyVolumeUi(res.volume_ui);
+      return res;
+    }).catch(function () { return null; });
+    return volChain;
+  }
+
+  function enqueueNudge(delta) {
+    const seq = ++actionSeq;
+    volChain = volChain.then(async function () {
+      const res = await call("nudge_volume", delta);
+      if (seq !== actionSeq) return null;
+      if (res && res.volume_ui) applyVolumeUi(res.volume_ui);
+      return res;
+    }).catch(function () { return null; });
+    return volChain;
+  }
+
+  function enqueueMuteToggle() {
+    const seq = ++actionSeq;
+    volChain = volChain.then(async function () {
+      const res = await call("toggle_mute");
+      if (seq !== actionSeq) return null;
+      if (res && res.volume_ui) applyVolumeUi(res.volume_ui);
+      return res;
+    }).catch(function () { return null; });
+    return volChain;
+  }
+
+  /** Pure geometry helpers (also used by automated UI tests). */
+  window.__pult_slider_hit_thumb = function (el, clientX, clientY, vertical) {
+    const rect = el.getBoundingClientRect();
+    const min = Number(el.min);
+    const max = Number(el.max);
+    const val = Number(el.value);
+    const t = max === min ? 0 : (val - min) / (max - min);
+    const half = 12;
+    if (vertical) {
+      // writing-mode:vertical-lr + direction:rtl → max at top.
+      const y = rect.top + (1 - t) * rect.height;
+      return (
+        Math.abs(clientY - y) <= half &&
+        clientX >= rect.left - 4 &&
+        clientX <= rect.right + 4
+      );
+    }
+    const x = rect.left + t * rect.width;
+    return (
+      Math.abs(clientX - x) <= half &&
+      clientY >= rect.top - 4 &&
+      clientY <= rect.bottom + 4
+    );
+  };
+
+  window.__pult_slider_value_from_delta = function (el, startVal, dx, dy, vertical) {
+    const rect = el.getBoundingClientRect();
+    const min = Number(el.min);
+    const max = Number(el.max);
+    const step = Number(el.step) || 1;
+    const span = max - min;
+    let raw;
+    if (vertical) {
+      const h = Math.max(1, rect.height);
+      // Pointer down → lower value (toward min / quieter on this fader).
+      raw = startVal - (dy / h) * span;
+    } else {
+      const w = Math.max(1, rect.width);
+      raw = startVal + (dx / w) * span;
+    }
+    const snapped = Math.round(raw / step) * step;
+    return Math.max(min, Math.min(max, snapped));
+  };
+
+  function bindCustomSlider(el, opts) {
+    if (!el) return;
+    const vertical = !!opts.vertical;
+    let dragging = false;
+    let startVal = 0;
+    let startX = 0;
+    let startY = 0;
+    let moved = false;
+    let lastVal = 0;
+
+    function setGesture(on) {
+      if (opts.setGesture) opts.setGesture(on);
+    }
+
+    function onDown(e) {
+      if (el.disabled) return;
+      // Own all pointer behaviour — never let the native range seek to the click.
+      e.preventDefault();
+      if (!window.__pult_slider_hit_thumb(el, e.clientX, e.clientY, vertical)) {
+        return; // track press: ignore entirely, even if the pointer later moves
+      }
+      // preventDefault would leave the control unfocused; restore focus for keys.
+      try {
+        el.focus({ preventScroll: true });
+      } catch (err) {
+        el.focus();
+      }
+      dragging = true;
+      moved = false;
+      startVal = Number(el.value);
+      lastVal = startVal;
+      startX = e.clientX;
+      startY = e.clientY;
+      setGesture(true);
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch (err) { /* ignore */ }
+      if (opts.onStart) opts.onStart();
+    }
+
+    function onMove(e) {
+      if (!dragging) return;
+      e.preventDefault();
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      moved = true;
+      const next = window.__pult_slider_value_from_delta(el, startVal, dx, dy, vertical);
+      if (next === lastVal) return;
+      lastVal = next;
+      el.value = String(next);
+      if (opts.onMove) opts.onMove(next);
+    }
+
+    function onUp(e) {
+      if (!dragging) return;
+      dragging = false;
+      setGesture(false);
+      try {
+        el.releasePointerCapture(e.pointerId);
+      } catch (err) { /* ignore */ }
+      if (opts.onEnd) opts.onEnd(moved, lastVal, startVal);
+    }
+
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+    // Block native input/change from keyboard or leftover browser behaviour.
+    el.addEventListener("input", function (e) {
+      e.preventDefault();
+    });
+    el.addEventListener("change", function (e) {
+      e.preventDefault();
+    });
+
+    el.addEventListener("keydown", function (e) {
+      if (el.disabled) return;
+      const step = Number(el.step) || 1;
+      let delta = 0;
+      // Every key is one slider step (no Home/End/Page jump).
+      if (vertical) {
+        if (e.key === "ArrowUp" || e.key === "ArrowRight" || e.key === "PageUp" || e.key === "End") {
+          delta = step;
+        } else if (e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "PageDown" || e.key === "Home") {
+          delta = -step;
+        } else {
+          return;
+        }
+      } else {
+        if (e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "PageUp" || e.key === "End") {
+          delta = step;
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "PageDown" || e.key === "Home") {
+          delta = -step;
+        } else {
+          return;
+        }
+      }
+      e.preventDefault();
+      const min = Number(el.min);
+      const max = Number(el.max);
+      const next = Math.max(min, Math.min(max, Number(el.value) + delta));
+      el.value = String(next);
+      // Complete discrete action — never leave gesture flags stuck.
+      setGesture(false);
+      if (opts.onKey) opts.onKey(next);
+    });
+  }
+
+  function bindVolume() {
+    if (!els.volFader) return;
+
+    bindCustomSlider(els.volFader, {
+      vertical: true,
+      setGesture: function (on) { volGesture = on; },
+      onStart: function () {
+        enqueueVolume({ gesture: "start" });
+      },
+      onMove: function (cdb) {
+        enqueueVolume({ volume_cdb: cdb, gesture: "move" });
+      },
+      onEnd: function (moved, cdb) {
+        if (moved) enqueueVolume({ volume_cdb: cdb, gesture: "end" });
+        else enqueueVolume({ gesture: "end" });
+      },
+      onKey: function (cdb) {
+        enqueueVolume({ volume_cdb: cdb });
+      },
+    });
+
+    if (els.volPlus) {
+      els.volPlus.addEventListener("click", function () {
+        enqueueNudge(1.0);
+      });
+    }
+    if (els.volMinus) {
+      els.volMinus.addEventListener("click", function () {
+        enqueueNudge(-1.0);
+      });
+    }
+    if (els.volMute) {
+      els.volMute.addEventListener("click", function () {
+        enqueueMuteToggle();
+      });
+    }
+    if (els.balSlider) {
+      bindCustomSlider(els.balSlider, {
+        vertical: false,
+        setGesture: function (on) { balGesture = on; },
+        onStart: function () {
+          enqueueVolume({ gesture: "start" });
+        },
+        onMove: function (b) {
+          if (els.balReadout) {
+            els.balReadout.textContent = (b > 0 ? "+" : "") + String(b);
+          }
+          enqueueVolume({ balance_db: b, gesture: "move" });
+        },
+        onEnd: function (moved, b) {
+          if (moved) enqueueVolume({ balance_db: b, gesture: "end" });
+          else enqueueVolume({ gesture: "end" });
+        },
+        onKey: function (b) {
+          if (els.balReadout) {
+            els.balReadout.textContent = (b > 0 ? "+" : "") + String(b);
+          }
+          enqueueVolume({ balance_db: b });
+        },
+      });
+    }
+  }
+  bindVolume();
+
+  function bindDemo() {
+    document.getElementById("demoSilence").addEventListener("change", function (e) {
+      call("demo_action", "silence", e.target.checked);
+    });
+    document.getElementById("demoStopMeters").addEventListener("change", function (e) {
+      call("demo_action", "stop_meters", e.target.checked);
+    });
+    document.getElementById("demoUnplug").addEventListener("click", function () {
+      call("demo_action", "unplug");
+    });
+    document.getElementById("demoReplug").addEventListener("click", function () {
+      call("demo_action", "replug");
+    });
+    document.getElementById("demoReboot").addEventListener("click", function () {
+      call("demo_action", "reboot");
+    });
+    document.getElementById("demoFormat").addEventListener("click", function () {
+      call("demo_action", "format", { rate_hz: 48000, slot_bits: 16 });
+    });
+    document.getElementById("demoVolKey").addEventListener("click", function () {
+      call("demo_action", "volume_key", 1.0);
+    });
+    document.getElementById("demoLog").addEventListener("click", function () {
+      call("demo_action", "log", "демо: событие журнала");
+    });
+  }
+  bindDemo();
+
+  window.addEventListener("pywebviewready", function () {
+    // Start polling immediately; settings load must not delay log/meters.
+    pollState();
+    pollMeters();
+    loadUiSettings();
+  });
+
+  applyState({
+    demo: false,
+    connected: false,
+    link_status: "offline",
+    port_open: false,
+    ports: [],
+    port_mode: "auto",
+    format: null,
+    meters: null,
+    volume: null,
+    firmware: "",
+    opened_port: "",
+  });
+  updateLogTitle({ demo: false, opened_port: "" });
+})();

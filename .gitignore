@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Local settings and machine-specific files
+*.code-workspace
+.vscode/
+ui_settings.json
+.pult_settings.json
+
+# Logs and capture artefacts
+*.log
+logs/
+screenshots/

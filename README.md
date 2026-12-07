@@ -16,3 +16,81 @@ Initial desktop shell target: Python + pyserial + pywebview. The frontend can us
 - [SB16 Universal DSP Control Protocol v1.0 — draft](docs/PROTOCOL.md)
 
 The protocol file mirrors the canonical draft in [Witaliy76/SB16](https://github.com/Witaliy76/SB16/blob/main/docs/PROTOCOL.md). Keep both copies synchronized.
+
+## Requirements
+
+- **OS:** Windows 10 or Windows 11 (owner decision 2026-12-03). Windows 10 support is
+  declared by owner decision; no Windows 10 run has been performed so far.
+- **Python:** 3.11 … 3.15 (checked on this machine: 3.14.8). Needed by
+  `pythonnet==3.2.1` (`requires_python >=3.11,<3.16`, PyPI).
+- **WebView2 Runtime** (Microsoft Edge WebView2) — required by `pywebview` on Windows.
+- A hardware module is not required for the unit tests and for the demo mode.
+
+## Install
+
+Local venv inside the repository (not committed):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+```
+
+Pinned versions: `pyserial==3.5`, `pywebview==6.2.1`, `pythonnet==3.2.1` (Windows only).
+
+## Run
+
+Demo (no hardware, in-process fake module — **does not** open a real COM port):
+
+```powershell
+.\.venv\Scripts\python.exe app.py --demo
+```
+
+- `--volume-on-subscribe` (demo only): after an accepted `DSP_SUBSCRIBE` the fake module
+  sends `DSP_VOLUME` (a planned SB change).
+- `--demo-v0` (demo only): the fake module behaves like the **current v0 firmware** —
+  `DSP_GET_CAPS` / `DESC` / `STATE` are unknown message types for it (`ACK UNSUPPORTED`,
+  silence without `WANT_ACK`). Without this option the demo emulates **v0.1**:
+  CAPS / DESC / STATE are answered per §3.2.1-3.2.4 from the table in `demo_chain.py`.
+
+Live module (when available):
+
+```powershell
+.\.venv\Scripts\python.exe app.py
+```
+
+Port: "Auto (303A:1001)" or a manual selection; changing the port restarts the transport.
+The port is always opened with `dtr=False`, `rts=False` (D-094).
+
+The pult only **reads** the v0.1 parameter model (`DSP_GET_CAPS` → `DSP_DESC` pages →
+`DSP_STATE` pages); no write path exists in this stage of the UI.
+
+## Module console (read-only)
+
+- The console is a second serial port (USB-UART bridge). It is opened read-only:
+  **no byte is ever written** to it, and it is opened with `dtr=False`, `rts=False`
+  *before* `open()`, so the module cannot be reset.
+- The pult **never** opens the console on startup: the choice is only remembered and
+  preselected; connecting happens by an explicit button and confirmation dialog.
+- Console failure never affects meters or volume (own thread, own port).
+- Baud rate: **115200** (`CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200` in the firmware
+  `sdkconfig`, checked read-only).
+- In demo mode the console is a fake source; no real port is opened.
+
+## Test
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+The suite is plain `unittest` and needs no hardware module. Tests that need a real
+WebView2 window are skipped when the WebView2 Runtime is unavailable, so a machine
+without it reports skips instead of failures.
+
+## Port rule (D-094)
+
+Open the module Serial/JTAG port only with `dtr=False`, `rts=False` — otherwise the
+ESP32-S3 resets (`rst:0x15`).
+
+## History
+
+The history before 2026-12-07 is in `DSP_for_ESP`, branch `pult-app-v0` (commit `0a62e68`).

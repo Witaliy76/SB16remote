@@ -1,0 +1,751 @@
+"""Serial transport for SB16 (COM native USB + optional read-only COM6 log)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import logging
+import threading
+import time
+from typing import Callable, List, Optional, Protocol
+
+import serial
+from serial.tools import list_ports
+
+import codec
+import model_session as ms
+
+log = logging.getLogger(__name__)
+
+ESP32S3_VID = 0x303A
+ESP32S3_PID = 0x1001
+
+ACK_TIMEOUT_S = 0.20
+ACK_MAX_RETRIES = 3
+REOPEN_INTERVAL_S = 0.50
+SUBSCRIBE_BACKOFF_CAP_S = 1.00
+METERS_WATCHDOG_S = 2.00
+VOLUME_MIN_INTERVAL_S = 1.0 / 25.0  # at most 25 SET_VOLUME frames/s
+
+
+class SerialLike(Protocol):
+    def read(self, size: int = 1) -> bytes: ...
+    def write(self, data: bytes) -> int: ...
+    def flush(self) -> None: ...
+    def close(self) -> None: ...
+
+
+def list_serial_ports() -> List[dict]:
+    """Return available COM ports, marking ESP32-S3 native USB-JTAG."""
+    out = []
+    for p in list_ports.comports():
+        is_s3 = (p.vid == ESP32S3_VID and p.pid == ESP32S3_PID)
+        out.append({
+            "device": p.device,
+            "description": p.description or "",
+            "vid": p.vid,
+            "pid": p.pid,
+            "is_esp32s3": is_s3,
+        })
+    out.sort(key=lambda x: (not x["is_esp32s3"], x["device"]))
+    return out
+
+
+def find_esp32s3_port() -> Optional[str]:
+    for p in list_serial_ports():
+        if p["is_esp32s3"]:
+            return p["device"]
+    return None
+
+
+@dataclass
+class TransportCallbacks:
+    on_connection: Callable[[bool, str], None]
+    on_pong: Callable[[dict], None]
+    on_volume: Callable[[dict], None]
+    on_meters: Callable[[dict], None]
+    on_event: Callable[[dict], None]
+    on_log: Callable[[dict], None]
+    on_stats: Callable[[dict], None]
+    on_error: Callable[[dict], None]
+    # DSP_SET_VOLUME ACK outcome: {"ok": bool, "volume": (cdb, mute, bal), "result"?: int}
+    on_volume_ack: Optional[Callable[[dict], None]] = None
+    # Complete v0.1 model read (CAPS -> DESC -> STATE). None = nobody cares.
+    on_model: Optional[Callable[[object], None]] = None
+
+
+class PultTransport:
+    """Single-thread serial owner with ACK retries, last-value-wins volume, and reconnect.
+
+    Only the serial thread writes to the port. Callers queue volume/subscription
+    intents; an injectable clock and serial_factory support unit tests.
+    """
+
+    def __init__(
+        self,
+        callbacks: TransportCallbacks,
+        clock: Optional[Callable[[], float]] = None,
+        serial_factory: Optional[Callable[..., SerialLike]] = None,
+        find_port: Optional[Callable[[], Optional[str]]] = None,
+    ) -> None:
+        self._cb = callbacks
+        self._clock = clock or time.monotonic
+        self._serial_factory = serial_factory or self._default_serial_factory
+        self._find_port = find_port or find_esp32s3_port
+
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+        # User preference (None = auto rediscover 303A:1001) vs currently opened device.
+        self._port_pref: Optional[str] = None
+        self._opened_port: Optional[str] = None
+        self._ser: Optional[SerialLike] = None
+        self._dec = codec.SlipDecoder()
+        self._seq = 0
+        self._tx_dropped = 0
+        self._connected = False
+        self._need_reconnect = False
+
+        # Desired subscription (re-applied after reconnect / BOOTED)
+        self._sub_mask = codec.STREAM_LEVELS
+        self._sub_hz = 20
+        self._sub_waiting_ack = False
+        self._sub_seq = 0
+        self._sub_ack_since = 0.0
+        self._sub_acked = False
+        self._sub_acked_at = 0.0
+        self._sub_confirmed = False
+        self._sub_tries = 0
+        self._sub_next_at = 0.0
+        self._last_meters_at = 0.0
+        # One-shot TX of current mask/hz from the serial thread (incl. unsubscribe 0,0).
+        self._sub_send_once = False
+        self._ping_requested = False
+
+        # Last-value-wins pending volume (never auto-sent by transport).
+        # ``gen`` is a bridge intent generation; ACK callbacks echo it so a
+        # stale ACK cannot drop a newer intent (A→B→A safe).
+        self._pending_vol: Optional[tuple] = None
+        self._pending_gen: int = 0
+        self._vol_waiting_ack = False
+        self._vol_seq = 0
+        self._vol_sent_at = 0.0
+        self._vol_attempts = 0
+        self._vol_inflight: Optional[tuple] = None
+        self._vol_inflight_gen: int = 0
+        self._vol_last_tx_at = 0.0
+        # Bumped on discard so a TX that already took pending cannot re-arm.
+        self._vol_epoch: int = 0
+
+        self._last_stats_at = 0.0
+
+        # v0.1 model read (read-only; never sends SET_PARAM). Created lazily in
+        # the serial thread so ``send`` is always that thread's own write.
+        self._model: Optional[ms.ModelSession] = None
+        self._model_enabled = callbacks.on_model is not None
+
+    @staticmethod
+    def _default_serial_factory(port: str) -> serial.Serial:
+        ser = serial.Serial()
+        ser.port = port
+        ser.baudrate = 115200
+        ser.timeout = 0.02
+        ser.write_timeout = 0.10
+        # Never assert DTR/RTS: ESP32-S3 resets on USB_UART_CHIP_RESET otherwise (D-094)
+        ser.dtr = False
+        ser.rts = False
+        ser.open()
+        return ser
+
+    def start(self, port: Optional[str] = None) -> None:
+        self.stop()
+        # None means auto mode: rediscover 303A:1001 on every reopen.
+        self._port_pref = port
+        self._opened_port = None
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="pult-serial", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        # Port close belongs to the serial thread; if it already exited, mop up.
+        if self._ser is not None:
+            self._close_port(notify=True)
+
+    def set_volume(
+        self, volume_cdb: int, mute: int, balance_db: int, gen: int = 0
+    ) -> None:
+        with self._lock:
+            self._pending_vol = (int(volume_cdb), 1 if mute else 0, int(balance_db))
+            self._pending_gen = int(gen)
+
+    def discard_volume(self) -> None:
+        """Drop pending / in-flight volume (lock events: disconnect, BOOTED, no-reply)."""
+        self._discard_volume()
+
+    def set_subscription(self, mask: int, hz: int) -> None:
+        with self._lock:
+            self._sub_mask = mask & 0xFFFF
+            self._sub_hz = max(0, min(30, int(hz)))
+            self._reset_subscription_state_unlocked()
+            self._sub_next_at = 0.0
+            # Serial thread must emit the new desire once (including DSP_SUBSCRIBE(0,0)).
+            self._sub_send_once = True
+
+    def request_ping(self) -> None:
+        """Ask the serial thread to send MSG_PING (e.g. after EVENT BOOTED)."""
+        with self._lock:
+            self._ping_requested = True
+
+    def _resolve_target_port(self) -> Optional[str]:
+        if self._port_pref is not None:
+            return self._port_pref
+        return self._find_port()
+
+    def _open_port(self) -> bool:
+        target = self._resolve_target_port()
+        if not target:
+            return False
+        try:
+            ser = self._serial_factory(port=target)
+            self._ser = ser
+            self._opened_port = target
+            self._dec.reset_partial()
+            self._connected = True
+            self._need_reconnect = False
+            self._discard_volume()
+            self._reset_subscription_state()
+            self._start_model_session()
+            self._safe_cb("on_connection", True, target)
+            return True
+        except (serial.SerialException, OSError, TypeError, ValueError):
+            return False
+
+    def _close_port(self, notify: bool = True) -> None:
+        if self._ser is not None:
+            try:
+                self._ser.close()
+            except Exception:
+                pass
+            self._ser = None
+        was = self._connected
+        self._connected = False
+        self._opened_port = None
+        self._discard_volume()
+        self._reset_subscription_state()
+        self._stop_model_session()
+        if notify and was:
+            self._safe_cb("on_connection", False, self._port_pref or "")
+
+    # ---- v0.1 model session (serial thread only) -------------------------
+
+    def _start_model_session(self) -> None:
+        """Arm a model read on a fresh connection. Serial thread only."""
+        if not self._model_enabled:
+            return
+        if self._model is None:
+            self._model = ms.ModelSession(
+                self._send_model_frame,
+                clock=self._clock,
+                on_model=self._on_model_ready,
+            )
+        else:
+            self._model.start(self._clock())
+
+    def _stop_model_session(self) -> None:
+        if self._model is not None:
+            self._model.stop()
+
+    def _send_model_frame(self, msg_type: int, payload: bytes, want_ack: bool) -> Optional[int]:
+        """The session's write path. Called from the serial thread's tick/frame."""
+        return self._send_frame(
+            msg_type, payload, codec.FLAG_WANT_ACK if want_ack else 0
+        )
+
+    def _on_model_ready(self, model: object) -> None:
+        self._safe_cb("on_model", model)
+
+    def _discard_volume(self) -> None:
+        """Clear all volume TX state under the lock and bump the epoch.
+
+        Callers on non-serial threads (e.g. get_state → no_reply) must not race
+        with ``_tick_volume``: a TX that already sampled pending must see the
+        epoch change and abort before arming a retry.
+        """
+        with self._lock:
+            self._pending_vol = None
+            self._pending_gen = 0
+            self._vol_waiting_ack = False
+            self._vol_inflight = None
+            self._vol_inflight_gen = 0
+            self._vol_attempts = 0
+            self._vol_seq = 0
+            self._vol_epoch += 1
+
+    def _reset_subscription_state_unlocked(self) -> None:
+        self._sub_waiting_ack = False
+        self._sub_acked = False
+        self._sub_confirmed = False
+        self._sub_tries = 0
+        self._last_meters_at = 0.0
+
+    def _reset_subscription_state(self) -> None:
+        with self._lock:
+            self._reset_subscription_state_unlocked()
+            self._sub_next_at = 0.0
+
+    def _safe_cb(self, name: str, *args) -> None:
+        fn = getattr(self._cb, name, None)
+        if fn is None:
+            return
+        try:
+            fn(*args)
+        except Exception:
+            log.exception("PultTransport callback %s failed", name)
+
+    def _send_frame(self, msg_type: int, payload: bytes = b"", flags: int = 0) -> Optional[int]:
+        if self._ser is None:
+            return None
+        seq = self._seq
+        raw = codec.encode_frame(msg_type, payload, flags, seq)
+        try:
+            self._ser.write(raw)
+            self._ser.flush()
+            self._seq = (self._seq + 1) & 0xFF
+            return seq
+        except (serial.SerialException, OSError):
+            self._tx_dropped += 1
+            self._need_reconnect = True
+            return None
+
+    def _send_subscribe(self, now: float) -> None:
+        with self._lock:
+            mask, hz = self._sub_mask, self._sub_hz
+        seq = self._send_frame(
+            codec.MSG_DSP_SUBSCRIBE,
+            codec.pack_subscribe(mask, hz),
+            codec.FLAG_WANT_ACK,
+        )
+        if seq is not None:
+            self._sub_waiting_ack = True
+            self._sub_seq = seq
+            self._sub_ack_since = now
+            self._sub_acked = False
+            self._sub_confirmed = False
+            self._sub_tries += 1
+            # Back off toward ~1 s between tries; never give up permanently.
+            delay = min(SUBSCRIBE_BACKOFF_CAP_S, 0.2 * (2 ** max(0, self._sub_tries - 1)))
+            self._sub_next_at = now + delay
+
+    def _send_unsubscribe(self) -> None:
+        self._send_frame(
+            codec.MSG_DSP_SUBSCRIBE,
+            codec.pack_subscribe(0, 0),
+            codec.FLAG_WANT_ACK,
+        )
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            if self._ser is None:
+                if not self._open_port():
+                    self._stop.wait(REOPEN_INTERVAL_S)
+                    continue
+                now = self._clock()
+                self._send_frame(codec.MSG_PING)
+                if self._want_subscription():
+                    self._send_subscribe(now)
+
+            if self._need_reconnect:
+                self._close_port(notify=True)
+                # Wall-clock backoff so a write-fail reopen loop cannot spin; stop() can interrupt.
+                self._stop.wait(REOPEN_INTERVAL_S)
+                continue
+
+            try:
+                chunk = self._ser.read(256)
+            except (serial.SerialException, OSError):
+                self._close_port(notify=True)
+                self._stop.wait(REOPEN_INTERVAL_S)
+                continue
+
+            for byte in chunk or b"":
+                frame = self._dec.feed(byte)
+                if frame is not None:
+                    self._handle_frame(frame)
+
+            if self._need_reconnect:
+                self._close_port(notify=True)
+                self._stop.wait(REOPEN_INTERVAL_S)
+                continue
+
+            self._tick_timers(self._clock())
+
+        # stop(): only the serial thread may write — unsubscribe before close.
+        if self._ser is not None and self._connected:
+            try:
+                self._send_unsubscribe()
+            except Exception:
+                pass
+            self._close_port(notify=True)
+
+    def _want_subscription(self) -> bool:
+        with self._lock:
+            return bool(self._sub_mask and self._sub_hz)
+
+    def _tick_timers(self, now: float) -> None:
+        with self._lock:
+            want_ping = self._ping_requested
+            if want_ping:
+                self._ping_requested = False
+        if want_ping:
+            self._send_frame(codec.MSG_PING)
+        self._tick_volume(now)
+        self._tick_subscription(now)
+        if self._model is not None:
+            self._model.tick(now)
+        if now - self._last_stats_at >= 1.0:
+            self._last_stats_at = now
+            self._safe_cb("on_stats", {
+                "frames_ok": self._dec.frames_ok,
+                "err_crc": self._dec.err_crc,
+                "err_len": self._dec.err_len,
+                "err_overlong": self._dec.err_overlong,
+                "err_escape": self._dec.err_escape,
+                "tx_dropped": self._tx_dropped,
+            })
+
+    def _tick_volume(self, now: float) -> None:
+        if self._vol_waiting_ack and (now - self._vol_sent_at >= ACK_TIMEOUT_S):
+            with self._lock:
+                newest = self._pending_vol
+                newest_gen = self._pending_gen
+                epoch = self._vol_epoch
+                attempts = self._vol_attempts
+                inflight = self._vol_inflight
+                inflight_gen = self._vol_inflight_gen
+
+            if attempts < ACK_MAX_RETRIES:
+                # Still within budget: retry with newest pending (last-value-wins), else same inflight.
+                vol = newest if newest is not None else inflight
+                gen = newest_gen if newest is not None else inflight_gen
+                if vol is None:
+                    with self._lock:
+                        if epoch == self._vol_epoch:
+                            self._vol_waiting_ack = False
+                elif now - self._vol_last_tx_at < VOLUME_MIN_INTERVAL_S:
+                    return
+                else:
+                    if newest is not None:
+                        with self._lock:
+                            if epoch != self._vol_epoch:
+                                return
+                            if self._pending_vol == newest:
+                                self._pending_vol = None
+                                self._pending_gen = 0
+                            elif self._pending_vol is not None:
+                                vol = self._pending_vol
+                                gen = self._pending_gen
+                                self._pending_vol = None
+                                self._pending_gen = 0
+                    if not self._tx_volume(vol, now, is_retry=True, gen=gen, epoch=epoch):
+                        return
+            else:
+                # Exhaustion reports only a value that was actually sent.
+                with self._lock:
+                    if epoch != self._vol_epoch:
+                        return
+                    sent = self._vol_inflight
+                    sent_gen = self._vol_inflight_gen
+                    self._vol_waiting_ack = False
+                    self._vol_inflight = None
+                    self._vol_inflight_gen = 0
+                    self._vol_attempts = 0
+                if sent is not None:
+                    self._safe_cb("on_error", {
+                        "kind": "volume_retries_exhausted",
+                        "volume": sent,
+                        "gen": sent_gen,
+                    })
+                    self._safe_cb("on_volume_ack", {
+                        "ok": False,
+                        "volume": sent,
+                        "gen": sent_gen,
+                        "result": None,
+                        "exhausted": True,
+                    })
+                # A never-sent pending value stays queued and gets a fresh budget below.
+
+        with self._lock:
+            waiting = self._vol_waiting_ack
+        if not waiting:
+            with self._lock:
+                vol = self._pending_vol
+                gen = self._pending_gen
+                epoch = self._vol_epoch
+                self._pending_vol = None
+                self._pending_gen = 0
+            if vol is not None:
+                if now - self._vol_last_tx_at < VOLUME_MIN_INTERVAL_S:
+                    with self._lock:
+                        if epoch != self._vol_epoch:
+                            return
+                        # Keep the newest value; do not lose it while throttled.
+                        if self._pending_vol is None:
+                            self._pending_vol = vol
+                            self._pending_gen = gen
+                    return
+                self._tx_volume(vol, now, is_retry=False, gen=gen, epoch=epoch)
+
+    def _tx_volume(
+        self,
+        vol: tuple,
+        now: float,
+        is_retry: bool,
+        *,
+        gen: int = 0,
+        epoch: Optional[int] = None,
+    ) -> bool:
+        if epoch is not None:
+            with self._lock:
+                if epoch != self._vol_epoch:
+                    return False
+        seq = self._send_frame(
+            codec.MSG_DSP_SET_VOLUME,
+            codec.pack_set_volume(*vol),
+            codec.FLAG_WANT_ACK,
+        )
+        if seq is None:
+            return False
+        with self._lock:
+            if epoch is not None and epoch != self._vol_epoch:
+                # Discard won the race after the write; do not arm retry state.
+                return False
+            self._vol_waiting_ack = True
+            self._vol_seq = seq
+            self._vol_sent_at = now
+            self._vol_last_tx_at = now
+            self._vol_inflight = vol
+            self._vol_inflight_gen = int(gen)
+            if is_retry:
+                self._vol_attempts += 1
+            else:
+                self._vol_attempts = 1
+        return True
+
+    def _tick_subscription(self, now: float) -> None:
+        with self._lock:
+            send_once = self._sub_send_once
+            if send_once:
+                self._sub_send_once = False
+        if send_once:
+            # Includes DSP_SUBSCRIBE(0, 0) when the user clears the subscription.
+            self._send_subscribe(now)
+            return
+
+        if not self._want_subscription():
+            return
+
+        # Watchdog: subscribed but meters silent for 2 s → subscribe again.
+        # Short 0.5–1.3 s gaps are known (D-094); 2 s is past that window.
+        if self._sub_confirmed and self._last_meters_at > 0.0:
+            if now - self._last_meters_at >= METERS_WATCHDOG_S and not self._sub_waiting_ack:
+                self._sub_confirmed = False
+                self._sub_acked = False
+                self._sub_next_at = now
+                self._send_subscribe(now)
+                return
+
+        if self._sub_confirmed:
+            return
+
+        if self._sub_waiting_ack:
+            if now - self._sub_ack_since >= ACK_TIMEOUT_S:
+                self._sub_waiting_ack = False
+                # Schedule next try with backoff already set in _send_subscribe.
+                if now >= self._sub_next_at:
+                    self._send_subscribe(now)
+            return
+
+        if self._sub_acked:
+            # Waiting for first meters after ACK OK; retry with backoff.
+            if now - self._sub_acked_at >= METERS_WATCHDOG_S:
+                self._sub_acked = False
+                if now >= self._sub_next_at:
+                    self._send_subscribe(now)
+            return
+
+        if now >= self._sub_next_at:
+            self._send_subscribe(now)
+
+    def _handle_frame(self, f: codec.Frame) -> None:
+        # The v0.1 model session sees every frame first and says whether it used
+        # it — ACKs included, because GET_CAPS/GET_DESC/GET_STATE ask for one.
+        # Everything it does not claim keeps its v0 handling below.
+        if self._model is not None:
+            try:
+                if self._model.on_frame(f, self._clock()):
+                    return
+            except Exception:  # pragma: no cover - the session is total, but be safe
+                log.exception("model session failed; dropping it for this session")
+                self._model.stop()
+
+        if f.flags & codec.FLAG_IS_ACK:
+            self._handle_ack(f)
+            return
+
+        if f.type == codec.MSG_PONG:
+            p = codec.unpack_pong(f.payload)
+            if p:
+                if self._model is not None:
+                    self._model.note_pong(p[0])
+                self._safe_cb("on_pong", {"proto": p[0], "fw": f"{p[1]}.{p[2]}.{p[3]}"})
+        elif f.type == codec.MSG_DSP_VOLUME:
+            v = codec.unpack_volume(f.payload)
+            if v:
+                self._safe_cb("on_volume", v)
+        elif f.type == codec.MSG_DSP_METERS:
+            now = self._clock()
+            self._sub_confirmed = True
+            self._sub_acked = False
+            self._sub_waiting_ack = False
+            self._last_meters_at = now
+            m = codec.unpack_meters(f.payload)
+            if m:
+                self._safe_cb("on_meters", m)
+        elif f.type == codec.MSG_EVENT:
+            ev = codec.unpack_event(f.payload)
+            if ev:
+                self._safe_cb("on_event", ev)
+                if ev.get("code") == codec.EVT_BOOTED:
+                    self._on_booted()
+        elif f.type == codec.MSG_LOG:
+            lg = codec.unpack_log(f.payload)
+            if lg:
+                self._safe_cb("on_log", lg)
+
+    def _on_booted(self) -> None:
+        # Module restarted this connection: drop any queued volume and resubscribe.
+        self._discard_volume()
+        self._reset_subscription_state()
+        now = self._clock()
+        if self._want_subscription():
+            self._send_subscribe(now)
+        # BOOTED discards the whole v0.1 model: its numbering is gone (§3.2, D-103).
+        if self._model is not None:
+            self._model.reset(now, "EVENT BOOTED")
+
+    def _handle_ack(self, f: codec.Frame) -> None:
+        ack = codec.unpack_ack(f.payload)
+        if ack is None:
+            return
+        for_seq, result = ack
+
+        if self._sub_waiting_ack and for_seq == self._sub_seq:
+            self._sub_waiting_ack = False
+            if result == codec.ACK_OK:
+                self._sub_acked = True
+                self._sub_acked_at = self._clock()
+            else:
+                self._safe_cb("on_error", {
+                    "kind": "ack",
+                    "msg": "DSP_SUBSCRIBE",
+                    "seq": for_seq,
+                    "result": result,
+                    "result_name": codec.ACK_NAMES.get(result, str(result)),
+                })
+            return
+
+        if self._vol_waiting_ack and for_seq == self._vol_seq:
+            with self._lock:
+                self._vol_waiting_ack = False
+                sent = self._vol_inflight
+                sent_gen = self._vol_inflight_gen
+                self._vol_inflight = None
+                self._vol_inflight_gen = 0
+                self._vol_attempts = 0
+            if result == codec.ACK_OK:
+                if sent is not None:
+                    self._safe_cb("on_volume_ack", {
+                        "ok": True,
+                        "volume": sent,
+                        "gen": sent_gen,
+                        "result": result,
+                    })
+            else:
+                self._safe_cb("on_error", {
+                    "kind": "ack",
+                    "msg": "DSP_SET_VOLUME",
+                    "seq": for_seq,
+                    "result": result,
+                    "result_name": codec.ACK_NAMES.get(result, str(result)),
+                    "volume": sent,
+                    "gen": sent_gen,
+                })
+                if sent is not None:
+                    self._safe_cb("on_volume_ack", {
+                        "ok": False,
+                        "volume": sent,
+                        "gen": sent_gen,
+                        "result": result,
+                    })
+            return
+
+
+class ConsoleLogReader:
+    """Optional read-only reader for COM6 engineering logs (dtr=False, rts=False)."""
+
+    def __init__(self, on_line: Callable[[str], None]) -> None:
+        self._on_line = on_line
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self, port: str, baud: int = 115200) -> None:
+        self.stop()
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, args=(port, baud), name="pult-com6-log", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+
+    def _run(self, port: str, baud: int) -> None:
+        ser: Optional[serial.Serial] = None
+        buf = bytearray()
+        try:
+            ser = serial.Serial()
+            ser.port = port
+            ser.baudrate = baud
+            ser.timeout = 0.05
+            ser.dtr = False
+            ser.rts = False
+            ser.open()
+            while not self._stop.is_set():
+                chunk = ser.read(256)
+                if not chunk:
+                    continue
+                buf.extend(chunk)
+                while b"\n" in buf:
+                    line, _, rest = buf.partition(b"\n")
+                    buf = bytearray(rest)
+                    text = line.rstrip(b"\r").decode("utf-8", errors="replace")
+                    if text:
+                        try:
+                            self._on_line(text)
+                        except Exception:
+                            log.exception("ConsoleLogReader on_line callback failed")
+        except (serial.SerialException, OSError):
+            pass
+        finally:
+            if ser is not None:
+                try:
+                    ser.close()
+                except Exception:
+                    pass

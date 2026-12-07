@@ -1,0 +1,648 @@
+"""In-process fake SB16 module for --demo (no real serial / COM drivers).
+
+Mirrors firmware v0 behaviour from the firmware ``pult.c`` and PROTOCOL.md §3.0.
+With ``model_version=1`` it also answers the v0.1 model messages of §3.2.1-3.2.4
+(CAPS / DESC / STATE), built from ``demo_chain`` — which is a copy of the real
+block descriptor tables, not invented data. ``model_version=0`` is the switch
+back to today's firmware: GET_CAPS and friends stay unknown and unanswered, so
+the host's v0 path is exercised exactly as before.
+
+The firmware-side module simulator is a read-only reference only.
+"""
+
+from __future__ import annotations
+
+import math
+import struct
+import threading
+import time
+from typing import Callable, List, Optional
+
+import codec
+import demo_chain
+from volume_ui import clamp_balance_core, clamp_volume_cdb_core
+
+# Match pult.c PULT_PROTO_VERSION / PULT_FW_*
+DEMO_PROTO = 0
+DEMO_FW_MAJOR = 0
+DEMO_FW_MINOR = 1
+DEMO_FW_BUILD = 1
+
+# Protocol version the demo reports when it emulates v0.1 (§3.2).
+DEMO_PROTO_V01 = 1
+
+# Feature bits the v0.1 demo claims: exactly what it really implements.
+# EQ_CURVE (0) needs DSP_GET_EQ_CURVE, which is not emulated; SET_BY_ID (2) and
+# PARAM_EVENT (3) need DSP_SET_PARAM / DSP_PARAM, not emulated either. So the
+# demo claims STATE, ENUM_ITEMS and METERS only (§3.2.2: "только реализованное").
+DEMO_FEATURES_V01 = codec.FEAT_STATE | codec.FEAT_ENUM_ITEMS | codec.FEAT_METERS
+
+SILENCE_CDB = codec.SILENCE_CDB
+
+
+class FakeModule:
+    """Protocol v0 responder: PING/PONG, ACK, SUBSCRIBE, METERS, SET_VOLUME→VOLUME, EVENT, LOG."""
+
+    def __init__(
+        self,
+        *,
+        clock: Optional[Callable[[], float]] = None,
+        volume_on_subscribe: bool = False,
+        model_version: int = 1,
+        values: Optional[List[float]] = None,
+    ) -> None:
+        self._clock = clock or time.monotonic
+        self.volume_on_subscribe = volume_on_subscribe
+        # 0 = today's firmware (no v0.1 at all), 1 = v0.1 CAPS/DESC/STATE (§3.2).
+        self.model_version = 1 if int(model_version) >= 1 else 0
+        self._lock = threading.Lock()
+        self._dec = codec.SlipDecoder()
+        self._tx = bytearray()
+        self._seq = 0
+        self._host_up = False
+
+        self._vol_cdb = -1400
+        self._mute = 0
+        self._balance = 0
+        self._streams = 0
+        self._meter_hz = 0
+        self._next_meters_at = 0.0
+        self._phase = 0.0
+        self._silence = False
+        self._meters_stopped = False
+        self._unplugged = False
+        self._fmt_rate = 48000
+        self._fmt_slot = 16
+
+        # ---- v0.1 model state (§3.2) -----------------------------------
+        # The parameter table and its fingerprint come from demo_chain, which is
+        # a copy of the real block descriptor tables; nothing here is invented.
+        self._params = demo_chain.build_params()
+        self._layout_fp = demo_chain.layout_fingerprint(self._params)
+        self._slot_count = len(demo_chain.CHAIN)
+        if values is None:
+            # §3.2.4: STATE carries TARGET values, so a fresh read equals the
+            # defaults the block tables declare.
+            self._values = [rec.default for rec in self._params]
+        else:
+            if len(values) != len(self._params):
+                raise ValueError(
+                    f"{len(values)} values for {len(self._params)} parameters"
+                )
+            self._values = [float(v) for v in values]
+        # Test / demo faults, set from the outside (see tests/test_demo_v01.py).
+        self.busy_caps_left = 0
+        self.fail_desc = False
+        self.unsupported_caps = False
+        self.drop_caps = 0
+        self.layout_fp_override: Optional[int] = None
+
+    @property
+    def layout_fp(self) -> int:
+        return self._layout_fp if self.layout_fp_override is None else self.layout_fp_override
+
+    def set_value(self, index: int, value: float) -> None:
+        """Change one target value, as a console key / preset would."""
+        with self._lock:
+            self._values[index] = float(value)
+
+    # ---- demo controls (clearly separate from host UI) --------------------
+
+    def set_silence(self, on: bool) -> None:
+        with self._lock:
+            self._silence = bool(on)
+
+    def stop_meters(self, on: bool) -> None:
+        with self._lock:
+            self._meters_stopped = bool(on)
+
+    def unplug(self) -> None:
+        with self._lock:
+            self._unplugged = True
+            self._streams = 0
+            self._meter_hz = 0
+            self._host_up = False
+            self._dec.reset_partial()
+            self._tx.clear()
+
+    def replug(self) -> None:
+        with self._lock:
+            self._unplugged = False
+            # Next host open / first traffic will look like a new connection.
+
+    def reboot(self) -> None:
+        """Drop subscription and emit EVENT BOOTED (host must resubscribe)."""
+        with self._lock:
+            if self._unplugged:
+                return
+            self._streams = 0
+            self._meter_hz = 0
+            # Drop queued replies from the previous session (e.g. DSP_VOLUME echo
+            # for an in-flight SET_VOLUME) so they cannot unlock the new session.
+            self._tx.clear()
+            self._dec.reset_partial()
+            self._queue_event(codec.EVT_BOOTED)
+
+    def format_change(self, rate_hz: int = 48000, slot_bits: int = 16) -> None:
+        with self._lock:
+            if self._unplugged:
+                return
+            self._fmt_rate = int(rate_hz)
+            self._fmt_slot = int(slot_bits)
+            self._queue_format_changed()
+
+    def console_volume_key(self, delta_db: float = 1.0) -> None:
+        """Simulate console volume key → DSP_VOLUME notify (no host SET_VOLUME)."""
+        with self._lock:
+            if self._unplugged:
+                return
+            self._vol_cdb = clamp_volume_cdb_core(
+                self._vol_cdb + int(round(delta_db * 100))
+            )
+            self._queue_volume()
+
+    def inject_log(self, level: int = 2, text: str = "demo log") -> None:
+        with self._lock:
+            if self._unplugged:
+                return
+            tlv = bytes([codec.TLV_TEXT, len(text.encode("utf-8"))]) + text.encode("utf-8")
+            self._queue_frame(codec.MSG_LOG, bytes([level]) + tlv)
+
+    # ---- serial-facing API ------------------------------------------------
+
+    def on_host_connected(self) -> None:
+        with self._lock:
+            if self._unplugged:
+                return
+            if not self._host_up:
+                self._host_up = True
+                self._queue_event(codec.EVT_BOOTED)
+
+    def feed_from_host(self, data: bytes) -> None:
+        with self._lock:
+            if self._unplugged:
+                return
+            for byte in data:
+                frame = self._dec.feed(byte)
+                if frame is not None:
+                    self._handle_frame(frame)
+
+    def tick(self, now: Optional[float] = None) -> None:
+        now = self._clock() if now is None else now
+        with self._lock:
+            if self._unplugged or not self._host_up:
+                return
+            if self._meters_stopped:
+                return
+            if (self._streams & codec.STREAM_LEVELS) == 0 or self._meter_hz == 0:
+                return
+            if now < self._next_meters_at:
+                return
+            period = 1.0 / float(self._meter_hz)
+            self._next_meters_at = now + period
+            self._phase += 0.15
+            if self._silence:
+                pl = pr = rl = rr = SILENCE_CDB
+            else:
+                lvl = -1800 + int(900 * math.sin(self._phase))
+                pl = max(-4800, min(0, lvl))
+                pr = max(-4800, min(0, lvl - 80))
+                rl = max(-4800, min(0, lvl - 400))
+                rr = max(-4800, min(0, lvl - 480))
+            payload = struct.pack("<Hhhhh", codec.STREAM_LEVELS, pl, pr, rl, rr)
+            self._queue_frame(codec.MSG_DSP_METERS, payload)
+
+    def pop_to_host(self, size: int = 256) -> bytes:
+        with self._lock:
+            if not self._tx:
+                return b""
+            out = bytes(self._tx[:size])
+            del self._tx[:size]
+            return out
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "unplugged": self._unplugged,
+                "streams": self._streams,
+                "meter_hz": self._meter_hz,
+                "vol_cdb": self._vol_cdb,
+                "mute": self._mute,
+                "balance": self._balance,
+                "silence": self._silence,
+                "meters_stopped": self._meters_stopped,
+                "volume_on_subscribe": self.volume_on_subscribe,
+            }
+
+    # ---- internals --------------------------------------------------------
+
+    def _queue_frame(self, msg_type: int, payload: bytes = b"", flags: int = 0) -> None:
+        raw = codec.encode_frame(msg_type, payload, flags, self._seq)
+        self._seq = (self._seq + 1) & 0xFF
+        self._tx.extend(raw)
+
+    def _queue_ack(self, for_seq: int, result: int = codec.ACK_OK) -> None:
+        self._queue_frame(codec.MSG_ACK, bytes([for_seq & 0xFF, result & 0xFF]), codec.FLAG_IS_ACK)
+
+    def _queue_event(self, code: int, tlv: bytes = b"") -> None:
+        self._queue_frame(codec.MSG_EVENT, bytes([code]) + tlv)
+
+    def _queue_format_changed(self) -> None:
+        rate = struct.pack("<I", self._fmt_rate)
+        tlv = bytes([codec.TLV_RATE_HZ, 4]) + rate + bytes([codec.TLV_SLOT_BITS, 1, self._fmt_slot])
+        self._queue_event(codec.EVT_FORMAT_CHANGED, tlv)
+
+    def _queue_volume(self) -> None:
+        payload = struct.pack("<hBbB", self._vol_cdb, self._mute, self._balance, 0)
+        self._queue_frame(codec.MSG_DSP_VOLUME, payload)
+
+    def _queue_pong(self) -> None:
+        proto = DEMO_PROTO_V01 if self.model_version >= 1 else DEMO_PROTO
+        payload = struct.pack(
+            "<BBBH", proto, DEMO_FW_MAJOR, DEMO_FW_MINOR, DEMO_FW_BUILD
+        )
+        self._queue_frame(codec.MSG_PONG, payload)
+
+    # ---- v0.1 model requests (§3.2.1-3.2.4) ------------------------------
+
+    def _identity_tlvs(self) -> bytes:
+        """NAME / CORE_VERSION / FW_VERSION — the three mandatory TLVs (§3.2.2)."""
+        return (
+            codec.encode_tlv(codec.TLV_NAME, demo_chain.DEVICE_NAME.encode("utf-8"))
+            + codec.encode_tlv(
+                codec.TLV_CORE_VERSION, demo_chain.CORE_VERSION.encode("utf-8")
+            )
+            + codec.encode_tlv(codec.TLV_FW_VERSION, demo_chain.FW_VERSION.encode("utf-8"))
+        )
+
+    def _model_caps(self) -> codec.Caps:
+        return codec.Caps(
+            dsp_proto_version=DEMO_PROTO_V01,
+            layout_fp=self.layout_fp,
+            param_count=len(self._params),
+            slot_count=self._slot_count,
+            feature_bits=DEMO_FEATURES_V01,
+            max_rate_hz=demo_chain.MAX_RATE_HZ,
+            slot_bits_mask=demo_chain.SLOT_BITS_MASK,
+            name=demo_chain.DEVICE_NAME,
+            core_version=demo_chain.CORE_VERSION,
+            fw_version=demo_chain.FW_VERSION,
+        )
+
+    def _handle_model_request(self, f: codec.Frame) -> None:
+        if f.type == codec.MSG_DSP_GET_CAPS:
+            self._handle_get_caps(f)
+        elif f.type == codec.MSG_DSP_GET_DESC:
+            self._handle_get_desc(f)
+        else:
+            self._handle_get_state(f)
+
+    def _handle_get_caps(self, f: codec.Frame) -> None:
+        if self.drop_caps > 0:
+            # Test fault: behave like a v0 module and say nothing at all.
+            self.drop_caps -= 1
+            return
+        if self.unsupported_caps:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_UNSUPPORTED)
+            return
+        if self.busy_caps_left > 0:
+            self.busy_caps_left -= 1
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BUSY)
+            return
+        caps = self._model_caps()
+        payload = codec.encode_caps(
+            dsp_proto_version=caps.dsp_proto_version,
+            layout_fp=caps.layout_fp,
+            param_count=caps.param_count,
+            slot_count=caps.slot_count,
+            feature_bits=caps.feature_bits,
+            max_rate_hz=caps.max_rate_hz,
+            slot_bits_mask=caps.slot_bits_mask,
+            name=caps.name,
+            core_version=caps.core_version,
+            fw_version=caps.fw_version,
+        )
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_OK)
+        self._queue_frame(codec.MSG_DSP_CAPS, payload)
+
+    def _read_page_request(self, f: codec.Frame) -> Optional[tuple]:
+        """Parse ``u16 first_index, u16 max_count``; ACK BAD_ARG when malformed."""
+        if len(f.payload) < 4:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return None
+        first, max_count = struct.unpack_from("<HH", f.payload, 0)
+        if first > len(self._params):
+            # §3.2.3: first_index past param_count is BAD_ARG with no answer.
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return None
+        return first, max_count
+
+    def _desc_page(self, first: int, max_count: int) -> tuple:
+        """Choose one DESC page: as many whole records as §3.2.3 allows.
+
+        The frame budget is 520 payload bytes including the header and — on the
+        first page — the identity TLVs. A record is never cut, so the page ends
+        at the last record that fits.
+        """
+        identity = self._identity_tlvs() if first == 0 else b""
+        room = codec.MAX_PAYLOAD - codec.DESC_HEADER_SIZE - len(identity)
+        records: List[codec.ParamDesc] = []
+        used = 0
+        for rec in self._params[first:]:
+            if max_count and len(records) >= max_count:
+                break
+            size = codec.desc_record_size(rec)
+            if used + size > room:
+                # This record does not fit, and §3.2.3 forbids cutting it, so it
+                # starts the next page. A single record larger than the whole
+                # budget is a firmware defect: the caller reports FAILED.
+                break
+            records.append(rec)
+            used += size
+        return records, first + len(records)
+
+    def _handle_get_desc(self, f: codec.Frame) -> None:
+        req = self._read_page_request(f)
+        if req is None:
+            return
+        first, max_count = req
+        if self.fail_desc:
+            # §3.2.3 "запись длиннее кадра": ACK FAILED, no DESC, list stops.
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_FAILED)
+            return
+
+        total = len(self._params)
+        records, next_index = self._desc_page(first, max_count)
+        params_left = total - next_index
+        payload = codec.encode_desc(
+            first_index=first,
+            params_left=params_left,
+            layout_fp=self.layout_fp,
+            records=records,
+            name=demo_chain.DEVICE_NAME if first == 0 else "",
+            core_version=demo_chain.CORE_VERSION if first == 0 else "",
+            fw_version=demo_chain.FW_VERSION if first == 0 else "",
+        )
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_OK)
+        self._queue_frame(codec.MSG_DSP_DESC, payload)
+
+    def _handle_get_state(self, f: codec.Frame) -> None:
+        req = self._read_page_request(f)
+        if req is None:
+            return
+        first, max_count = req
+        total = len(self._params)
+        # §3.2.4: at most (520 - 10) / 4 = 127 values per frame; max_count = 0
+        # means "as many as fit".
+        limit = min(codec.MAX_PAYLOAD - codec.DESC_HEADER_SIZE, 4 * 127) // 4
+        if max_count:
+            limit = min(limit, max_count)
+        count = min(limit, total - first)
+        values = self._values[first : first + count]
+        payload = codec.encode_state(
+            first_index=first,
+            params_left=total - (first + count),
+            layout_fp=self.layout_fp,
+            values=values,
+        )
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_OK)
+        self._queue_frame(codec.MSG_DSP_STATE, payload)
+
+    def _handle_frame(self, f: codec.Frame) -> None:
+        if not self._host_up:
+            self._host_up = True
+            self._queue_event(codec.EVT_BOOTED)
+
+        if f.flags & codec.FLAG_IS_ACK:
+            return
+
+        if f.type == codec.MSG_PING:
+            self._queue_pong()
+        elif self.model_version >= 1 and f.type in (
+            codec.MSG_DSP_GET_CAPS,
+            codec.MSG_DSP_GET_DESC,
+            codec.MSG_DSP_GET_STATE,
+        ):
+            self._handle_model_request(f)
+        elif f.type == codec.MSG_DSP_SET_VOLUME:
+            if len(f.payload) < 4:
+                if f.flags & codec.FLAG_WANT_ACK:
+                    self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+                return
+            cdb, mute, bal = struct.unpack_from("<hBb", f.payload, 0)
+            # Match core clamps (D-048): volume [-120, 0] dB, balance [-60, 60].
+            self._vol_cdb = clamp_volume_cdb_core(int(cdb))
+            self._mute = 1 if mute else 0
+            self._balance = clamp_balance_core(int(bal))
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_OK)
+            self._queue_volume()
+        elif f.type == codec.MSG_DSP_SUBSCRIBE:
+            if len(f.payload) < 3:
+                if f.flags & codec.FLAG_WANT_ACK:
+                    self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+                return
+            mask, hz = struct.unpack_from("<HB", f.payload, 0)
+            hz = min(30, int(hz))
+            supported = mask & codec.STREAM_LEVELS
+            if supported == 0 or hz == 0:
+                self._streams = 0
+                self._meter_hz = 0
+            else:
+                self._streams = supported
+                self._meter_hz = hz
+                self._next_meters_at = self._clock()
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_OK)
+            # Planned SB change: optional DSP_VOLUME after accepted subscribe.
+            if self.volume_on_subscribe and self._streams and self._meter_hz:
+                self._queue_volume()
+        else:
+            # pult.c handle_frame() default: an unknown type is counted and, when
+            # the sender asked for an ACK, answered UNSUPPORTED
+            # (firmware pult.c:399-403). Silent without WANT_ACK.
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_UNSUPPORTED)
+
+
+class DemoSerial:
+    """SerialLike that never opens a real COM port; wires PultTransport ↔ FakeModule."""
+
+    def __init__(self, module: FakeModule, port: str = "DEMO") -> None:
+        self.port = port
+        self.baudrate = 115200
+        self.timeout = 0.02
+        self.write_timeout = 0.10
+        self.dtr = False
+        self.rts = False
+        self._module = module
+        self.closed = False
+
+    def open(self) -> None:
+        self.closed = False
+        self._module.on_host_connected()
+
+    def close(self) -> None:
+        self.closed = True
+
+    def write(self, data: bytes) -> int:
+        if self.closed or self._module.snapshot()["unplugged"]:
+            raise OSError("demo serial closed")
+        self._module.feed_from_host(bytes(data))
+        return len(data)
+
+    def flush(self) -> None:
+        return None
+
+    def read(self, size: int = 1) -> bytes:
+        if self.closed:
+            return b""
+        if self._module.snapshot()["unplugged"]:
+            raise OSError("demo unplugged")
+        self._module.tick()
+        return self._module.pop_to_host(size)
+
+
+def make_demo_transport_hooks(
+    module: Optional[FakeModule] = None,
+    *,
+    volume_on_subscribe: bool = False,
+):
+    """Return (module, serial_factory, find_port) for PultTransport --demo."""
+    mod = module or FakeModule(volume_on_subscribe=volume_on_subscribe)
+    opened: List[DemoSerial] = []
+
+    def find_port() -> Optional[str]:
+        if mod.snapshot()["unplugged"]:
+            return None
+        return "DEMO"
+
+    def serial_factory(port: str = "DEMO") -> DemoSerial:
+        if mod.snapshot()["unplugged"]:
+            raise OSError("demo unplugged")
+        ser = DemoSerial(mod, port=port or "DEMO")
+        ser.open()
+        opened.append(ser)
+        return ser
+
+    return mod, serial_factory, find_port, opened
+
+
+DEMO_CONSOLE_LINES = [
+    ("I (1024) pult: консоль демо-модуля подключена", "LOG"),
+    ("I (1100) audio: I2S0 48000 Hz / 16 bit", "LOG"),
+    ("W (1240) dsp: EQ bypass, протокол v0.1 не загружен", "WARN"),
+    ('E (1310) net: не удалось прочитать NVS ключ "station"', "ERROR"),
+]
+
+
+class DemoConsoleReader:
+    """Fake read-only console for --demo: never opens a real port.
+
+    Same constructor surface as ``console_reader.ConsoleReader`` so the bridge
+    can swap it in without special cases.
+    """
+
+    def __init__(
+        self,
+        on_lines,
+        *,
+        port: str = "DEMO-CONSOLE",
+        baud: int = 115200,
+        on_status: Optional[Callable[[dict], None]] = None,
+        **_: object,
+    ) -> None:
+        self.port = str(port)
+        self.baud = int(baud)
+        self._on_lines = on_lines
+        self._on_status = on_status
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self.lines_emitted = 0
+        self.writes = 0
+
+    def _status(self, state: str, message: str = "") -> None:
+        cb = self._on_status
+        if cb is not None:
+            try:
+                cb(
+                    {
+                        "state": state,
+                        "port": self.port,
+                        "message": message,
+                        "baud": self.baud,
+                        "attempt": 1,
+                        "retry_in": 0.0,
+                        "lines": self.lines_emitted,
+                    }
+                )
+            except Exception:
+                pass
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, name="pult-demo-console", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        t = self._thread
+        self._thread = None
+        if t is not None:
+            t.join(timeout=2.0)
+        self._status("stopped")
+
+    def is_alive(self) -> bool:
+        t = self._thread
+        return bool(t is not None and t.is_alive())
+
+    def snapshot(self) -> dict:
+        return {
+            "state": "open" if self.is_alive() else "stopped",
+            "port": self.port,
+            "message": "",
+            "baud": self.baud,
+            "attempt": 1,
+            "retry_in": 0.0,
+            "lines": self.lines_emitted,
+        }
+
+    def emit(self, text: str, level: str = "LOG") -> None:
+        """Push one fake console line (used by tests and demo buttons)."""
+        self.lines_emitted += 1
+        cb = self._on_lines
+        if cb is not None:
+            cb([(text, level)])
+
+    def _run(self) -> None:
+        self._status("open")
+        i = 0
+        while not self._stop.is_set():
+            text, level = DEMO_CONSOLE_LINES[i % len(DEMO_CONSOLE_LINES)]
+            self.lines_emitted += 1
+            cb = self._on_lines
+            if cb is not None:
+                try:
+                    cb([(text, level)])
+                except Exception:
+                    pass
+            i += 1
+            self._stop.wait(1.0)
+        self._status("stopped")
+
+    def write(self, data: bytes) -> int:  # pragma: no cover - must never be called
+        self.writes += 1
+        raise AssertionError("demo console is read-only")
+

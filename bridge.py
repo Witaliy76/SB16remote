@@ -1,0 +1,1150 @@
+"""Python ↔ JS bridge for the SB16 Pult (testable without a pywebview window).
+
+Serial-thread callbacks never call window.evaluate_js — the UI is driven by
+JS polling of get_state() / get_meters().
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Union
+
+import console_reader as cr
+import labels
+import transport as tr
+import ui_model
+from demo_module import FakeModule, DemoConsoleReader, make_demo_transport_hooks
+from ui_settings import load_settings, save_settings
+from volume_ui import (
+    VOLUME_HINT_LOCKED,
+    VOLUME_MAX_DB,
+    VOLUME_MIN_DB,
+    balance_thumb,
+    clamp_volume_cdb_core,
+    cdb_to_db,
+    db_to_cdb,
+    fader_thumb_cdb,
+    format_volume_readout,
+    merge_volume_fields,
+    snap_fader_cdb,
+    volume_dict,
+)
+
+METERS_STALE_S = 2.0
+NO_REPLY_S = 3.0
+LOG_KEEP = 2000
+# Source tag for engineering-console lines (read-only UART, step 4b).
+CONSOLE_SRC = "UART"
+# Demo console pseudo-port (never a real COM: nothing is opened in demo).
+DEMO_CONSOLE_PORT = "DEMO-CONSOLE"
+
+
+class PultBridge:
+    """State + API exposed to the UI.
+
+    Volume / mute / balance stay locked until the first DSP_VOLUME of the
+    session. User actions go through apply_volume / nudge_volume; the bridge
+    owns intent vs reported state (no snap-back).
+    """
+
+    def __init__(
+        self,
+        *,
+        demo: bool = False,
+        volume_on_subscribe: bool = False,
+        demo_model_version: int = 1,
+        clock: Optional[Callable[[], float]] = None,
+        transport_factory: Optional[Callable[..., tr.PultTransport]] = None,
+        settings_path: Optional[Union[str, Path]] = None,
+        console_factory: Optional[Callable[..., cr.ConsoleReader]] = None,
+        console_probe: Optional[Callable[[], list]] = None,
+    ) -> None:
+        self._clock = clock or time.monotonic
+        self.demo = bool(demo)
+        self.volume_on_subscribe = bool(volume_on_subscribe)
+        # Demo only: 1 emulates the v0.1 model messages, 0 emulates today's v0
+        # firmware (which does not answer them at all).
+        self.demo_model_version = 1 if int(demo_model_version) >= 1 else 0
+        self._lock = threading.Lock()
+        self._transport: Optional[tr.PultTransport] = None
+        self._demo_module: Optional[FakeModule] = None
+        # Last complete v0.1 model (model_session.Model); never sent to js_api.
+        self._model: Optional[object] = None
+        # Its column form, built once per epoch and handed out by get_model().
+        self._model_epoch = -1
+        self._model_columns: Optional[list] = None
+        self._transport_factory = transport_factory
+        self._settings_path = Path(settings_path) if settings_path else None
+
+        # Read-only UART console (step 4b) — own thread, own port, never writes.
+        self._console_factory = console_factory
+        self._console_probe = console_probe
+        self._console: Optional[cr.ConsoleReader] = None
+        self._console_port = ""
+
+        self._state: Dict[str, Any] = self._fresh_state()
+        self._log_seq = 0
+        self._log_dropped = 0
+        # Highest seq actually handed to the UI (see _evict_logs_unlocked).
+        self._log_served_seq = 0
+        # Lines lost inside Python before the UI fetched them (counted as "вытеснено").
+        self._log_missed = 0
+        # Peak-hold for get_meters(): max peak since previous get_meters() call.
+        self._peak_acc: Optional[List[Optional[float]]] = None  # [L, R]
+        self._last_meters_out: Optional[dict] = None
+
+        # Volume lock / intent (bridge-owned, unit-testable).
+        self._vol_locked = True
+        self._vol_reported: Optional[Dict[str, int]] = None
+        self._vol_intent: Optional[Dict[str, int]] = None
+        self._vol_intent_gen = 0
+        self._vol_ack_await_echo = False
+        self._vol_ack_gen: Optional[int] = None
+        self._vol_gesture = False
+        self._vol_gesture_moved = False
+        self._vol_link_was_no_reply = False
+        # Monotonic counter for UI stale-result rejection (js_api thread races).
+        self._user_seq = 0
+
+        self._cbs = tr.TransportCallbacks(
+            on_connection=self._on_connection,
+            on_pong=self._on_pong,
+            on_volume=self._on_volume,
+            on_meters=self._on_meters,
+            on_event=self._on_event,
+            on_log=self._on_log,
+            on_stats=self._on_stats,
+            on_error=self._on_error,
+            on_volume_ack=self._on_volume_ack,
+            on_model=self._on_model,
+        )
+
+    def _fresh_state(self) -> Dict[str, Any]:
+        return {
+            "demo": self.demo,
+            "port_mode": "auto",
+            "port_manual": "",
+            "opened_port": "",
+            "port_open": False,
+            "port_opened_at": 0.0,
+            "connected": False,
+            "link_status": "offline",  # offline | waiting | no_reply | online
+            "firmware": "",
+            "format": None,
+            "meters": None,
+            "meters_at": 0.0,
+            "volume": None,
+            "last_frame_at": 0.0,
+            # v0.1 model read (CAPS -> DESC -> STATE). Step 2-1 has no UI for it,
+            # so only a small summary is kept: the full model holds frozen
+            # dataclasses that are not JSON-serializable and must never reach the
+            # js_api state dict. None = no complete v0.1 read this session.
+            "model": None,
+            "model_at": 0.0,
+            "logs": [],
+            "stats": {},
+            "errors": [],
+            "ports": [],
+            "console": {
+                "mode": "off",  # off | auto | manual (remembered choice)
+                "port": "",
+                "state": "off",  # off | connecting | open | busy | reconnect | stopped
+                "message": "",
+                "auto_port": "",
+                "auto_reason": "",
+                "ports": [],
+                "baud": cr.CONSOLE_BAUD,
+                "connected_port": "",
+            },
+        }
+
+    # ---- lifecycle --------------------------------------------------------
+
+    def start(self) -> None:
+        self.refresh_ports()
+        self._start_transport()
+        # The pult never opens the console on startup: only the remembered
+        # choice is preselected; the user's "Подключить" opens it.
+        self._preselect_console()
+
+    def _preselect_console(self) -> None:
+        s = load_settings(self._settings_path)
+        with self._lock:
+            cons = self._state.setdefault("console", {})
+            self._refresh_console_ports_unlocked()
+            mode = s.get("console_mode")
+            if mode not in ("auto", "manual"):
+                cons["mode"] = "off"
+                cons["port"] = ""
+                return
+            if mode == "auto" and not cons.get("auto_port"):
+                cons["mode"] = "off"
+                cons["port"] = ""
+                return
+            cons["mode"] = mode
+            cons["port"] = s.get("console_port") or ""
+            cons["state"] = "off"
+            cons["message"] = ""
+            cons["connected_port"] = ""
+
+    def stop(self) -> None:
+        self._stop_console_reader()
+        if self._transport is not None:
+            self._transport.stop()
+            self._transport = None
+        with self._lock:
+            self._clear_session_unlocked()
+            self._state["port_open"] = False
+            self._state["opened_port"] = ""
+            self._state["port_opened_at"] = 0.0
+
+    def close(self) -> None:
+        """Window closing: stop transport so DSP_SUBSCRIBE(0,0) is sent."""
+        self.stop()
+
+    def _start_transport(self) -> None:
+        if self._transport is not None:
+            self._transport.stop()
+            self._transport = None
+
+        with self._lock:
+            self._clear_session_unlocked()
+            mode = self._state["port_mode"]
+            manual = self._state["port_manual"]
+
+        kwargs: Dict[str, Any] = {"callbacks": self._cbs, "clock": self._clock}
+        if self.demo:
+            mod, factory, find_port, _ = make_demo_transport_hooks(
+                FakeModule(
+                    volume_on_subscribe=self.volume_on_subscribe,
+                    model_version=self.demo_model_version,
+                )
+            )
+            self._demo_module = mod
+            kwargs["serial_factory"] = factory
+            kwargs["find_port"] = find_port
+        else:
+            self._demo_module = None
+
+        if self._transport_factory is not None:
+            self._transport = self._transport_factory(**kwargs)
+        else:
+            self._transport = tr.PultTransport(**kwargs)
+
+        port = None if mode == "auto" else (manual or None)
+        self._transport.start(port=port)
+
+    def _clear_session_unlocked(self) -> None:
+        """Clear live telemetry that must not survive disconnect / BOOTED / port switch."""
+        self._state["connected"] = False
+        self._state["firmware"] = ""
+        self._state["format"] = None
+        self._state["meters"] = None
+        self._state["meters_at"] = 0.0
+        self._state["volume"] = None
+        self._state["last_frame_at"] = 0.0
+        # The model's numbering is valid for one session only (D-103).
+        self._state["model"] = None
+        self._state["model_at"] = 0.0
+        self._model = None
+        self._model_epoch = -1
+        self._model_columns = None
+        self._peak_acc = None
+        self._last_meters_out = None
+        self._lock_volume_unlocked()
+
+    def _lock_volume_unlocked(self) -> None:
+        """Lock controls and drop any local intent (never replay after lock events)."""
+        self._vol_locked = True
+        self._vol_reported = None
+        self._vol_intent = None
+        self._vol_ack_await_echo = False
+        self._vol_ack_gen = None
+        self._vol_gesture = False
+        self._vol_gesture_moved = False
+        self._state["volume"] = None
+
+    def _discard_transport_volume(self) -> None:
+        t = self._transport
+        if t is not None:
+            t.discard_volume()
+
+    def _note_frame(self) -> None:
+        now = self._clock()
+        self._state["connected"] = True
+        self._state["last_frame_at"] = now
+
+    def _compute_link_status(self, st: dict, now: float) -> str:
+        if not st.get("port_open"):
+            return "offline"
+        last = float(st.get("last_frame_at") or 0.0)
+        opened = float(st.get("port_opened_at") or 0.0)
+        if last > 0.0:
+            if (now - last) >= NO_REPLY_S:
+                return "no_reply"
+            return "online"
+        # Port open, never seen a frame yet.
+        ref = opened if opened > 0.0 else now
+        if (now - ref) >= NO_REPLY_S:
+            return "no_reply"
+        return "waiting"
+
+    def _meters_stale(self, now: float) -> bool:
+        meters = self._state.get("meters")
+        meters_at = float(self._state.get("meters_at") or 0.0)
+        if meters is None or meters_at <= 0:
+            return True
+        return (now - meters_at) >= METERS_STALE_S
+
+    @staticmethod
+    def _max_peak(a: Optional[float], b: Optional[float]) -> Optional[float]:
+        if a is None:
+            return b
+        if b is None:
+            return a
+        return a if a >= b else b
+
+    def _accumulate_peaks_unlocked(self, m: dict) -> None:
+        peaks = m.get("out_peak_db") or [None, None]
+        if self._peak_acc is None:
+            self._peak_acc = [None, None]
+        for i in (0, 1):
+            v = peaks[i] if i < len(peaks) else None
+            self._peak_acc[i] = self._max_peak(self._peak_acc[i], v)
+
+    def _effective_volume_unlocked(self) -> Optional[Dict[str, int]]:
+        if self._vol_locked:
+            return None
+        if self._vol_intent is not None:
+            return dict(self._vol_intent)
+        if self._vol_reported is not None:
+            return dict(self._vol_reported)
+        return None
+
+    def _volume_ui_unlocked(self) -> dict:
+        locked = self._vol_locked
+        eff = self._effective_volume_unlocked()
+        cdb = None if eff is None else int(eff["volume_cdb"])
+        mute = None if eff is None else int(eff["mute"])
+        bal = None if eff is None else int(eff["balance_db"])
+        return {
+            "locked": locked,
+            "hint": VOLUME_HINT_LOCKED if locked else "",
+            "volume_cdb": cdb,
+            "mute": mute,
+            "balance_db": bal,
+            "readout": format_volume_readout(cdb, locked=locked),
+            "fader_cdb": None if cdb is None else fader_thumb_cdb(cdb),
+            "balance_thumb": None if bal is None else balance_thumb(bal),
+            "has_intent": self._vol_intent is not None,
+            "gesture": self._vol_gesture,
+            "intent_gen": self._vol_intent_gen,
+            "user_seq": self._user_seq,
+        }
+
+    def _base_for_merge_unlocked(self) -> Optional[Dict[str, int]]:
+        """Latest known triple for unchanged fields (intent preferred, else reported)."""
+        if self._vol_intent is not None:
+            return dict(self._vol_intent)
+        if self._vol_reported is not None:
+            return dict(self._vol_reported)
+        return None
+
+    def _queue_set_volume_unlocked(self, triple: Dict[str, int]) -> bool:
+        if self._vol_locked:
+            return False
+        self._vol_intent_gen += 1
+        gen = self._vol_intent_gen
+        self._vol_intent = triple
+        self._vol_ack_await_echo = False
+        self._vol_ack_gen = None
+        t = self._transport
+        if t is None:
+            return False
+        t.set_volume(
+            triple["volume_cdb"], triple["mute"], triple["balance_db"], gen=gen
+        )
+        return True
+
+    # ---- JS API -----------------------------------------------------------
+
+    def get_state(self) -> dict:
+        with self._lock:
+            st = dict(self._state)
+            meters = st.get("meters")
+            meters_at = float(st.get("meters_at") or 0.0)
+            logs = st.get("logs") or []
+            now = self._clock()
+            link = self._compute_link_status(st, now)
+            # Lock + drop intent when the link goes silent (no replay).
+            if link == "no_reply" and not self._vol_link_was_no_reply:
+                self._vol_link_was_no_reply = True
+                self._lock_volume_unlocked()
+                need_discard = True
+            else:
+                need_discard = False
+            if link != "no_reply":
+                self._vol_link_was_no_reply = False
+            st["volume"] = None if self._vol_reported is None else dict(self._vol_reported)
+            st["volume_ui"] = self._volume_ui_unlocked()
+            st["user_seq"] = self._user_seq
+            st["log_meta"] = {
+                "last_seq": self._log_seq,
+                "dropped": self._log_dropped,
+                "missed": self._log_missed,
+                "buffered": len(logs),
+            }
+            st["console"] = dict(st.get("console") or {})
+            reader = self._console
+            if reader is not None:
+                try:
+                    live = reader.snapshot()
+                except Exception:
+                    live = None
+                if live:
+                    st["console"]["state"] = str(live.get("state") or "off")
+                    st["console"]["message"] = str(live.get("message") or "")
+                    st["console"]["lines"] = int(live.get("lines") or 0)
+                    st["console"]["retry_in"] = float(live.get("retry_in") or 0.0)
+                    st["console"]["connected_port"] = str(
+                        live.get("port") or st["console"].get("connected_port") or ""
+                    )
+            else:
+                st["console"]["lines"] = 0
+            # Full log list is fetched via get_logs(after_seq) — not on every poll.
+            st.pop("logs", None)
+        if need_discard:
+            self._discard_transport_volume()
+        if meters is not None and meters_at > 0 and (now - meters_at) >= METERS_STALE_S:
+            meters = None
+        st["meters"] = meters
+        st["link_status"] = link
+        # Keep legacy "connected" aligned with online for older UI bits/tests.
+        st["connected"] = link == "online"
+        return st
+
+    def get_logs(self, after_seq: Any = 0) -> dict:
+        """Return log lines with seq > after_seq (incremental poll)."""
+        try:
+            after = int(after_seq or 0)
+        except (TypeError, ValueError):
+            after = 0
+        with self._lock:
+            logs = self._state.get("logs") or []
+            lines = [dict(e) for e in logs if int(e.get("seq") or 0) > after]
+            if lines:
+                self._log_served_seq = max(
+                    self._log_served_seq, int(lines[-1].get("seq") or 0)
+                )
+            return {
+                "lines": lines,
+                "last_seq": self._log_seq,
+                "dropped": self._log_dropped,
+                "missed": self._log_missed,
+                "buffered": len(logs),
+            }
+
+    def clear_logs(self) -> dict:
+        with self._lock:
+            self._state["logs"] = []
+            self._log_missed = 0
+            self._log_served_seq = self._log_seq
+            return {
+                "ok": True,
+                "last_seq": self._log_seq,
+                "dropped": self._log_dropped,
+                "missed": 0,
+            }
+
+    def get_ui_settings(self) -> dict:
+        return load_settings(self._settings_path)
+
+    def set_ui_settings(self, patch: Any = None) -> dict:
+        data = patch if isinstance(patch, dict) else {}
+        ok = save_settings(data, self._settings_path)
+        return {"ok": ok, "settings": load_settings(self._settings_path)}
+
+    def get_model(self, epoch: Any = -1) -> Optional[dict]:
+        """The column model for the current epoch, or None when there is none.
+
+        The page polls this with the epoch it already holds; the answer is
+        ``{"epoch": n, "changed": false}`` when nothing moved, so the full model
+        crosses the bridge only when a new read produced a new epoch. That keeps
+        ``get_state`` small and makes BOOTED / a new ``layout_fp`` the only
+        triggers for a rebuild.
+        """
+        try:
+            known = int(epoch)
+        except (TypeError, ValueError):
+            known = -1
+        with self._lock:
+            model = self._model
+            columns = self._model_columns
+            if model is None or columns is None:
+                return None
+            current = int(model.epoch)
+            if current == known:
+                return {"epoch": current, "changed": False}
+            return {
+                "epoch": current,
+                "changed": True,
+                "proto": int(model.caps.dsp_proto_version),
+                "layout_fp": int(model.layout_fp),
+                "param_count": int(model.param_count),
+                "slot_count": int(model.caps.slot_count),
+                "feature_bits": int(model.caps.feature_bits),
+                "name": model.caps.name,
+                "core_version": model.caps.core_version,
+                "fw_version": model.caps.fw_version,
+                "read_only": True,
+                "columns": columns,
+            }
+
+    def get_meters(self) -> Optional[dict]:
+        """MAX peak per channel since previous get_meters(), plus latest RMS.
+
+        Does not overlap with get_state() peak consumption. Stale / cleared → None.
+        If no new packet since last call (and not stale), returns the previous value.
+        """
+        with self._lock:
+            now = self._clock()
+            if self._meters_stale(now):
+                self._peak_acc = None
+                self._last_meters_out = None
+                return None
+
+            meters = self._state.get("meters") or {}
+            rms = meters.get("out_rms_db")
+            if self._peak_acc is None:
+                # No new packet between calls — keep last value.
+                return dict(self._last_meters_out) if self._last_meters_out else {
+                    "out_peak_db": list(meters.get("out_peak_db") or [None, None]),
+                    "out_rms_db": list(rms) if rms is not None else None,
+                }
+
+            peak = [
+                self._peak_acc[0],
+                self._peak_acc[1],
+            ]
+            out = {
+                "out_peak_db": peak,
+                "out_rms_db": list(rms) if rms is not None else None,
+            }
+            self._last_meters_out = out
+            self._peak_acc = None
+            return dict(out)
+
+    def refresh_ports(self) -> list:
+        if self.demo:
+            ports = [{"device": "DEMO", "description": "Демо-модуль", "is_esp32s3": True}]
+        else:
+            ports = tr.list_serial_ports()
+        with self._lock:
+            self._state["ports"] = ports
+            self._refresh_console_ports_unlocked()
+        return ports
+
+    def _refresh_console_ports_unlocked(self) -> dict:
+        """Recompute console candidates (listing only — never opens a port)."""
+        if self._console_probe is not None:
+            try:
+                ports = self._console_probe()
+            except Exception:
+                ports = []
+            info = cr.console_port_list(
+                ports, exclude_devices=[self._current_protocol_device_unlocked()]
+            )
+        elif self.demo:
+            info = {
+                "ports": [
+                    {
+                        "device": DEMO_CONSOLE_PORT,
+                        "description": "Демо-консоль",
+                        "vid": None,
+                        "pid": None,
+                        "vid_pid": "",
+                        "bridge": "DEMO",
+                        "is_bridge": True,
+                    }
+                ],
+                "auto_port": DEMO_CONSOLE_PORT,
+                "auto_reason": "",
+            }
+        else:
+            try:
+                ports = tr.list_serial_ports()
+            except Exception:
+                ports = []
+            info = cr.console_port_list(
+                ports, exclude_devices=[self._current_protocol_device_unlocked()]
+            )
+        cons = self._state.setdefault("console", {})
+        cons["ports"] = info["ports"]
+        cons["auto_port"] = info["auto_port"]
+        cons["auto_reason"] = info["auto_reason"]
+        return info
+
+    def _current_protocol_device_unlocked(self) -> str:
+        """Port the protocol transport currently uses (never offered as console)."""
+        if self.demo:
+            return "DEMO"
+        st = self._state
+        opened = str(st.get("opened_port") or "")
+        if opened:
+            return opened
+        if st.get("port_mode") == "manual" and st.get("port_manual"):
+            return str(st["port_manual"])
+        for p in st.get("ports") or []:
+            if p.get("is_esp32s3"):
+                return str(p.get("device") or "")
+        return ""
+
+    def set_port(self, mode: str, device: str = "") -> dict:
+        mode = "auto" if mode != "manual" else "manual"
+        with self._lock:
+            self._state["port_mode"] = mode
+            self._state["port_manual"] = device or ""
+        self._start_transport()
+        return self.get_state()
+
+    # ---- read-only UART console (step 4b) ---------------------------------
+
+    def set_console_choice(self, mode: str, port: str = "") -> dict:
+        """Remember the console choice; opening it is a separate user action.
+
+        The pult never opens the console by itself (no modal on startup), so
+        this only stores and reports the selection.
+        """
+        m = "auto" if str(mode) == "auto" else ("manual" if str(mode) == "manual" else "off")
+        with self._lock:
+            cons = self._state.setdefault("console", {})
+            self._refresh_console_ports_unlocked()
+            if m == "auto" and not cons.get("auto_port"):
+                m = "off"
+            cons["mode"] = m
+            cons["port"] = "" if m == "auto" else (str(port) if m == "manual" else "")
+            cons["connected_port"] = self._console_port if self._console is not None else ""
+            saved = {"console_mode": m, "console_port": cons["port"]}
+        save_settings(saved, self._settings_path)
+        return self.get_state()
+
+    def connect_console(self) -> dict:
+        """Open the console port selected by the user (modal already confirmed)."""
+        with self._lock:
+            cons = self._state.setdefault("console", {})
+            self._refresh_console_ports_unlocked()
+            mode = str(cons.get("mode") or "off")
+            choice = str(cons.get("port") or "")
+            device = str(cons.get("auto_port") or "") if mode == "auto" else choice
+            if mode == "off" or not device:
+                return {"ok": False, "error": "no_port", "console": dict(cons)}
+            self._console_port = device
+            cons["connected_port"] = device
+        self._start_console_reader(device)
+        return {"ok": True, "port": device, "console": self._console_snapshot()}
+
+    def disconnect_console(self) -> dict:
+        """Close the console and stop auto-reconnect ("Отключить")."""
+        self._stop_console_reader()
+        with self._lock:
+            cons = self._state.setdefault("console", {})
+            cons["connected_port"] = ""
+            cons["state"] = "off"
+            cons["message"] = ""
+        return {"ok": True, "console": self._console_snapshot()}
+
+    def _console_snapshot(self) -> dict:
+        with self._lock:
+            return dict(self._state.setdefault("console", {}))
+
+    def _start_console_reader(self, device: str) -> None:
+        self._stop_console_reader()
+        with self._lock:
+            cons = self._state.setdefault("console", {})
+            cons["state"] = "connecting"
+            cons["message"] = ""
+        factory = self._console_factory
+        kwargs: Dict[str, Any] = {
+            "port": device,
+            "on_lines": self._on_console_lines,
+            "on_status": self._on_console_status,
+        }
+        try:
+            if factory is not None:
+                reader = factory(**kwargs)
+            elif self.demo:
+                reader = DemoConsoleReader(**kwargs)
+            else:
+                reader = cr.ConsoleReader(**kwargs)
+            self._console = reader
+            reader.start()
+        except Exception:
+            # A console that cannot even be created must not touch the module link.
+            with self._lock:
+                cons = self._state.setdefault("console", {})
+                cons["state"] = "reconnect"
+                cons["message"] = f"консоль {device}: не удалось запустить"
+
+    def _stop_console_reader(self) -> None:
+        reader = self._console
+        self._console = None
+        self._console_port = ""
+        if reader is not None:
+            try:
+                reader.stop()
+            except Exception:
+                pass
+
+    def _on_console_status(self, status: dict) -> None:
+        with self._lock:
+            if self._console is None:
+                # Late status from a reader the user already closed.
+                return
+            cons = self._state.setdefault("console", {})
+            cons["state"] = str(status.get("state") or "off")
+            cons["message"] = str(status.get("message") or "")
+            cons["connected_port"] = str(status.get("port") or self._console_port or "")
+            cons["baud"] = int(status.get("baud") or cr.CONSOLE_BAUD)
+            cons["retry_in"] = float(status.get("retry_in") or 0.0)
+            cons["attempt"] = int(status.get("attempt") or 0)
+
+    def _on_console_lines(self, lines: list) -> None:
+        """Console thread → log buffer, one batch per read (never calls JS)."""
+        if not lines:
+            return
+        with self._lock:
+            self._append_log_many(
+                [(level, text, {"src": CONSOLE_SRC}, CONSOLE_SRC) for text, level in lines]
+            )
+
+    def apply_volume(
+        self,
+        volume_cdb: Any = None,
+        mute: Any = None,
+        balance_db: Any = None,
+        gesture: Any = None,
+    ) -> dict:
+        """User-driven volume/mute/balance change. Never sends while locked.
+
+        ``gesture``: ``start`` / ``move`` / ``end`` for fader or balance.
+        ``start`` never sends; ``end`` sends only if a ``move`` happened
+        (touch-without-move must not clamp or TX). Discrete controls omit
+        ``gesture`` and always queue. Omitted fields keep the latest known
+        values unmodified (even outside the slider travel).
+        """
+        g = None if gesture is None else str(gesture)
+        with self._lock:
+            self._user_seq += 1
+            user_seq = self._user_seq
+            if self._vol_locked:
+                return {
+                    "ok": False,
+                    "error": "locked",
+                    "user_seq": user_seq,
+                    "volume_ui": self._volume_ui_unlocked(),
+                }
+            base = self._base_for_merge_unlocked()
+            if base is None:
+                return {
+                    "ok": False,
+                    "error": "no_base",
+                    "user_seq": user_seq,
+                    "volume_ui": self._volume_ui_unlocked(),
+                }
+
+            if g == "start":
+                self._vol_gesture = True
+                self._vol_gesture_moved = False
+                return {
+                    "ok": True,
+                    "sent": False,
+                    "user_seq": user_seq,
+                    "volume_ui": self._volume_ui_unlocked(),
+                }
+
+            if g == "end" and not self._vol_gesture_moved:
+                self._vol_gesture = False
+                return {
+                    "ok": True,
+                    "sent": False,
+                    "user_seq": user_seq,
+                    "volume_ui": self._volume_ui_unlocked(),
+                }
+
+            if g == "move":
+                self._vol_gesture = True
+                self._vol_gesture_moved = True
+            elif g == "end":
+                self._vol_gesture = False
+
+            v_in = None if volume_cdb is None else int(volume_cdb)
+            m_in = None if mute is None else (1 if mute else 0)
+            b_in = None if balance_db is None else int(balance_db)
+
+            # Fader path snaps to 0.5 dB only on real movement / release after move.
+            if v_in is not None and g in ("move", "end"):
+                v_in = snap_fader_cdb(v_in)
+
+            triple = volume_dict(*merge_volume_fields(
+                base, volume_cdb=v_in, mute=m_in, balance_db=b_in
+            ))
+            sent = self._queue_set_volume_unlocked(triple)
+            ui = self._volume_ui_unlocked()
+        return {"ok": True, "sent": sent, "user_seq": user_seq, "volume_ui": ui}
+
+    def toggle_mute(self) -> dict:
+        """Flip mute from the current intent (or reported), never from a stale UI copy."""
+        with self._lock:
+            self._user_seq += 1
+            user_seq = self._user_seq
+            if self._vol_locked:
+                return {
+                    "ok": False,
+                    "error": "locked",
+                    "user_seq": user_seq,
+                    "volume_ui": self._volume_ui_unlocked(),
+                }
+            base = self._base_for_merge_unlocked()
+            if base is None:
+                return {
+                    "ok": False,
+                    "error": "no_base",
+                    "user_seq": user_seq,
+                    "volume_ui": self._volume_ui_unlocked(),
+                }
+            new_mute = 0 if base["mute"] else 1
+            triple = volume_dict(base["volume_cdb"], new_mute, base["balance_db"])
+            sent = self._queue_set_volume_unlocked(triple)
+            ui = self._volume_ui_unlocked()
+        return {"ok": True, "sent": sent, "user_seq": user_seq, "volume_ui": ui}
+
+    def nudge_volume(self, delta_db: float = 1.0) -> dict:
+        """+1 / −1 on the current intent (or reported), clamped to [-120, 0] dB."""
+        with self._lock:
+            self._user_seq += 1
+            user_seq = self._user_seq
+            if self._vol_locked:
+                return {
+                    "ok": False,
+                    "error": "locked",
+                    "user_seq": user_seq,
+                    "volume_ui": self._volume_ui_unlocked(),
+                }
+            base = self._base_for_merge_unlocked()
+            if base is None:
+                return {
+                    "ok": False,
+                    "error": "no_base",
+                    "user_seq": user_seq,
+                    "volume_ui": self._volume_ui_unlocked(),
+                }
+            new_cdb = clamp_volume_cdb_core(
+                int(base["volume_cdb"]) + db_to_cdb(float(delta_db))
+            )
+            # +1 must never exceed 0 dB (already in clamp); keep mute/balance.
+            if float(delta_db) > 0 and cdb_to_db(new_cdb) > VOLUME_MAX_DB:
+                new_cdb = db_to_cdb(VOLUME_MAX_DB)
+            if float(delta_db) < 0 and cdb_to_db(new_cdb) < VOLUME_MIN_DB:
+                new_cdb = db_to_cdb(VOLUME_MIN_DB)
+            triple = volume_dict(new_cdb, base["mute"], base["balance_db"])
+            sent = self._queue_set_volume_unlocked(triple)
+            ui = self._volume_ui_unlocked()
+        return {"ok": True, "sent": sent, "user_seq": user_seq, "volume_ui": ui}
+
+    def demo_action(self, action: str, arg: Any = None) -> dict:
+        if not self.demo or self._demo_module is None:
+            return {"ok": False, "error": "not_demo"}
+        m = self._demo_module
+        if action == "silence":
+            m.set_silence(bool(arg))
+        elif action == "stop_meters":
+            m.stop_meters(bool(arg))
+        elif action == "unplug":
+            m.unplug()
+        elif action == "replug":
+            m.replug()
+        elif action == "reboot":
+            m.reboot()
+        elif action == "format":
+            rate, bits = 48000, 16
+            if isinstance(arg, dict):
+                rate = int(arg.get("rate_hz", rate))
+                bits = int(arg.get("slot_bits", bits))
+            m.format_change(rate, bits)
+        elif action == "volume_key":
+            m.console_volume_key(float(arg) if arg is not None else 1.0)
+        elif action == "log":
+            m.inject_log(2, str(arg) if arg else "demo log")
+        else:
+            return {"ok": False, "error": "unknown_action"}
+        return {"ok": True, "snapshot": m.snapshot()}
+
+    # ---- transport callbacks (serial thread — no evaluate_js) -------------
+
+    def _on_connection(self, ok: bool, port: str) -> None:
+        with self._lock:
+            self._state["port_open"] = bool(ok)
+            self._state["opened_port"] = port if ok else ""
+            if ok:
+                self._state["port_opened_at"] = self._clock()
+                self._vol_link_was_no_reply = False
+            else:
+                self._clear_session_unlocked()
+                self._state["port_opened_at"] = 0.0
+                # Transport already discards volume on close; keep lock state.
+
+    def _on_pong(self, info: dict) -> None:
+        with self._lock:
+            self._note_frame()
+            self._state["firmware"] = info.get("fw", "")
+
+    def _on_model(self, model) -> None:
+        """A complete v0.1 model was read.
+
+        The model itself (frozen dataclasses) is kept aside; only a small summary
+        goes into the polled state, because ``get_state`` is serialized on every
+        poll. The full column model is built once per epoch here and handed out
+        by ``get_model`` — that is what keeps the model off the poll path.
+
+        Nothing here can write: this step has no SET_PARAM at all.
+        """
+        columns = ui_model.build_columns(model)
+        summary = {
+            "proto": int(model.caps.dsp_proto_version),
+            "layout_fp": int(model.layout_fp),
+            "param_count": int(model.param_count),
+            "slot_count": int(model.caps.slot_count),
+            "feature_bits": int(model.caps.feature_bits),
+            "name": model.caps.name,
+            "core_version": model.caps.core_version,
+            "fw_version": model.caps.fw_version,
+            "epoch": int(model.epoch),
+            "columns": len(columns),
+        }
+        missing = labels.missing_labels(p.param_id for p in model.params)
+        with self._lock:
+            self._model = model
+            self._model_epoch = int(model.epoch)
+            self._model_columns = columns
+            self._state["model"] = summary
+            self._state["model_at"] = self._clock()
+            # The line the step asks for, in the log drawer rather than only in
+            # Python logging: the drawer is where the user actually looks.
+            self._append_log(
+                "LOG",
+                f"protocol v{summary['proto']} model: {summary['param_count']} "
+                f"parameters, layout_fp 0x{summary['layout_fp']:08X}",
+            )
+            if missing:
+                # Not an error: an unlabelled parameter is still shown by id.
+                self._append_log(
+                    "WARN",
+                    f"нет подписи для {len(missing)} параметров: "
+                    + ", ".join(missing[:6])
+                    + (" …" if len(missing) > 6 else ""),
+                )
+
+    def _on_volume(self, v: dict) -> None:
+        with self._lock:
+            self._note_frame()
+            reported = volume_dict(
+                int(v.get("volume_cdb", 0)),
+                int(v.get("mute", 0)),
+                int(v.get("balance_db", 0)),
+            )
+
+            if self._vol_locked:
+                # First DSP_VOLUME after lock unlocks. After BOOTED, any report is
+                # the rebooted module's truth (including an in-flight SET_VOLUME
+                # the demo may still have applied).
+                self._vol_reported = reported
+                self._state["volume"] = dict(v)
+                self._vol_locked = False
+                self._vol_intent = None
+                self._vol_ack_await_echo = False
+                return
+
+            # Always remember module truth for failed-ACK recovery.
+            self._vol_reported = reported
+            self._state["volume"] = dict(v)
+
+            if self._vol_intent is not None:
+                # No snap-back while intent is live, unless this is the echo
+                # after ACK of the newest intent generation.
+                if (
+                    self._vol_ack_await_echo
+                    and self._vol_ack_gen is not None
+                    and self._vol_ack_gen == self._vol_intent_gen
+                ):
+                    self._vol_intent = None
+                    self._vol_ack_await_echo = False
+                    self._vol_ack_gen = None
+                # else: keep intent (older echoes / console keys while busy)
+                return
+
+            # No intent and not interacting: follow module (console keys, etc.).
+
+    def _ack_matches_current_intent(self, info: dict) -> bool:
+        """True if the ACK/error refers to the newest intent generation."""
+        if self._vol_intent is None:
+            return False
+        gen = info.get("gen")
+        if gen is None:
+            # Direct unit-test callbacks without gen: treat as current.
+            return True
+        return int(gen) == int(self._vol_intent_gen)
+
+    def _on_volume_ack(self, info: dict) -> None:
+        with self._lock:
+            if not self._ack_matches_current_intent(info):
+                # Stale ACK of an older generation: keep newer intent.
+                return
+            if info.get("ok"):
+                # Drop intent only after the following DSP_VOLUME.
+                self._vol_ack_await_echo = True
+                self._vol_ack_gen = int(info["gen"]) if info.get("gen") is not None else self._vol_intent_gen
+                return
+            # Non-OK ACK or retries exhausted for the newest value.
+            self._vol_intent = None
+            self._vol_ack_await_echo = False
+            self._vol_ack_gen = None
+            self._vol_gesture = False
+            self._vol_gesture_moved = False
+
+    def _on_meters(self, m: dict) -> None:
+        now = self._clock()
+        with self._lock:
+            self._note_frame()
+            self._state["meters"] = m
+            self._state["meters_at"] = now
+            self._accumulate_peaks_unlocked(m)
+
+    def _on_event(self, ev: dict) -> None:
+        need_discard = False
+        with self._lock:
+            self._note_frame()
+            if ev.get("code") == 0x41 or ev.get("name") == "FORMAT_CHANGED":
+                self._state["format"] = {
+                    "rate_hz": ev.get("rate_hz"),
+                    "slot_bits": ev.get("slot_bits"),
+                }
+            if ev.get("code") == 4 or ev.get("name") == "BOOTED":
+                # Module rebooted this connection: drop stale UI state, re-PING for fw.
+                # Discard pending SET_VOLUME (never replay). Next DSP_VOLUME unlocks
+                # with whatever the rebooted module reports.
+                self._state["firmware"] = ""
+                self._state["format"] = None
+                self._state["meters"] = None
+                self._state["meters_at"] = 0.0
+                # BOOTED discards the whole v0.1 model: new numbering, new read.
+                self._state["model"] = None
+                self._state["model_at"] = 0.0
+                self._model = None
+                self._model_epoch = -1
+                self._model_columns = None
+                self._peak_acc = None
+                self._last_meters_out = None
+                self._lock_volume_unlocked()
+                need_discard = True
+            name = ev.get("name") or "?"
+            if name == "FORMAT_CHANGED" or ev.get("code") == 0x41:
+                rate = ev.get("rate_hz")
+                bits = ev.get("slot_bits")
+                log_text = f"FORMAT_CHANGED {rate} Hz / {bits} bit"
+            else:
+                log_text = str(name)
+            self._append_log("EVENT", log_text, ev)
+        if need_discard:
+            # Transport also discards on BOOTED; redundant discard is safe.
+            self._discard_transport_volume()
+        if ev.get("code") == 4 or ev.get("name") == "BOOTED":
+            if self._transport is not None:
+                self._transport.request_ping()
+
+    def _on_log(self, lg: dict) -> None:
+        with self._lock:
+            self._note_frame()
+            self._append_log(lg.get("level", "LOG"), lg.get("text", ""), lg)
+
+    def _on_stats(self, st: dict) -> None:
+        # Local transport stats — not a module frame; do not refresh last_frame_at.
+        with self._lock:
+            self._state["stats"] = st
+
+    def _on_error(self, err: dict) -> None:
+        with self._lock:
+            self._state["errors"] = (self._state.get("errors") or [])[-50:] + [err]
+            kind = err.get("kind")
+            if kind in ("volume_retries_exhausted",) or (
+                kind == "ack" and err.get("msg") == "DSP_SET_VOLUME"
+            ):
+                # Mirror non-OK volume outcome if on_volume_ack was not wired.
+                # Stale errors for an older generation must not drop a newer intent.
+                if self._ack_matches_current_intent(err):
+                    self._vol_intent = None
+                    self._vol_ack_await_echo = False
+                    self._vol_ack_gen = None
+                    self._vol_gesture = False
+                    self._vol_gesture_moved = False
+            self._append_log("ERROR", err.get("kind", "error"), err)
+
+    def _append_log(
+        self, level: str, text: str, raw: Any = None, src: str = ""
+    ) -> None:
+        self._log_seq += 1
+        entry = {
+            "seq": self._log_seq,
+            "ts": time.strftime("%H:%M:%S"),
+            "level": level,
+            "text": text if isinstance(text, str) else json.dumps(text, ensure_ascii=False),
+            "raw": raw,
+        }
+        if src:
+            entry["src"] = src
+        logs = self._state.setdefault("logs", [])
+        logs.append(entry)
+        overflow = len(logs) - LOG_KEEP
+        if overflow > 0:
+            self._evict_logs_unlocked(overflow)
+
+    def _append_log_many(self, items: List[tuple]) -> None:
+        """Append a whole batch with one trim (console reader feeds batches)."""
+        if not items:
+            return
+        logs = self._state.setdefault("logs", [])
+        for level, text, raw, src in items:
+            self._log_seq += 1
+            entry = {
+                "seq": self._log_seq,
+                "ts": time.strftime("%H:%M:%S"),
+                "level": level,
+                "text": text if isinstance(text, str) else json.dumps(text, ensure_ascii=False),
+                "raw": raw,
+            }
+            if src:
+                entry["src"] = src
+            logs.append(entry)
+        overflow = len(logs) - LOG_KEEP
+        if overflow > 0:
+            self._evict_logs_unlocked(overflow)
+
+    def _evict_logs_unlocked(self, count: int) -> None:
+        """Drop the oldest ``count`` entries; count the ones the UI never fetched.
+
+        ``_log_served_seq`` is the highest seq handed out by get_logs(). Entries
+        above it were lost inside Python between polls — they are reported as
+        ``missed`` so the drawer can add them to "вытеснено" instead of losing
+        them silently.
+        """
+        logs = self._state.get("logs") or []
+        n = min(int(count), len(logs))
+        if n <= 0:
+            return
+        for entry in logs[:n]:
+            if int(entry.get("seq") or 0) > self._log_served_seq:
+                self._log_missed += 1
+        del logs[:n]
+        self._log_dropped += n

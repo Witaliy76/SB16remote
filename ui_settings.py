@@ -1,0 +1,81 @@
+"""Persist pult UI settings under %APPDATA% (pywebview private_mode drops localStorage).
+
+pywebview 6.2.1 defaults ``private_mode=True`` (``webview/__init__.py`` ~139, 173, 198):
+"In private mode, cookies and local storage are not preserved." Edge sets
+``IsInPrivateModeEnabled`` from that flag (``platforms/edgechromium.py`` ~81).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+APP_DIR_NAME = "SB16Pult"
+SETTINGS_FILE = "ui_settings.json"
+
+DEFAULTS: Dict[str, Any] = {
+    "log_drawer_open": False,
+    "log_drawer_height_px": 220,
+    # Read-only UART console choice: "off" | "auto" | "COMx". Remembered only —
+    # the pult never opens the console on startup.
+    "console_mode": "off",
+    "console_port": "",
+}
+
+
+def default_settings_path() -> Path:
+    base = os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / APP_DIR_NAME / SETTINGS_FILE
+
+
+def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
+    """Load settings; missing/broken file → defaults (never raises to caller)."""
+    out = dict(DEFAULTS)
+    p = Path(path) if path is not None else default_settings_path()
+    try:
+        if not p.is_file():
+            return out
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return out
+        if "log_drawer_open" in raw:
+            out["log_drawer_open"] = bool(raw["log_drawer_open"])
+        if "log_drawer_height_px" in raw:
+            try:
+                h = int(raw["log_drawer_height_px"])
+                if h > 0:
+                    out["log_drawer_height_px"] = h
+            except (TypeError, ValueError):
+                pass
+        mode = raw.get("console_mode")
+        if mode in ("off", "auto", "manual"):
+            out["console_mode"] = mode
+        if isinstance(raw.get("console_port"), str):
+            out["console_port"] = raw["console_port"]
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError):
+        return dict(DEFAULTS)
+    return out
+
+
+def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
+    """Write settings atomically-ish. Returns False on failure (app must continue)."""
+    p = Path(path) if path is not None else default_settings_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        merged = load_settings(p)
+        if "log_drawer_open" in data:
+            merged["log_drawer_open"] = bool(data["log_drawer_open"])
+        if "log_drawer_height_px" in data:
+            merged["log_drawer_height_px"] = max(80, int(data["log_drawer_height_px"]))
+        if data.get("console_mode") in ("off", "auto", "manual"):
+            merged["console_mode"] = data["console_mode"]
+        if isinstance(data.get("console_port"), str):
+            merged["console_port"] = data["console_port"]
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(p)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
