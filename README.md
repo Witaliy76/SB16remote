@@ -13,6 +13,4 @@ Initial desktop shell target: Python + pyserial + pywebview. The frontend can us
 
 ## Documentation
 
-- [SB16 Universal DSP Control Protocol v1.0 — draft](docs/PROTOCOL.md)
-
-The protocol file mirrors the canonical draft in [Witaliy76/SB16](https://github.com/Witaliy76/SB16/blob/main/docs/PROTOCOL.md). Keep both copies synchronized.
+Protocol DFE v1.0 is maintained in [Witaliy76/DFE_proto](https://github.com/Witaliy76/DFE_proto/blob/main/docs/PROTOCOL.md).
