@@ -8,7 +8,6 @@ Universal desktop control application for SB16 and compatible DSP devices.
 - Generic controls generated from DSP parameter descriptors.
 - Specialized visualizations registered locally by DSP block type.
 - No executable UI code is received from devices.
-- No 60-day runtime limiter or enforcement logic.
 
 Initial desktop shell target: Python + pyserial + pywebview. The frontend can use local HTML/CSS/JavaScript components.
 
