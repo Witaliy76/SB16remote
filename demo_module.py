@@ -20,6 +20,7 @@ from typing import Callable, List, Optional
 
 import codec
 import demo_chain
+import proto_v1
 from volume_ui import clamp_balance_core, clamp_volume_cdb_core
 
 # Match pult.c PULT_PROTO_VERSION / PULT_FW_*
@@ -50,11 +51,15 @@ class FakeModule:
         volume_on_subscribe: bool = False,
         model_version: int = 1,
         values: Optional[List[float]] = None,
+        v1_handshake: bool = False,
     ) -> None:
         self._clock = clock or time.monotonic
         self.volume_on_subscribe = volume_on_subscribe
         # 0 = today's firmware (no v0.1 at all), 1 = v0.1 CAPS/DESC/STATE (§3.2).
         self.model_version = 1 if int(model_version) >= 1 else 0
+        # Off by default: this is a *new* capability of the demo, and the existing
+        # demo/tests expect the v0.1 PONG (protocol 1) exactly as before.
+        self.v1_handshake = bool(v1_handshake)
         self._lock = threading.Lock()
         self._dec = codec.SlipDecoder()
         self._tx = bytearray()
@@ -96,6 +101,16 @@ class FakeModule:
         self.unsupported_caps = False
         self.drop_caps = 0
         self.layout_fp_override: Optional[int] = None
+
+        # ---- v1.0 handshake state (§1.3, §1.4, §2.2, §27) ----------------
+        # Only used when ``v1_handshake`` is on; a v0.1 demo never answers these.
+        self._boot_id = 0x1234ABCD
+        self._host_session_id = 7
+        self._revision = 1
+        self._volume_owner = proto_v1.OWNER_SHARED
+        self._session_open = False
+        # Faults a test can set from the outside, same style as the v0.1 ones.
+        self.refuse_session: Optional[int] = None
 
     @property
     def layout_fp(self) -> int:
@@ -253,15 +268,82 @@ class FakeModule:
         self._queue_event(codec.EVT_FORMAT_CHANGED, tlv)
 
     def _queue_volume(self) -> None:
+        if self.v1_handshake:
+            # §17: 13 bytes — a v1.0 host decodes volume, owner and revision together.
+            self._queue_volume_owner()
+            return
         payload = struct.pack("<hBbB", self._vol_cdb, self._mute, self._balance, 0)
         self._queue_frame(codec.MSG_DSP_VOLUME, payload)
 
     def _queue_pong(self) -> None:
-        proto = DEMO_PROTO_V01 if self.model_version >= 1 else DEMO_PROTO
+        proto = (
+            proto_v1.DSP_PROTO_VERSION_V1
+            if self.v1_handshake
+            else (DEMO_PROTO_V01 if self.model_version >= 1 else DEMO_PROTO)
+        )
         payload = struct.pack(
             "<BBBH", proto, DEMO_FW_MAJOR, DEMO_FW_MINOR, DEMO_FW_BUILD
         )
         self._queue_frame(codec.MSG_PONG, payload)
+
+    # ---- v1.0 handshake (§1.1, §1.3, §1.4, §2.2, §27) --------------------
+
+    def _queue_protocol_info(self) -> None:
+        """§1.3: 21 bytes. Features: SESSION (§2.2) and STATE_REVISION (§3.1)."""
+        features = proto_v1.PROTO_FEAT_SESSION | proto_v1.PROTO_FEAT_STATE_REVISION
+        payload = struct.pack(
+            "<BBBBHBHIII",
+            1,                      # major
+            0,                      # minor
+            0,                      # patch
+            0,                      # min_compatible_minor
+            codec.MAX_PAYLOAD,      # max_payload 520
+            4,                      # max_inflight
+            1,                      # transport_bits: UART
+            features,               # protocol_feature_bits
+            self._host_session_id,  # session_id of this channel
+            self._revision,         # state_revision
+        )
+        self._queue_frame(proto_v1.MSG_PROTOCOL_INFO, payload)
+
+    def _queue_device_info(self) -> None:
+        """§1.4: 24 fixed bytes, then the mandatory NAME / FW_VERSION TLVs."""
+        payload = bytearray()
+        payload += b"SB16DEMO-0000001"  # device_id: 16 bytes, stable across reboots
+        payload += struct.pack("<I", self._boot_id)
+        payload += bytes([1, 1, 1, 0])  # class DFE, max_sessions 1, active 1, flags 0
+        payload += codec.encode_tlv(codec.TLV_NAME, demo_chain.DEVICE_NAME.encode("utf-8"))
+        payload += codec.encode_tlv(
+            codec.TLV_FW_VERSION, demo_chain.FW_VERSION.encode("utf-8")
+        )
+        payload += codec.encode_tlv(codec.TLV_ENUM_ITEMS, b"SB16")  # 0x38 = MODEL here
+        self._queue_frame(proto_v1.MSG_DEVICE_INFO, bytes(payload))
+
+    def _queue_session_info(self) -> None:
+        """§2.2: 12 bytes; the module ACKs SESSION_OPEN and then sends this."""
+        payload = struct.pack(
+            "<IBBBBI",
+            self._host_session_id,
+            proto_v1.ROLE_CONTROLLER,
+            4,      # max_inflight
+            0,      # heartbeat_s: this demo does not police liveness
+            0,      # session_flags, reserved
+            self._boot_id,
+        )
+        self._queue_frame(proto_v1.MSG_SESSION_INFO, payload)
+
+    def _queue_volume_owner(self) -> None:
+        """§27: VOLUME_OWNER is answered with DSP_VOLUME (§17), 13 bytes."""
+        payload = struct.pack(
+            "<hBbBII",
+            self._vol_cdb,
+            self._mute,
+            self._balance,
+            self._volume_owner,
+            self._revision,
+            self._host_session_id,
+        )
+        self._queue_frame(codec.MSG_DSP_VOLUME, payload)
 
     # ---- v0.1 model requests (§3.2.1-3.2.4) ------------------------------
 
@@ -416,6 +498,66 @@ class FakeModule:
             self._queue_ack(f.seq, codec.ACK_OK)
         self._queue_frame(codec.MSG_DSP_STATE, payload)
 
+    def _handle_session_open(self, f: codec.Frame) -> None:
+        """§2.2: ``client_id[16] | role | name_len | name | ver_len | version | u32 caps``."""
+        payload = f.payload
+        name_len_at = 17
+        if len(payload) < name_len_at + 1:
+            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        role = payload[16]
+        name_len = payload[name_len_at]
+        if role not in (proto_v1.ROLE_OBSERVER, proto_v1.ROLE_CONTROLLER, proto_v1.ROLE_ADMIN):
+            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        if not 1 <= name_len <= proto_v1.SESSION_NAME_MAX:
+            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        version_len_at = name_len_at + 1 + name_len
+        if len(payload) < version_len_at + 1:
+            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        version_len = payload[version_len_at]
+        if not 1 <= version_len <= proto_v1.SESSION_VERSION_MAX:
+            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        if len(payload) < version_len_at + 1 + version_len + 4:
+            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+
+        if self.refuse_session is not None:
+            # A test can make the module refuse an announced feature (§2.1 still
+            # gives the channel an implicit session, which the host must accept).
+            self._queue_ack(f.seq, self.refuse_session)
+            return
+
+        self._session_open = True
+        self._queue_ack(f.seq, codec.ACK_OK)
+        self._queue_session_info()
+
+    def _handle_session_close(self, f: codec.Frame) -> None:
+        """§2.2: empty payload, answer is an ACK."""
+        if f.payload:
+            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        self._session_open = False
+        self._queue_ack(f.seq, codec.ACK_OK)
+
+    def _handle_volume_owner(self, f: codec.Frame) -> None:
+        """§27: empty payload reads, ``u8 owner`` (0..2) writes; answer is DSP_VOLUME."""
+        if not f.payload:
+            self._queue_volume_owner()
+            return
+        if len(f.payload) != 1 or f.payload[0] > proto_v1.OWNER_MAX:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        self._volume_owner = f.payload[0]
+        self._revision = (self._revision + 1) & 0xFFFFFFFF
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_OK)
+        self._queue_volume_owner()
+
     def _handle_frame(self, f: codec.Frame) -> None:
         if not self._host_up:
             self._host_up = True
@@ -426,6 +568,16 @@ class FakeModule:
 
         if f.type == codec.MSG_PING:
             self._queue_pong()
+        elif self.v1_handshake and f.type == proto_v1.MSG_GET_PROTOCOL_INFO:
+            self._queue_protocol_info()
+        elif self.v1_handshake and f.type == proto_v1.MSG_GET_DEVICE_INFO:
+            self._queue_device_info()
+        elif self.v1_handshake and f.type == proto_v1.MSG_SESSION_OPEN:
+            self._handle_session_open(f)
+        elif self.v1_handshake and f.type == proto_v1.MSG_SESSION_CLOSE:
+            self._handle_session_close(f)
+        elif self.v1_handshake and f.type == proto_v1.MSG_VOLUME_OWNER:
+            self._handle_volume_owner(f)
         elif self.model_version >= 1 and f.type in (
             codec.MSG_DSP_GET_CAPS,
             codec.MSG_DSP_GET_DESC,
@@ -439,9 +591,15 @@ class FakeModule:
                 return
             cdb, mute, bal = struct.unpack_from("<hBb", f.payload, 0)
             # Match core clamps (D-048): volume [-120, 0] dB, balance [-60, 60].
-            self._vol_cdb = clamp_volume_cdb_core(int(cdb))
-            self._mute = 1 if mute else 0
-            self._balance = clamp_balance_core(int(bal))
+            new_cdb = clamp_volume_cdb_core(int(cdb))
+            new_mute = 1 if mute else 0
+            new_bal = clamp_balance_core(int(bal))
+            # §3.1: the revision grows on a real change, not on a repeated value.
+            if (new_cdb, new_mute, new_bal) != (self._vol_cdb, self._mute, self._balance):
+                self._revision = (self._revision + 1) & 0xFFFFFFFF
+            self._vol_cdb = new_cdb
+            self._mute = new_mute
+            self._balance = new_bal
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_OK)
             self._queue_volume()
@@ -515,9 +673,12 @@ def make_demo_transport_hooks(
     module: Optional[FakeModule] = None,
     *,
     volume_on_subscribe: bool = False,
+    v1_handshake: bool = False,
 ):
     """Return (module, serial_factory, find_port) for PultTransport --demo."""
-    mod = module or FakeModule(volume_on_subscribe=volume_on_subscribe)
+    mod = module or FakeModule(
+        volume_on_subscribe=volume_on_subscribe, v1_handshake=v1_handshake
+    )
     opened: List[DemoSerial] = []
 
     def find_port() -> Optional[str]:

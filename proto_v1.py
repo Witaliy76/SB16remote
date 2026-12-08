@@ -51,6 +51,7 @@ __all__ = [
     "Pong",
     "ProtocolInfo",
     "DeviceInfo",
+    "SessionInfo",
     "Caps",
     "SlotRecord",
     "BlockDescFrame",
@@ -128,11 +129,14 @@ MSG_SET_BLOCK = 0x44                     # SET_BLOCK (§11)
 MSG_VOLUME = 0x48                        # DSP_SET_VOLUME / read (§17)
 MSG_SUBSCRIBE = 0x49                     # DSP_SUBSCRIBE (§18)
 MSG_BYPASS = 0x4C                        # BYPASS (§16)
+MSG_VOLUME_OWNER = 0x4D                  # volume owner, read/write (§27)
 MSG_GET_EQ_CURVE = 0x4E                  # (§22)
 MSG_GET_BLOCK_DESC = 0x4F
 MSG_GET_LOAD = 0x50                      # (§21)
 MSG_GET_DEVICE_INFO = 0x51
 MSG_GET_PROTOCOL_INFO = 0x52
+MSG_SESSION_OPEN = 0x53                  # SESSION_OPEN (§2.2)
+MSG_SESSION_CLOSE = 0x54                 # SESSION_CLOSE (§2.2)
 MSG_GET_METER_DESC = 0x5C
 
 MSG_EVENT = 0x89
@@ -151,6 +155,7 @@ MSG_BYPASS_STATE = 0xCC                  # (§16)
 MSG_BLOCK_EVENT = 0xCD                   # (§11)
 MSG_DEVICE_INFO = 0xD0
 MSG_PROTOCOL_INFO = 0xD1
+MSG_SESSION_INFO = 0xD2                  # SESSION_INFO (§2.2)
 MSG_METER_DESC = 0xD7
 MSG_ACK = 0xFE
 
@@ -238,6 +243,10 @@ PARAM_EVENT_SIZE = 18               # §10.1 DSP_PARAM
 BLOCK_EVENT_SIZE = 15               # §11
 BYPASS_STATE_SIZE = 10              # §16
 VOLUME_STATE_SIZE = 13              # §17
+SESSION_INFO_SIZE = 12              # §2.2
+SESSION_CLIENT_ID = 16              # §2.2 SESSION_OPEN client_id
+SESSION_NAME_MAX = 31               # §2.2: name 1..31
+SESSION_VERSION_MAX = 23            # §2.2: version 1..23
 LOAD_SIZE = 11                      # §21: fixed part before the optional tail
 LOAD_HAS_SLOTS = 0x01               # §21: flags bit 0
 EQ_POINTS_MAX = 128                 # §22: 1..128 requested points
@@ -294,6 +303,26 @@ PROTO_FEAT_STATE_REVISION = 1 << 3
 PROTO_FEAT_SECURITY_ROLES = 1 << 4
 PROTO_FEAT_DYNAMIC_UI_METADATA = 1 << 5
 PROTO_FEAT_EXPECTED_REVISION = 1 << 6
+
+# ---- Session roles (§2.2) --------------------------------------------------
+
+ROLE_OBSERVER = 1
+ROLE_CONTROLLER = 2
+ROLE_ADMIN = 3
+ROLE_MIN = ROLE_OBSERVER
+ROLE_MAX = ROLE_ADMIN
+ROLE_NAMES = {
+    ROLE_OBSERVER: "Observer",
+    ROLE_CONTROLLER: "Controller",
+    ROLE_ADMIN: "Admin",
+}
+
+# ---- Volume owner (§27) ----------------------------------------------------
+
+OWNER_SHARED = 0
+OWNER_MODULE = 1
+OWNER_HOST = 2
+OWNER_MAX = OWNER_HOST
 
 # ---- Block slot flags (§7) -------------------------------------------------
 
@@ -713,6 +742,48 @@ def decode_device_info(payload: bytes) -> DeviceInfo:
         hw_version=hw_version,
         manufacturer=manufacturer,
         serial_number=serial_number,
+    )
+
+
+# ---- §2.2 SESSION_INFO -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SessionInfo:
+    """``SESSION_INFO`` 0xD2, 12 bytes (§2.2)."""
+
+    session_id: int
+    granted_role: int
+    max_inflight: int
+    heartbeat_s: int
+    session_flags: int
+    boot_id: int
+
+    @property
+    def role_name(self) -> str:
+        return ROLE_NAMES.get(self.granted_role, f"role {self.granted_role}")
+
+    @property
+    def has_heartbeat(self) -> bool:
+        """§2.2: ``heartbeat_s = 0`` means the module does not check liveness."""
+        return self.heartbeat_s > 0
+
+    @property
+    def flags_reserved(self) -> bool:
+        """§2.2: ``session_flags`` is reserved and 0 in this version."""
+        return self.session_flags != 0
+
+
+def decode_session_info(payload: bytes) -> SessionInfo:
+    # §31: a longer SESSION_INFO is a later-minor extension; extra bytes skipped.
+    cur = _fixed(payload, SESSION_INFO_SIZE, "SESSION_INFO")
+    return SessionInfo(
+        session_id=cur.u32("session_id"),
+        granted_role=cur.u8("granted_role"),
+        max_inflight=cur.u8("max_inflight"),
+        heartbeat_s=cur.u8("heartbeat_s"),
+        session_flags=cur.u8("session_flags"),
+        boot_id=cur.u32("boot_id"),
     )
 
 
@@ -2046,6 +2117,18 @@ def _f32(value: float, what: str) -> bytes:
     return packed
 
 
+def _session_text(value: str, what: str, limit: int) -> bytes:
+    """§2.2: a name/version of ``1..limit`` bytes of UTF-8, empty is BAD_ARG."""
+    if not isinstance(value, str):
+        raise ValueError(f"{what} must be a str, got {type(value).__name__}")
+    raw = value.encode("utf-8")
+    if not raw:
+        raise ValueError(f"{what} must not be empty")
+    if len(raw) > limit:
+        raise ValueError(f"{what} is {len(raw)} bytes, limit is {limit}")
+    return raw
+
+
 def _revision_tail(expected_revision: Optional[int]) -> bytes:
     """§10: the only optional TLV of a write command, at most once."""
     if expected_revision is None:
@@ -2202,6 +2285,65 @@ def encode_get_eq_curve(slot: int, n_points: int) -> bytes:
     if not 1 <= n_points <= EQ_POINTS_MAX:
         raise ValueError(f"n_points must be 1..{EQ_POINTS_MAX}, got {n_points}")
     return struct.pack("<HB", _u16(slot, "slot"), n_points)
+
+
+def encode_session_open(
+    client_id: bytes,
+    requested_role: int,
+    name: str,
+    version: str,
+    client_capabilities: int = 0,
+) -> bytes:
+    """§2.2: ``client_id[16] | u8 requested_role | u8 name_len | name | u8 ver_len | version | u32 caps``.
+
+    Every limit is checked here rather than at the module: a role outside 1..3, a
+    name of 0 or more than 31 bytes, or a version of 0 or more than 23 bytes is a
+    BAD_ARG on the module side (§2.2), so the host must not build such a frame.
+    ``client_capabilities`` is reserved and 0 in this version; the module does not
+    check it, but a non-zero value would be a host claiming a feature that does
+    not exist yet.
+    """
+    if not isinstance(client_id, (bytes, bytearray)):
+        raise ValueError(f"client_id must be bytes, got {type(client_id).__name__}")
+    if len(client_id) != SESSION_CLIENT_ID:
+        raise ValueError(
+            f"client_id is {len(client_id)} bytes, must be exactly {SESSION_CLIENT_ID}"
+        )
+    if isinstance(requested_role, bool) or not isinstance(requested_role, int):
+        raise ValueError(f"requested_role must be an int, got {type(requested_role).__name__}")
+    if not ROLE_MIN <= requested_role <= ROLE_MAX:
+        raise ValueError(f"requested_role must be {ROLE_MIN}..{ROLE_MAX}, got {requested_role}")
+
+    name_raw = _session_text(name, "name", SESSION_NAME_MAX)
+    version_raw = _session_text(version, "version", SESSION_VERSION_MAX)
+
+    out = bytearray(client_id)
+    out.append(requested_role)
+    out.append(len(name_raw))
+    out += name_raw
+    out.append(len(version_raw))
+    out += version_raw
+    out += struct.pack("<I", _u32(client_capabilities, "client_capabilities"))
+    return bytes(out)
+
+
+def encode_session_close() -> bytes:
+    """§2.2: ``SESSION_CLOSE`` 0x54 has an empty payload; the answer is an ACK."""
+    return b""
+
+
+def encode_volume_owner_read() -> bytes:
+    """§27: an empty payload reads the current volume owner."""
+    return b""
+
+
+def encode_volume_owner(owner: int) -> bytes:
+    """§27: ``u8 owner`` — 0 shared, 1 module, 2 host; anything else is BAD_ARG."""
+    if isinstance(owner, bool) or not isinstance(owner, int):
+        raise ValueError(f"owner must be an int, got {type(owner).__name__}")
+    if not OWNER_SHARED <= owner <= OWNER_MAX:
+        raise ValueError(f"owner must be {OWNER_SHARED}..{OWNER_MAX}, got {owner}")
+    return bytes([owner])
 
 
 # ---- Convenience -----------------------------------------------------------

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import logging
+import socket
 import threading
 import time
 from typing import Callable, List, Optional, Protocol
@@ -12,6 +14,7 @@ import serial
 from serial.tools import list_ports
 
 import codec
+import connection_session as conn
 import model_session as ms
 
 log = logging.getLogger(__name__)
@@ -71,6 +74,9 @@ class TransportCallbacks:
     on_volume_ack: Optional[Callable[[dict], None]] = None
     # Complete v0.1 model read (CAPS -> DESC -> STATE). None = nobody cares.
     on_model: Optional[Callable[[object], None]] = None
+    # DFE v1.0 handshake result (§1.1). When set, the transport runs the
+    # connection session before the model read; when None, nothing changes.
+    on_link: Optional[Callable[[object], None]] = None
 
 
 class PultTransport:
@@ -143,6 +149,15 @@ class PultTransport:
         # the serial thread so ``send`` is always that thread's own write.
         self._model: Optional[ms.ModelSession] = None
         self._model_enabled = callbacks.on_model is not None
+
+        # DFE v1.0 handshake (§1.1). Opt-in: with ``on_link`` unset the transport
+        # behaves exactly as before, so an existing caller cannot be surprised by
+        # four extra requests on a module that does not answer them.
+        self._conn: Optional[conn.ConnectionSession] = None
+        self._conn_enabled = getattr(callbacks, "on_link", None) is not None
+        #: Set once the handshake has given up, so the fallback runs exactly once
+        #: and a module that is not DFE v1.0 still gets the v0/v0.1 read.
+        self._conn_fell_back = False
 
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
@@ -218,7 +233,10 @@ class PultTransport:
             self._need_reconnect = False
             self._discard_volume()
             self._reset_subscription_state()
-            self._start_model_session()
+            if self._conn_enabled:
+                self._start_connection_session()
+            else:
+                self._start_model_session()
             self._safe_cb("on_connection", True, target)
             return True
         except (serial.SerialException, OSError, TypeError, ValueError):
@@ -243,7 +261,11 @@ class PultTransport:
     # ---- v0.1 model session (serial thread only) -------------------------
 
     def _start_model_session(self) -> None:
-        """Arm a model read on a fresh connection. Serial thread only."""
+        """Arm a model read on a fresh connection. Serial thread only.
+
+        With the v1.0 handshake enabled this is not called on open: the model
+        read belongs after §1.1 step 4, so ``_on_link_ready`` starts it instead.
+        """
         if not self._model_enabled:
             return
         if self._model is None:
@@ -252,17 +274,73 @@ class PultTransport:
                 clock=self._clock,
                 on_model=self._on_model_ready,
             )
-        else:
-            self._model.start(self._clock())
+        # Always arm the pass: a fresh session is created idle, so relying on a
+        # later BOOTED to start it would leave the model unread on a module that
+        # does not send one after this point.
+        self._model.start(self._clock())
+
+    # ---- v1.0 connection session (serial thread only) --------------------
+
+    def _start_connection_session(self) -> None:
+        """Arm the handshake of §1.1. The model read waits for its result."""
+        if not self._conn_enabled:
+            return
+        self._conn_fell_back = False
+        if self._conn is None:
+            self._conn = conn.ConnectionSession(
+                self._send_model_frame,
+                clock=self._clock,
+                client_id=self._client_id(),
+                on_link=self._on_link_ready,
+            )
+        self._conn.start(self._clock())
+
+    def _client_id(self) -> bytes:
+        """A stable 16-byte identity of this pult (§2.2 ``client_id``).
+
+        Derived from the machine name so two pults on one PC do not look alike,
+        and so the module can tell them apart across reconnects.
+        """
+        seed = f"SB16remote:{socket.gethostname()}".encode("utf-8")
+        return hashlib.sha256(seed).digest()[:16]
+
+    def _on_link_ready(self, link: object) -> None:
+        self._safe_cb("on_link", link)
+        # §1.1 steps 5-7 (CAPS/DESC/STATE) come after the session is agreed.
+        self._start_model_session()
+
+    def _conn_fallback_if_needed(self) -> None:
+        """A module that is not DFE v1.0 must still get the v0/v0.1 read.
+
+        §1.2: the same PING exists in other protocols, so a handshake that fails
+        says nothing about whether ``GET_CAPS``/``DESC``/``STATE`` work. Rather
+        than leaving the pult with no model at all, the old read starts once.
+        """
+        if self._conn is None or self._conn_fell_back:
+            return
+        if self._conn.phase != conn.FAILED:
+            return
+        self._conn_fell_back = True
+        log.info("connection session gave up; falling back to the v0.1 model read")
+        self._start_model_session()
 
     def _stop_model_session(self) -> None:
         if self._model is not None:
             self._model.stop()
+        if self._conn is not None:
+            self._conn.stop()
 
-    def _send_model_frame(self, msg_type: int, payload: bytes, want_ack: bool) -> Optional[int]:
-        """The session's write path. Called from the serial thread's tick/frame."""
+    def _send_model_frame(
+        self, msg_type: int, payload: bytes, want_ack: bool,
+        seq: Optional[int] = None,
+    ) -> Optional[int]:
+        """The session's write path. Called from the serial thread's tick/frame.
+
+        ``seq`` is passed through for §4.2 retries: the module recognises a repeat
+        by the (type, seq, content) triple, so a retry must reuse the same number.
+        """
         return self._send_frame(
-            msg_type, payload, codec.FLAG_WANT_ACK if want_ack else 0
+            msg_type, payload, codec.FLAG_WANT_ACK if want_ack else 0, seq=seq
         )
 
     def _on_model_ready(self, model: object) -> None:
@@ -306,15 +384,20 @@ class PultTransport:
         except Exception:
             log.exception("PultTransport callback %s failed", name)
 
-    def _send_frame(self, msg_type: int, payload: bytes = b"", flags: int = 0) -> Optional[int]:
+    def _send_frame(
+        self, msg_type: int, payload: bytes = b"", flags: int = 0, *, seq: Optional[int] = None
+    ) -> Optional[int]:
         if self._ser is None:
             return None
-        seq = self._seq
+        allocated = seq is None
+        if seq is None:
+            seq = self._seq
         raw = codec.encode_frame(msg_type, payload, flags, seq)
         try:
             self._ser.write(raw)
             self._ser.flush()
-            self._seq = (self._seq + 1) & 0xFF
+            if allocated:
+                self._seq = (self._seq + 1) & 0xFF
             return seq
         except (serial.SerialException, OSError):
             self._tx_dropped += 1
@@ -354,7 +437,10 @@ class PultTransport:
                     self._stop.wait(REOPEN_INTERVAL_S)
                     continue
                 now = self._clock()
-                self._send_frame(codec.MSG_PING)
+                if not self._conn_enabled:
+                    # The handshake session sends its own PING as §1.1 step 1;
+                    # a second one here would just be a duplicate.
+                    self._send_frame(codec.MSG_PING)
                 if self._want_subscription():
                     self._send_subscribe(now)
 
@@ -404,6 +490,9 @@ class PultTransport:
             self._send_frame(codec.MSG_PING)
         self._tick_volume(now)
         self._tick_subscription(now)
+        if self._conn is not None:
+            self._conn.tick(now)
+            self._conn_fallback_if_needed()
         if self._model is not None:
             self._model.tick(now)
         if now - self._last_stats_at >= 1.0:
@@ -581,8 +670,24 @@ class PultTransport:
             self._send_subscribe(now)
 
     def _handle_frame(self, f: codec.Frame) -> None:
-        # The v0.1 model session sees every frame first and says whether it used
-        # it — ACKs included, because GET_CAPS/GET_DESC/GET_STATE ask for one.
+        # The v1.0 handshake runs first (§1.1): it owns PING/PROTOCOL_INFO/
+        # DEVICE_INFO/SESSION_OPEN and their ACKs until the link is agreed.
+        if self._conn is not None:
+            try:
+                consumed = self._conn.on_frame(f, self._clock())
+            except Exception:  # pragma: no cover - the session is total, but be safe
+                log.exception("connection session failed; dropping it for this session")
+                self._conn.stop()
+                consumed = False
+            if consumed:
+                # The handshake consumes the PONG it waits for, so report it here
+                # to keep ``on_pong``/``note_pong`` behaving as they did without it.
+                if f.type == codec.MSG_PONG and not (f.flags & codec.FLAG_IS_ACK):
+                    self._report_pong(f)
+                return
+
+        # The v0.1 model session sees every remaining frame and says whether it
+        # used it — ACKs included, because GET_CAPS/GET_DESC/GET_STATE ask for one.
         # Everything it does not claim keeps its v0 handling below.
         if self._model is not None:
             try:
@@ -597,11 +702,7 @@ class PultTransport:
             return
 
         if f.type == codec.MSG_PONG:
-            p = codec.unpack_pong(f.payload)
-            if p:
-                if self._model is not None:
-                    self._model.note_pong(p[0])
-                self._safe_cb("on_pong", {"proto": p[0], "fw": f"{p[1]}.{p[2]}.{p[3]}"})
+            self._report_pong(f)
         elif f.type == codec.MSG_DSP_VOLUME:
             v = codec.unpack_volume(f.payload)
             if v:
@@ -626,6 +727,15 @@ class PultTransport:
             if lg:
                 self._safe_cb("on_log", lg)
 
+    def _report_pong(self, f: codec.Frame) -> None:
+        """One PONG, reported exactly as the non-handshake path reports it."""
+        p = codec.unpack_pong(f.payload)
+        if not p:
+            return
+        if self._model is not None:
+            self._model.note_pong(p[0])
+        self._safe_cb("on_pong", {"proto": p[0], "fw": f"{p[1]}.{p[2]}.{p[3]}"})
+
     def _on_booted(self) -> None:
         # Module restarted this connection: drop any queued volume and resubscribe.
         self._discard_volume()
@@ -634,7 +744,15 @@ class PultTransport:
         if self._want_subscription():
             self._send_subscribe(now)
         # BOOTED discards the whole v0.1 model: its numbering is gone (§3.2, D-103).
-        if self._model is not None:
+        if self._conn_enabled and self._conn is not None:
+            # The v1.0 path re-arms the model read from the new link, so the old
+            # model is only discarded here — starting a pass now would be a
+            # second one, with the numbering of the connection that just ended.
+            if self._model is not None:
+                self._model.stop()
+            self._conn_fell_back = False
+            self._conn.reset(now, "EVENT BOOTED")
+        elif self._model is not None:
             self._model.reset(now, "EVENT BOOTED")
 
     def _handle_ack(self, f: codec.Frame) -> None:

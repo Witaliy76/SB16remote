@@ -49,6 +49,12 @@ def parse_args(argv=None):
         action="store_true",
         help="Demo only: emulate the v0 firmware (no CAPS/DESC/STATE at all)",
     )
+    p.add_argument(
+        "--v1",
+        action="store_true",
+        help="Run the DFE v1.0 handshake (PING/PROTOCOL_INFO/DEVICE_INFO/SESSION_OPEN) "
+             "before reading the parameter model",
+    )
     return p.parse_args(argv)
 
 
@@ -92,6 +98,7 @@ def main(argv=None) -> int:
         demo=args.demo,
         volume_on_subscribe=args.volume_on_subscribe,
         demo_model_version=0 if args.demo_v0 else 1,
+        v1_handshake=args.v1,
     )
     geom = _window_geometry()
 

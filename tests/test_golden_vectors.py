@@ -47,6 +47,7 @@ DECODERS = {
     "PONG": proto_v1.decode_pong,
     "PROTOCOL_INFO": proto_v1.decode_protocol_info,
     "DEVICE_INFO": proto_v1.decode_device_info,
+    "SESSION_INFO": proto_v1.decode_session_info,
     "CAPS": proto_v1.decode_caps,
     "BLOCK_DESC": proto_v1.decode_block_desc,
     "METER_DESC": proto_v1.decode_meter_desc,
@@ -121,6 +122,24 @@ def _encode_subscribe(fields):
     )
 
 
+def _encode_session_open(fields):
+    """§2.2: the only canonical SESSION_OPEN vector carries every field."""
+    return proto_v1.encode_session_open(
+        _hex(fields["client_id"]),
+        int(fields["requested_role"]),
+        fields["name"],
+        fields["version"],
+        int(fields.get("client_capabilities", 0)),
+    )
+
+
+def _encode_volume_owner(fields):
+    """§27: an empty payload reads, ``owner`` writes."""
+    if not fields.get("is_write"):
+        return proto_v1.encode_volume_owner_read()
+    return proto_v1.encode_volume_owner(int(fields["owner"]))
+
+
 #: Request encoders of this module (§1.2-§1.4, §6-§11, §16-§19, §21, §22).
 ENCODERS = {
     "PING": lambda fields: proto_v1.encode_ping(),
@@ -140,6 +159,9 @@ ENCODERS = {
     "BYPASS": _encode_bypass,
     "VOLUME_CMD": _encode_volume,
     "SUBSCRIBE": _encode_subscribe,
+    "SESSION_OPEN": _encode_session_open,
+    "SESSION_CLOSE": lambda fields: proto_v1.encode_session_close(),
+    "VOLUME_OWNER": _encode_volume_owner,
 }
 
 #: Vector field name -> dataclass attribute, per message. The vectors keep the
@@ -320,6 +342,25 @@ ENCODER_ARG_CHECKS = {
     ("live", "subscribe_extra"): lambda: proto_v1.encode_subscribe(1, 20, 0, b"\x00"),
     ("live", "get_eq_curve_zero"): lambda: proto_v1.encode_get_eq_curve(1, 0),
     ("live", "get_eq_curve_129"): lambda: proto_v1.encode_get_eq_curve(1, 129),
+    # §2.2: a role outside 1..3, an empty name/version and an over-long one are
+    # BAD_ARG on the module; the host must refuse to build the frame at all.
+    ("control", "session_open_role_0"): lambda: proto_v1.encode_session_open(
+        bytes(16), 0, "c", "1"
+    ),
+    ("control", "session_open_role_4"): lambda: proto_v1.encode_session_open(
+        bytes(16), 4, "c", "1"
+    ),
+    ("control", "session_open_no_name"): lambda: proto_v1.encode_session_open(
+        bytes(16), 1, "", "1"
+    ),
+    ("control", "session_open_long_name"): lambda: proto_v1.encode_session_open(
+        bytes(16), 1, "n" * 32, "1"
+    ),
+    ("control", "session_open_long_version"): lambda: proto_v1.encode_session_open(
+        bytes(16), 1, "c", "v" * 24
+    ),
+    # §27: owner is 0..2; anything else is BAD_ARG.
+    ("control", "owner_3"): lambda: proto_v1.encode_volume_owner(3),
 }
 
 
