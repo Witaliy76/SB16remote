@@ -1507,6 +1507,123 @@ class TestMeters(unittest.TestCase):
         self.assertEqual(got.streams_mask, 0)
         self.assertIsNone(got.peak_l)
 
+    def test_stream_with_count_zero_is_accepted(self):
+        """§20 (main): the bit may be set with `count = 0`, and the host must accept it."""
+        payload = (u16(0x0041)
+                   + struct.pack("<hhhh", -300, -450, -1500, -32768)
+                   + u32(0x11223344) + u8(0))
+        got = proto_v1.decode_meters(payload)
+        self.assertTrue(got.has_block_meters)
+        self.assertEqual(got.meters_fp, 0x11223344)
+        self.assertEqual(got.block, ())
+        self.assertEqual(got.peak_l, -300)
+
+    def test_effective_stream_with_count_zero(self):
+        """The same for the EFFECTIVE list: an empty list is not an error."""
+        payload = u16(0x0020) + u32(0x0095B3D4) + u8(0)
+        got = proto_v1.decode_meters(payload)
+        self.assertEqual(got.layout_fp, 0x0095B3D4)
+        self.assertEqual(got.effective, ())
+
+    def test_two_lists_with_count_zero(self):
+        payload = u16(0x0060) + u32(0x0095B3D4) + u8(0) + u32(0x11223344) + u8(0)
+        got = proto_v1.decode_meters(payload)
+        self.assertEqual((got.effective, got.block), ((), ()))
+        self.assertEqual((got.layout_fp, got.meters_fp), (0x0095B3D4, 0x11223344))
+
+    def test_one_pair_is_accepted(self):
+        """§20 (main): the limits are upper bounds only; a single pair is fine."""
+        payload = u16(0x0040) + u32(0x11223344) + u8(1) + u16(0) + u32(0x3FC00000)
+        got = proto_v1.decode_meters(payload)
+        self.assertEqual(got.block, (proto_v1.MeterPair(0, 0x3FC00000),))
+
+    def test_one_pair_with_levels(self):
+        payload = (u16(0x0041) + struct.pack("<hhhh", -300, -450, -1500, -32768)
+                   + u32(0x11223344) + u8(1) + u16(1) + u32(7))
+        got = proto_v1.decode_meters(payload)
+        self.assertEqual(got.block, (proto_v1.MeterPair(1, 7),))
+
+    def test_nan_pair_is_data_not_an_error(self):
+        """§20: an f32 NaN pair means "no data" (block off, bypass) and is still sent."""
+        payload = (u16(0x0060)
+                   + u32(0x0095B3D4) + u8(1) + u16(1) + u32(0x7FC00000)
+                   + u32(0x11223344) + u8(2) + u16(0) + u32(0x7FC00000)
+                   + u16(1) + u32(0x7FC00000))
+        got = proto_v1.decode_meters(payload)
+        self.assertEqual(len(got.effective), 1)
+        self.assertEqual(len(got.block), 2)
+        for pair in got.effective + got.block:
+            value = proto_v1.meter_value(pair.bits, proto_v1.METER_VALUE_F32)
+            self.assertNotEqual(value, value, "NaN must survive as NaN, not be rejected")
+
+    def test_eighty_five_pairs_is_the_documented_upper_bound(self):
+        """§20 (main): one list holds up to 85 pairs, and the host takes all of them."""
+        payload = bytearray(u16(0x0040) + u32(0x11223344) + u8(85))
+        for i in range(85):
+            payload += u16(i) + u32(i)
+        self.assertEqual(len(payload), 517)
+        self.assertLessEqual(len(payload), proto_v1.MAX_PAYLOAD)
+        got = proto_v1.decode_meters(bytes(payload))
+        self.assertEqual(len(got.block), 85)
+        self.assertEqual(got.block[-1], proto_v1.MeterPair(84, 84))
+
+    def test_fewer_pairs_than_the_limit_is_not_a_defect(self):
+        """§20 (main): the limit is an upper bound, so any smaller count is valid."""
+        for count in (0, 1, 2, 40, 84):
+            with self.subTest(count=count):
+                payload = bytearray(u16(0x0040) + u32(0x11223344) + u8(count))
+                for i in range(count):
+                    payload += u16(i) + u32(i)
+                got = proto_v1.decode_meters(bytes(payload))
+                self.assertEqual(len(got.block), count)
+
+    def test_documented_pair_limits(self):
+        """§20 (main): 85 / 84 / 84 / 83 depending on which streams are in the frame."""
+        self.assertEqual(proto_v1.meters_pair_limit(0x0040), 85)
+        self.assertEqual(proto_v1.meters_pair_limit(0x0020), 85)
+        self.assertEqual(proto_v1.meters_pair_limit(0x0041), 84)
+        self.assertEqual(proto_v1.meters_pair_limit(0x0021), 84)
+        self.assertEqual(proto_v1.meters_pair_limit(0x0060), 84)
+        self.assertEqual(proto_v1.meters_pair_limit(0x0061), 83)
+        self.assertEqual(proto_v1.meters_pair_limit(0x0001), 0)
+
+    def test_documented_limits_are_exactly_what_fits_the_payload(self):
+        """The §20 numbers follow from the 520-byte payload, so they agree by arithmetic.
+
+        A pair is 6 bytes, the mask 2, the levels 8, a list header 5, which makes
+        one more pair than the documented limit overflow the 520-byte payload.
+        """
+        for mask, limit in ((0x0040, 85), (0x0041, 84), (0x0060, 84), (0x0061, 83)):
+            with self.subTest(mask=hex(mask)):
+                lists = (1 if mask & 0x0020 else 0) + (1 if mask & 0x0040 else 0)
+                base = 2 + (8 if mask & 0x0001 else 0) + 5 * lists
+                self.assertLessEqual(base + 6 * limit, proto_v1.MAX_PAYLOAD)
+                self.assertGreater(base + 6 * (limit + 1), proto_v1.MAX_PAYLOAD)
+
+    def test_a_full_frame_with_levels_and_two_lists_decodes(self):
+        """§20 (main): 83 pairs across two lists with levels is a legal frame."""
+        payload = bytearray(u16(0x0061) + struct.pack("<hhhh", -300, -450, -1500, -32768))
+        payload += u32(0x0095B3D4) + u8(1) + u16(0) + u32(0)
+        payload += u32(0x11223344) + u8(82)
+        for i in range(82):
+            payload += u16(i) + u32(i)
+        self.assertEqual(len(payload), 518)
+        got = proto_v1.decode_meters(bytes(payload))
+        self.assertEqual(len(got.effective), 1)
+        self.assertEqual(len(got.block), 82)
+
+    def test_meter_is_no_data(self):
+        """§20: NaN is "no data" for an f32 meter; a u32 counter always has a value."""
+        nan_bits = 0x7FC00000
+        self.assertTrue(proto_v1.meter_is_no_data(nan_bits, proto_v1.METER_VALUE_F32))
+        self.assertFalse(proto_v1.meter_is_no_data(0x3FC00000, proto_v1.METER_VALUE_F32))
+        self.assertFalse(proto_v1.meter_is_no_data(nan_bits, proto_v1.METER_VALUE_U32))
+
+    def test_meter_is_no_data_is_nan_only(self):
+        """An infinity is a broken reading, not the documented "no data" marker."""
+        self.assertFalse(proto_v1.meter_is_no_data(0x7F800000, proto_v1.METER_VALUE_F32))
+        self.assertFalse(proto_v1.meter_is_no_data(0xFF800000, proto_v1.METER_VALUE_F32))
+
     def test_short_levels_reject_the_frame(self):
         with self.assertRaises(ProtoDecodeError):
             proto_v1.decode_meters(u16(1) + struct.pack("<hhh", -300, -450, -1500))

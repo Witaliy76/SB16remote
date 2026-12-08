@@ -87,6 +87,8 @@ __all__ = [
     "decode_eq_curve",
     "decode_meters",
     "meter_value",
+    "meter_is_no_data",
+    "meters_pair_limit",
     "counter_delta",
     "decode_ack",
     "decode_log",
@@ -259,6 +261,14 @@ SILENCE_CDB = -32768
 
 SUBSCRIBE_MASK_MAX_LEN = 32         # §18: mask_len 1..32
 SUBSCRIBE_RATE_MAX_HZ = 30          # §18: rate 1..30, larger is clipped by the module
+
+#: §20 (spec main): pair limits per frame are **upper** bounds, never minimums.
+#: One list holds up to 85 pairs, levels plus one list 84, two lists 84 together,
+#: levels plus two lists 83. A frame may carry any smaller number, including 0.
+METERS_MAX_PAIRS_ONE_LIST = 85
+METERS_MAX_PAIRS_LEVELS_ONE_LIST = 84
+METERS_MAX_PAIRS_TWO_LISTS = 84
+METERS_MAX_PAIRS_LEVELS_TWO_LISTS = 83
 
 # ---- Feature bits, DSP_CAPS.feature_bits (§6.1) ----------------------------
 
@@ -1585,6 +1595,13 @@ def decode_meters(payload: bytes) -> MetersFrame:
     Bits above 6 are future streams (``meters_future_stream``): their data comes
     after the known streams and is not decoded, so this parser stops after the
     last known stream instead of failing.
+
+    Pair counts are **upper** bounds only (§20, main): one list holds up to 85
+    pairs, levels plus one list 84, two lists 84 together, levels plus two lists
+    83 — a frame may carry fewer, including ``count = 0`` for a stream whose bit
+    is set ("если в потоке нечего передать ... хост принимает и ``count = 0``").
+    A pair whose f32 is NaN is a value, not an error: NaN means "no data" (block
+    off, bypass, no measurement), and such a pair is still transmitted.
     """
     n = len(payload)
     if n < 2:
@@ -1638,6 +1655,48 @@ def meter_value(bits: int, value_type: int):
     if value_type == METER_VALUE_U32:
         return bits & 0xFFFFFFFF
     return bits & 0xFFFFFFFF
+
+
+def meter_is_no_data(bits: int, value_type: int) -> bool:
+    """True when a reading carries "no data" rather than a value (§20).
+
+    Only f32 meters can say that, and they say it with NaN: the block is off, the
+    chain is bypassed, or nothing is being measured right now. The document names
+    NaN specifically, so an infinity is not "no data" — it is a broken reading,
+    and the caller can see it as a non-finite value of its own. A u32 counter
+    always carries a number, so it is never "no data".
+    """
+    if value_type != METER_VALUE_F32:
+        return False
+    return math.isnan(meter_value(bits, value_type))
+
+
+def meters_pair_limit(streams_mask: int) -> int:
+    """How many pairs fit one ``METERS`` frame for this mask shape (§20, main).
+
+    These are the documented upper bounds: one list 85, levels plus one list 84,
+    two lists 84 **together**, levels plus two lists 83. They follow from the
+    520-byte payload limit (a pair is 6 bytes, the mask 2, the levels 8, a list
+    header 5), so this is a capacity figure for the sender, not a rule the
+    receiver enforces: the decoder accepts any smaller count, including zero.
+    With two lists the answer is the total across both lists, not per list.
+    """
+    lists = (1 if streams_mask & STREAM_EFFECTIVE else 0) + (
+        1 if streams_mask & STREAM_BLOCK_METERS else 0
+    )
+    if lists == 0:
+        return 0
+    if lists == 2:
+        return (
+            METERS_MAX_PAIRS_LEVELS_TWO_LISTS
+            if streams_mask & STREAM_LEVELS
+            else METERS_MAX_PAIRS_TWO_LISTS
+        )
+    return (
+        METERS_MAX_PAIRS_LEVELS_ONE_LIST
+        if streams_mask & STREAM_LEVELS
+        else METERS_MAX_PAIRS_ONE_LIST
+    )
 
 
 def _u32_delta(new: int, old: int) -> int:
