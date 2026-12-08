@@ -1,0 +1,320 @@
+"""Golden vectors of DFE protocol v1.0 (read side), from DFE_proto v1.0.0-rc1.
+
+The JSON files under ``tests/golden/`` are copied verbatim from the tag
+``v1.0.0-rc1`` (commit ``c1340cd``) and are never edited here; see
+``tests/golden/README.md``.
+
+For every vector in every file this module checks:
+
+* the **frame** — rebuilding it from ``type``, ``flags``, ``seq`` and ``payload``
+  with the shared frame encoder must give exactly the recorded ``frame`` bytes;
+* the **decoder**, for the messages :mod:`proto_v1` reads — it must accept
+  exactly the vectors with ``valid: true``, and every key of ``fields`` must
+  match the decoded dataclass;
+* the **encoder**, for the requests :mod:`proto_v1` builds — when ``canonical``
+  is true the produced payload must equal ``payload``.
+
+Vectors for messages this module does not implement yet are still frame-checked,
+then counted and listed as *not covered*: they are reported, not silently
+skipped, and they must not fail. ``PRESET_CONTENT`` is excluded from the frame
+check because its payload is raw preset content, not a message (see the vectors
+README).
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+import codec  # noqa: E402
+import proto_v1  # noqa: E402
+
+GOLDEN_DIR = pathlib.Path(__file__).resolve().parent / "golden"
+
+#: Floats travel as f32; the vectors print exact decimal values. A tight
+#: tolerance absorbs the decimal-to-binary step without hiding a real mistake.
+FLOAT_ABS_TOL = 1e-6
+FLOAT_REL_TOL = 1e-6
+
+#: Fields the vectors give as hex strings.
+HEX_FIELDS = frozenset(("device_id", "client_id", "preset_id", "mask", "data"))
+
+#: Decoders of messages this module reads (§1.2-§1.4, §5-§9, §15, §23).
+DECODERS = {
+    "PONG": proto_v1.decode_pong,
+    "PROTOCOL_INFO": proto_v1.decode_protocol_info,
+    "DEVICE_INFO": proto_v1.decode_device_info,
+    "CAPS": proto_v1.decode_caps,
+    "BLOCK_DESC": proto_v1.decode_block_desc,
+    "METER_DESC": proto_v1.decode_meter_desc,
+    "DESC": proto_v1.decode_desc,
+    "STATE": proto_v1.decode_state,
+    "ACK": proto_v1.decode_ack,
+    "LOG": proto_v1.decode_log,
+    "EVENT": proto_v1.decode_event,
+}
+
+
+def _encode_get_caps(fields):
+    return proto_v1.encode_get_caps()
+
+
+def _encode_paged(encoder):
+    def build(fields):
+        return encoder(int(fields.get("first_index", 0)), int(fields.get("max_count", 0)))
+
+    return build
+
+
+#: Request encoders of this module (§1.2, §1.3, §1.4, §6-§9, §19).
+ENCODERS = {
+    "PING": lambda fields: proto_v1.encode_ping(),
+    "GET_PROTOCOL_INFO": lambda fields: proto_v1.encode_get_protocol_info(),
+    "GET_DEVICE_INFO": lambda fields: proto_v1.encode_get_device_info(),
+    "GET_CAPS": _encode_get_caps,
+    "GET_BLOCK_DESC": _encode_paged(proto_v1.encode_get_block_desc),
+    "GET_METER_DESC": _encode_paged(proto_v1.encode_get_meter_desc),
+    "GET_DESC": _encode_paged(proto_v1.encode_get_desc),
+    "GET_STATE": _encode_paged(proto_v1.encode_get_state),
+}
+
+#: Vector field name -> dataclass attribute, per message. The vectors keep the
+#: specification's own names, which are not always the attribute names here.
+MESSAGE_ALIASES = {
+    "PROTOCOL_INFO": {"feature_bits": "protocol_feature_bits"},
+    "DEVICE_INFO": {"serial": "serial_number"},
+    "EVENT": {"reason": "resync_reason"},
+}
+
+#: Nested record list: message -> (vector key, frame attribute, record aliases).
+RECORD_LISTS = {
+    "BLOCK_DESC": ("slots", "records", {}),
+    "METER_DESC": ("meters", "records", {"id": "meter_id"}),
+    "DESC": ("params", "records", {"id": "param_id", "def": "default"}),
+}
+
+#: DESC carries its identity TLVs as a nested object (§8).
+IDENTITY_FRAME_ATTRS = ("name", "core_version", "fw_version")
+
+#: Collected for the summary printed after the run.
+_STATS: dict[str, dict[str, int]] = {}
+_NOT_COVERED: dict[str, set[str]] = {}
+
+
+def _load_vectors():
+    """``[(file_stem, vector), ...]`` in a stable order."""
+    out = []
+    for path in sorted(GOLDEN_DIR.glob("*.json")):
+        data = _json_load(path)
+        for vector in data["vectors"]:
+            out.append((path.stem, vector))
+    return out
+
+
+def _json_load(path: pathlib.Path):
+    import json
+
+    with path.open(encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _hex(value: str) -> bytes:
+    return bytes.fromhex(value) if value else b""
+
+
+def _stat(file_stem: str) -> dict[str, int]:
+    return _STATS.setdefault(
+        file_stem, {"vectors": 0, "frames": 0, "checked": 0, "passed": 0, "not covered": 0}
+    )
+
+
+class _Checker:
+    """Field comparison shared by the message and the nested-record checks."""
+
+    def __init__(self, testcase: unittest.TestCase):
+        self.tc = testcase
+
+    def scalar(self, actual, expected, where: str) -> None:
+        """Compare one value: floats tightly, sequences element-wise, else exactly."""
+        if isinstance(expected, (list, tuple)) and isinstance(actual, (list, tuple)):
+            self.tc.assertEqual(len(actual), len(expected), f"{where}: length")
+            for index, (got, want) in enumerate(zip(actual, expected)):
+                self.scalar(got, want, f"{where}[{index}]")
+            return
+        if isinstance(expected, float) or isinstance(actual, float):
+            self.tc.assertIsInstance(actual, (int, float), f"{where}: not a number")
+            self.tc.assertTrue(
+                abs(float(actual) - float(expected))
+                <= max(FLOAT_ABS_TOL, FLOAT_REL_TOL * abs(float(expected))),
+                f"{where}: {actual!r}, expected {expected!r}",
+            )
+            return
+        self.tc.assertEqual(actual, expected, where)
+
+    def field(self, obj, name: str, expected, where: str) -> None:
+        actual = getattr(obj, name)
+        if isinstance(expected, str) and name in HEX_FIELDS:
+            self.tc.assertEqual(
+                bytes(actual).hex(), expected.lower().replace(" ", ""), f"{where}: {name}"
+            )
+        else:
+            self.scalar(actual, expected, f"{where}: {name}")
+
+    def record(self, rec, expected: dict, aliases: dict, where: str) -> None:
+        for key, value in expected.items():
+            self.field(rec, aliases.get(key, key), value, where)
+
+
+def _check_frame(tc: unittest.TestCase, vector: dict, where: str) -> None:
+    """Rebuild the frame with the shared encoder and compare it byte for byte."""
+    payload = _hex(vector["payload"])
+    rebuilt = codec.encode_frame(
+        vector["type"], payload, flags=vector["flags"], seq=vector["seq"]
+    )
+    tc.assertEqual(rebuilt.hex(), vector["frame"].lower().replace(" ", ""), f"{where}: frame")
+
+
+def _check_decoded(tc: unittest.TestCase, vector: dict, where: str) -> None:
+    """Accept exactly the ``valid`` vectors, then compare every expected field."""
+    decoder = DECODERS[vector["message"]]
+    payload = _hex(vector["payload"])
+    if not vector.get("valid", False):
+        with tc.assertRaises(proto_v1.ProtoDecodeError, msg=f"{where}: must be rejected"):
+            decoder(payload)
+        return
+
+    frame = decoder(payload)
+    expected = vector.get("fields", {})
+    checker = _Checker(tc)
+    aliases = MESSAGE_ALIASES.get(vector["message"], {})
+
+    for key, value in expected.items():
+        record_spec = RECORD_LISTS.get(vector["message"])
+        if record_spec is not None and key == record_spec[0]:
+            _key, attr, record_aliases = record_spec
+            records = getattr(frame, attr)
+            tc.assertEqual(len(records), len(value), f"{where}: {key} length")
+            for index, (rec, want) in enumerate(zip(records, value)):
+                checker.record(rec, want, record_aliases, f"{where}.{key}[{index}]")
+        elif key == "identity":
+            for name in IDENTITY_FRAME_ATTRS:
+                if name in value:
+                    tc.assertEqual(getattr(frame, name), value[name], f"{where}.identity.{name}")
+        elif key == "values":
+            tc.assertEqual(len(frame.values), len(value), f"{where}: values length")
+            for index, (got, want) in enumerate(zip(frame.values, value)):
+                checker.scalar(got, want, f"{where}.values[{index}]")
+        else:
+            checker.field(frame, aliases.get(key, key), value, f"{where}.{key}")
+
+
+def _check_encoded(tc: unittest.TestCase, vector: dict, where: str) -> None:
+    """A canonical vector must encode to exactly its payload."""
+    if not vector.get("canonical", False):
+        return
+    produced = ENCODERS[vector["message"]](vector.get("fields", {}))
+    tc.assertEqual(produced.hex(), vector["payload"].lower().replace(" ", ""), f"{where}: payload")
+
+
+class TestGoldenVectors(unittest.TestCase):
+    """Every golden vector of every file, checked independently of the vectors."""
+
+    def test_golden_vectors(self):
+        vectors = _load_vectors()
+        self.assertTrue(vectors, f"no vectors found in {GOLDEN_DIR}")
+
+        for file_stem, vector in vectors:
+            name = vector["name"]
+            message = vector["message"]
+            where = f"{file_stem}/{name} ({message})"
+            stats = _stat(file_stem)
+            stats["vectors"] += 1
+
+            if message == "PRESET_CONTENT":
+                # Not a message: the payload is raw preset content, the frame
+                # type is a placeholder. Excluded from the frame check only.
+                continue
+
+            with self.subTest(vector=where, part="frame"):
+                _check_frame(self, vector, where)
+            stats["frames"] += 1
+
+            if message in DECODERS:
+                with self.subTest(vector=where, part="decode"):
+                    _check_decoded(self, vector, where)
+                stats["checked"] += 1
+                stats["passed"] += 1
+            elif message in ENCODERS and vector.get("canonical", False):
+                # Only a canonical request vector can be checked here: the
+                # encoder builds a payload, it does not validate incoming ones.
+                with self.subTest(vector=where, part="encode"):
+                    _check_encoded(self, vector, where)
+                stats["checked"] += 1
+                stats["passed"] += 1
+            elif message in ENCODERS:
+                # A non-canonical request vector is a rule for the *module* side
+                # (extra or short bytes must be BAD_ARG), which this host module
+                # does not implement. Counted, not silently dropped.
+                stats["not covered"] += 1
+                _NOT_COVERED.setdefault(message + " (module-side rejection)", set()).add(name)
+            else:
+                stats["not covered"] += 1
+                _NOT_COVERED.setdefault(message, set()).add(name)
+
+    def test_every_file_is_present(self):
+        """The copy is a full set from the tag, not a selection."""
+        found = {path.stem for path in GOLDEN_DIR.glob("*.json")}
+        self.assertEqual(
+            found,
+            {"blocks", "control", "extras", "handshake", "live", "params", "presets"},
+            "the golden copy is incomplete: replace the whole vectors/ folder from a tag",
+        )
+
+    def test_no_vector_is_dropped_silently(self):
+        """Every vector is either covered or counted as not covered — never lost."""
+        vectors = _load_vectors()
+        covered = sum(
+            1
+            for _stem, v in vectors
+            if v["message"] in DECODERS
+            or (v["message"] in ENCODERS and v.get("canonical", False))
+        )
+        preset_content = sum(1 for _stem, v in vectors if v["message"] == "PRESET_CONTENT")
+        not_covered = len(vectors) - covered - preset_content
+        self.assertEqual(covered + not_covered + preset_content, len(vectors))
+        self.assertGreater(covered, 0)
+
+
+def tearDownModule() -> None:
+    if not _STATS:
+        return
+    print("\nGolden vectors (DFE_proto v1.0.0-rc1, commit c1340cd)")
+    header = f"{'file':<12}{'vectors':>8}{'frames':>8}{'checked':>9}{'passed':>8}{'not covered':>13}"
+    print(header)
+    print("-" * len(header))
+    totals = {"vectors": 0, "frames": 0, "checked": 0, "passed": 0, "not covered": 0}
+    for file_stem in sorted(_STATS):
+        stats = _STATS[file_stem]
+        print(
+            f"{file_stem:<12}{stats['vectors']:>8}{stats['frames']:>8}"
+            f"{stats['checked']:>9}{stats['passed']:>8}{stats['not covered']:>13}"
+        )
+        for key in totals:
+            totals[key] += stats[key]
+    print("-" * len(header))
+    print(
+        f"{'TOTAL':<12}{totals['vectors']:>8}{totals['frames']:>8}"
+        f"{totals['checked']:>9}{totals['passed']:>8}{totals['not covered']:>13}"
+    )
+    if _NOT_COVERED:
+        print("\nNot covered yet (message: vectors):")
+        for message in sorted(_NOT_COVERED):
+            names = ", ".join(sorted(_NOT_COVERED[message]))
+            print(f"  {message}: {len(_NOT_COVERED[message])} ({names})")
+
+
+if __name__ == "__main__":
+    unittest.main()

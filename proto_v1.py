@@ -29,7 +29,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 # The frame layer (§14) and the shared error type come from the v0 codec, so a
 # caller can catch one exception class for both protocol generations.
@@ -133,6 +133,31 @@ TLV_SERIAL_NUMBER = 0x3B   # DEVICE_INFO
 TLV_UI_HINT = 0x3C         # DSP_DESC record
 TLV_PRECISION = 0x3D       # DSP_DESC record
 TLV_ACTUAL_RATE_HZ = 0x3F  # ACK (§15)
+
+# ---- "Known tag" sets, one per message -------------------------------
+#
+# These are the tags the document lists for a message (§1.4, §6, §8, §23). Only a
+# tag from that table can make a frame "repeated": an unknown tag is skipped by
+# §31 and repeating it changes nothing.
+
+#: §1.4 DEVICE_INFO table.
+DEVICE_INFO_TLV_TAGS: FrozenSet[int] = frozenset(
+    (TLV_NAME, TLV_FW_VERSION, TLV_ENUM_ITEMS, TLV_GROUP, TLV_UNIT, TLV_SERIAL_NUMBER)
+)
+
+#: §6: the three identity TLVs, also used in the first DESC frame.
+IDENTITY_TLV_TAGS: FrozenSet[int] = frozenset((TLV_NAME, TLV_CORE_VERSION, TLV_FW_VERSION))
+
+#: §8 record table.
+DESC_RECORD_TLV_TAGS: FrozenSet[int] = frozenset(
+    (TLV_LABEL, TLV_ENUM_ITEMS, TLV_GROUP, TLV_UNIT, TLV_UI_HINT, TLV_PRECISION)
+)
+
+#: §15: the one TLV ACK may carry.
+ACK_TLV_TAGS: FrozenSet[int] = frozenset((TLV_ACTUAL_RATE_HZ,))
+
+#: §23 LOG: the only tag is the text one, 0x20.
+LOG_TLV_TAGS: FrozenSet[int] = frozenset((TLV_TEXT,))
 
 # ---- Limits from the document ----------------------------------------------
 
@@ -284,6 +309,19 @@ RESYNC_REASON_NAMES = {
     RESYNC_REASON_PRESET: "PRESET",
 }
 
+#: §26: inside EVENT 0x44 these two tags mean preset_id and "how many skipped".
+#: 0x36 is FW_VERSION in CAPS/DEVICE_INFO and 0x37 is LABEL in a DESC record:
+#: §31 says tags live inside their message, so both are read per message.
+TLV_PRESET_ID = 0x36
+TLV_PRESET_SKIPPED = 0x37
+
+#: §23: the TAG of a known event depends on its code (§3.3, §23, §26).
+EVENT_TLV_TAGS: Dict[int, FrozenSet[int]] = {
+    EVT_FORMAT_CHANGED: frozenset((TLV_RATE_HZ, TLV_SLOT_BITS)),
+    EVT_STATE_RESYNC: frozenset((TLV_NAME, TLV_CORE_VERSION)),      # §3.3
+    EVT_PRESET_APPLIED: frozenset((TLV_PRESET_ID, TLV_PRESET_SKIPPED)),  # §26
+}
+
 # ---- ACK results (§15) -----------------------------------------------------
 
 
@@ -379,12 +417,21 @@ def _utf8(raw: bytes, what: str) -> str:
         raise ProtoDecodeError(f"{what}: not valid UTF-8 ({exc})") from None
 
 
-def _tlv_run(cur: _Cur, what: str) -> List[Tuple[int, bytes]]:
+def _tlv_run(
+    cur: _Cur, what: str, known: Optional[FrozenSet[int]] = None
+) -> List[Tuple[int, bytes]]:
     """Read TLVs from ``cur.pos`` to ``cur.end``; a short item rejects the frame.
 
-    Unknown tags are returned to the caller, which ignores them (§31).
+    Unknown tags are returned to the caller, which ignores them (§31). A **known**
+    tag repeated inside one message rejects the whole frame, and that is the only
+    place the rule lives: §1.4 ("поле из этой таблицы ... пришло дважды"), §6
+    ("TLV пришёл дважды"), §8 ("известный TLV ... повторяется") and §23 ("повторный
+    ... делают сообщение повреждённым") all state it for the fields they list.
+    An unknown tag is not in that table, so repeating it stays harmless — it is
+    skipped either way, and §31 promises that unknown tags do not break a frame.
     """
     out: List[Tuple[int, bytes]] = []
+    seen: Set[int] = set()
     while cur.pos < cur.end:
         if cur.left < 2:
             raise ProtoDecodeError(f"{what}: TLV header truncated at {cur.pos}, {cur.left} left")
@@ -395,6 +442,10 @@ def _tlv_run(cur: _Cur, what: str) -> List[Tuple[int, bytes]]:
                 f"{what}: TLV 0x{tag:02X} length {ln} runs past the frame "
                 f"({cur.left} bytes left)"
             )
+        if known is not None and tag in known:
+            if tag in seen:
+                raise ProtoDecodeError(f"{what}: TLV 0x{tag:02X} appears twice")
+            seen.add(tag)
         out.append((tag, cur.take(ln, f"{what}.value")))
     return out
 
@@ -407,17 +458,17 @@ def _need_len(value: bytes, lo: int, hi: int, what: str) -> bytes:
     return value
 
 
-def _exact(payload: bytes, size: int, what: str) -> _Cur:
-    """Cursor for a fixed-size message: trailing bytes reject it.
+def _fixed(payload: bytes, size: int, what: str) -> _Cur:
+    """Cursor over a fixed-size message whose tail may be longer than documented.
 
-    §31 allows a response to grow at the end, but only where a count or record
-    length defines the boundary. PONG and PROTOCOL_INFO are fixed-size with no
-    such field, so their length is exact — see the report for this reading.
+    §31: "Ответы и события модуля можно удлинять с конца в новой minor-версии:
+    хост **пропускает лишние байты**." A shorter payload is still an error — the
+    fields this version knows are simply not there.
     """
     n = len(payload)
-    if n != size:
-        raise ProtoDecodeError(f"{what}: payload is {n} bytes, expected exactly {size}")
-    return _Cur(payload, 0, n, what)
+    if n < size:
+        raise ProtoDecodeError(f"{what}: payload is {n} bytes, need at least {size}")
+    return _Cur(payload, 0, size, what)
 
 
 # ---- §1.2 PONG -------------------------------------------------------------
@@ -437,7 +488,9 @@ class Pong:
 
 
 def decode_pong(payload: bytes) -> Pong:
-    cur = _exact(payload, PONG_SIZE, "PONG")
+    # §31: a longer PONG is a later-minor extension; the known 5 bytes are read
+    # and the rest skipped. Shorter is a damaged frame.
+    cur = _fixed(payload, PONG_SIZE, "PONG")
     return Pong(
         protocol=cur.u8("protocol"),
         fw_major=cur.u8("fw_major"),
@@ -462,6 +515,11 @@ class ProtocolInfo:
     session_id: int
     state_revision: int
 
+    @property
+    def feature_bits(self) -> int:
+        """Alias used by the golden vectors (§1.3 names it ``protocol_feature_bits``)."""
+        return self.protocol_feature_bits
+
     def has(self, bit: int) -> bool:
         return bool(self.protocol_feature_bits & bit)
 
@@ -471,7 +529,8 @@ class ProtocolInfo:
 
 
 def decode_protocol_info(payload: bytes) -> ProtocolInfo:
-    cur = _exact(payload, PROTOCOL_INFO_SIZE, "PROTOCOL_INFO")
+    # §31: longer is an extension of a later minor version; extra bytes skipped.
+    cur = _fixed(payload, PROTOCOL_INFO_SIZE, "PROTOCOL_INFO")
     return ProtocolInfo(
         major=cur.u8("major"),
         minor=cur.u8("minor"),
@@ -518,7 +577,7 @@ def decode_device_info(payload: bytes) -> DeviceInfo:
     flags = cur.u8("flags")
 
     name = fw_version = model = hw_version = manufacturer = serial_number = ""
-    for tag, value in _tlv_run(cur, "DEVICE_INFO"):
+    for tag, value in _tlv_run(cur, "DEVICE_INFO", DEVICE_INFO_TLV_TAGS):
         if tag == TLV_NAME:
             name = _utf8(_need_len(value, 1, NAME_MAX, "DEVICE_INFO.NAME"), "DEVICE_INFO.NAME")
         elif tag == TLV_FW_VERSION:
@@ -606,7 +665,7 @@ def decode_caps(payload: bytes) -> Caps:
     slot_bits_mask = cur.u8("slot_bits_mask")
 
     name = core_version = fw_version = ""
-    for tag, value in _tlv_run(cur, "CAPS"):
+    for tag, value in _tlv_run(cur, "CAPS", IDENTITY_TLV_TAGS):
         if tag == TLV_NAME:
             name = _utf8(_need_len(value, 1, NAME_MAX, "CAPS.NAME"), "CAPS.NAME")
         elif tag == TLV_CORE_VERSION:
@@ -956,7 +1015,9 @@ def _decode_desc_record(cur: _Cur, where: str) -> ParamDesc:
     ui_flags = 0
     precision: Optional[int] = None
 
-    for tag, value in _tlv_run(_Cur(raw, 0, len(raw), f"{where}.tlv"), f"{where}.tlv"):
+    for tag, value in _tlv_run(
+        _Cur(raw, 0, len(raw), f"{where}.tlv"), f"{where}.tlv", DESC_RECORD_TLV_TAGS
+    ):
         if tag == TLV_LABEL:
             _need_len(value, 1, LABEL_MAX, f"{where}.LABEL")
             label = _utf8(value, f"{where}.LABEL")
@@ -1039,7 +1100,7 @@ def decode_desc(payload: bytes) -> DescFrame:
     if first_index == 0:
         # §8: on the first page the three identity TLVs of §6 follow the
         # records. They are mandatory, so a cut frame cannot pass as complete.
-        for tag, value in _tlv_run(cur, "DESC.identity"):
+        for tag, value in _tlv_run(cur, "DESC.identity", IDENTITY_TLV_TAGS):
             if tag == TLV_NAME:
                 name = _utf8(_need_len(value, 1, NAME_MAX, "DESC.NAME"), "DESC.NAME")
             elif tag == TLV_CORE_VERSION:
@@ -1149,7 +1210,7 @@ def decode_ack(payload: bytes) -> AckFrame:
     result = AckResult(code) if code in AckResult._value2member_map_ else AckResult.FAILED
 
     actual_rate_hz: Optional[int] = None
-    for tag, value in _tlv_run(cur, "ACK"):
+    for tag, value in _tlv_run(cur, "ACK", ACK_TLV_TAGS):
         if tag == TLV_ACTUAL_RATE_HZ:
             if len(value) != 1:
                 raise ProtoDecodeError(
@@ -1188,7 +1249,7 @@ def decode_log(payload: bytes) -> LogFrame:
         raise ProtoDecodeError(f"LOG: level {level} is not 1 (ERROR) or 2 (WARN)")
 
     text: Optional[str] = None
-    for tag, value in _tlv_run(cur, "LOG"):
+    for tag, value in _tlv_run(cur, "LOG", LOG_TLV_TAGS):
         if tag == TLV_TEXT:  # 0x20 only; 0x31 is not a v1.0 text tag (§23, §24)
             text = _utf8(value, "LOG.TEXT")
         # Anything else, including 0x31, is skipped as an unknown tag (§31).
@@ -1208,6 +1269,8 @@ class EventFrame:
     slot_bits: Optional[int] = None
     state_revision: Optional[int] = None
     resync_reason: Optional[int] = None
+    preset_id: Optional[bytes] = None
+    skipped: Optional[int] = None
 
     @property
     def name(self) -> str:
@@ -1230,12 +1293,17 @@ def decode_event(payload: bytes) -> EventFrame:
         raise ProtoDecodeError("EVENT: empty payload, needs a code byte")
     cur = _Cur(payload, 0, n, "EVENT")
     code = cur.u8("code")
-    tlvs = _tlv_run(cur, "EVENT")
+    # §23: "Известный TLV неверной длины или повторный ... делают сообщение
+    # повреждённым." Which tags are known depends on the code, so the set comes
+    # from EVENT_TLV_TAGS; an unknown code has no table and its TLVs are opaque.
+    tlvs = _tlv_run(cur, "EVENT", EVENT_TLV_TAGS.get(code))
 
     rate_hz: Optional[int] = None
     slot_bits: Optional[int] = None
     state_revision: Optional[int] = None
     reason: Optional[int] = None
+    preset_id: Optional[bytes] = None
+    skipped: Optional[int] = None
 
     if code == EVT_FORMAT_CHANGED:
         for tag, value in tlvs:
@@ -1259,6 +1327,17 @@ def decode_event(payload: bytes) -> EventFrame:
                 if value[0] not in RESYNC_REASON_NAMES:
                     raise ProtoDecodeError(f"EVENT.STATE_RESYNC: reason {value[0]} not 1..3")
                 reason = value[0]
+    elif code == EVT_PRESET_APPLIED:
+        # §26: preset_id is the 16-byte identifier, skipped is a u16.
+        for tag, value in tlvs:
+            if tag == TLV_PRESET_ID:
+                if len(value) != 16:
+                    raise ProtoDecodeError(f"EVENT.PRESET_APPLIED.ID: {len(value)} of 16")
+                preset_id = bytes(value)
+            elif tag == TLV_PRESET_SKIPPED:
+                if len(value) != 2:
+                    raise ProtoDecodeError(f"EVENT.PRESET_APPLIED.SKIPPED: {len(value)} of 2")
+                skipped = int.from_bytes(value, "little")
 
     # An unknown code is not malformed: new events may appear in a later minor
     # version (§31) and §23 makes the TLV set per-code. It is kept with its raw
@@ -1270,6 +1349,8 @@ def decode_event(payload: bytes) -> EventFrame:
         slot_bits=slot_bits,
         state_revision=state_revision,
         resync_reason=reason,
+        preset_id=preset_id,
+        skipped=skipped,
     )
 
 

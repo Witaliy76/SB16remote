@@ -1,0 +1,4 @@
+# The vectors are copied verbatim from a DFE_proto tag (see README.md).
+# Keeping them out of any end-of-line conversion makes "verbatim" true on every
+# clone, not only on a machine that happens to check out LF.
+*.json -text

@@ -1,0 +1,580 @@
+{
+ "protocol": "1.0",
+ "vectors": [
+  {
+   "name": "content",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "01060004746f6e65010211000c746f6e652e6c735f6761696e00006040030d000c746f6e652e68735f6761696e04010001",
+   "frame": "c0000000310001060004746f6e65010211000c746f6e652e6c735f6761696e00006040030d000c746f6e652e68735f6761696e0401000129dac0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "records": [
+     {
+      "type": 1,
+      "name": "tone",
+      "on": 1
+     },
+     {
+      "type": 2,
+      "name": "tone.ls_gain",
+      "value": 3.5
+     },
+     {
+      "type": 3,
+      "name": "tone.hs_gain"
+     },
+     {
+      "type": 4,
+      "on": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "content_empty",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "",
+   "frame": "c000000000000c11c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {}
+  },
+  {
+   "name": "content_unknown_record",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "09030078797a04010001",
+   "frame": "c00000000a0009030078797a04010001b1f7c0",
+   "valid": true,
+   "canonical": false,
+   "fields": {
+    "records": [
+     {
+      "type": 4,
+      "on": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "content_header_cut",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "01060004746f6e65010211000c746f6e652e6c735f6761696e00006040030d000c746f6e652e68735f6761696e040100010100",
+   "frame": "c0000000330001060004746f6e65010211000c746f6e652e6c735f6761696e00006040030d000c746f6e652e68735f6761696e0401000101004f73c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "content_record_cut",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "01060004746f6e65010211000c746f6e652e6c735f6761696e00006040030d000c746f6e652e68735f6761696e040100",
+   "frame": "c0000000300001060004746f6e65010211000c746f6e652e6c735f6761696e00006040030d000c746f6e652e68735f6761696e0401003d1ac0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "content_block_enabled_2",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "01060004746f6e6502",
+   "frame": "c0000000090001060004746f6e6502aff3c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "content_block_long_name",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "012200206e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e01",
+   "frame": "c00000002500012200206e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e010c78c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "content_param_nan",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "02080003612e620000c07f",
+   "frame": "c00000000b0002080003612e620000dbdc7fdbddf6c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "content_param_extra",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "02090003612e620000803f00",
+   "frame": "c00000000c0002090003612e620000803f00f7ecc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "content_empty_id",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "03010000",
+   "frame": "c00000000400030100003fb2c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "content_coord_size",
+   "message": "PRESET_CONTENT",
+   "type": 0,
+   "flags": 0,
+   "seq": 0,
+   "payload": "0402000100",
+   "frame": "c000000005000402000100c1cfc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_begin",
+   "message": "PRESET_BEGIN",
+   "type": 69,
+   "flags": 1,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f010031000000c45217e2074576656e696e67",
+   "frame": "c04501292200101112131415161718191a1b1c1d1e1f010031000000c45217e2074576656e696e67dac5c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "preset_id": "101112131415161718191a1b1c1d1e1f",
+    "format_version": 1,
+    "total_size": 49,
+    "crc32": 3793179332,
+    "name": "Evening"
+   }
+  },
+  {
+   "name": "preset_begin_format_2",
+   "message": "PRESET_BEGIN",
+   "type": 69,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f020001000000000000000161",
+   "frame": "c04500291c00101112131415161718191a1b1c1d1e1f0200010000000000000001618bcec0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_begin_no_name",
+   "message": "PRESET_BEGIN",
+   "type": 69,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f0100010000000000000000",
+   "frame": "c04500291b00101112131415161718191a1b1c1d1e1f0100010000000000000000481ec0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_begin_long_name",
+   "message": "PRESET_BEGIN",
+   "type": 69,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f01000100000000000000206e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e",
+   "frame": "c04500293b00101112131415161718191a1b1c1d1e1f01000100000000000000206e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e2e9ac0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_begin_extra",
+   "message": "PRESET_BEGIN",
+   "type": 69,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f010031000000c45217e2074576656e696e6700",
+   "frame": "c04500292300101112131415161718191a1b1c1d1e1f010031000000c45217e2074576656e696e67000881c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_transfer",
+   "message": "PRESET_TRANSFER",
+   "type": 216,
+   "flags": 0,
+   "seq": 41,
+   "payload": "03000000fe01",
+   "frame": "c0d80029060003000000fe0127e5c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "transfer_id": 3,
+    "max_chunk": 510
+   }
+  },
+  {
+   "name": "preset_transfer_zero",
+   "message": "PRESET_TRANSFER",
+   "type": 216,
+   "flags": 0,
+   "seq": 41,
+   "payload": "030000000000",
+   "frame": "c0d800290600030000000000c8c5c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_transfer_511",
+   "message": "PRESET_TRANSFER",
+   "type": 216,
+   "flags": 0,
+   "seq": 41,
+   "payload": "03000000ff01",
+   "frame": "c0d80029060003000000ff0116d6c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_chunk",
+   "message": "PRESET_CHUNK",
+   "type": 70,
+   "flags": 1,
+   "seq": 41,
+   "payload": "0300000000000000040061626364",
+   "frame": "c04601290e000300000000000000040061626364de3fc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "transfer_id": 3,
+    "offset": 0,
+    "data": "61626364"
+   }
+  },
+  {
+   "name": "preset_chunk_empty",
+   "message": "PRESET_CHUNK",
+   "type": 70,
+   "flags": 0,
+   "seq": 41,
+   "payload": "03000000000000000000",
+   "frame": "c04600290a00030000000000000000007d7dc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_chunk_cut",
+   "message": "PRESET_CHUNK",
+   "type": 70,
+   "flags": 0,
+   "seq": 41,
+   "payload": "03000000000000000400616263",
+   "frame": "c04600290d00030000000000000004006162631b88c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_chunk_extra",
+   "message": "PRESET_CHUNK",
+   "type": 70,
+   "flags": 0,
+   "seq": 41,
+   "payload": "030000000000000004006162636400",
+   "frame": "c04600290f0003000000000000000400616263640041d7c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_commit",
+   "message": "PRESET_COMMIT",
+   "type": 71,
+   "flags": 1,
+   "seq": 41,
+   "payload": "030000002639f4cb",
+   "frame": "c04701290800030000002639f4cbe315c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "transfer_id": 3,
+    "crc32": 3421780262
+   }
+  },
+  {
+   "name": "preset_commit_short",
+   "message": "PRESET_COMMIT",
+   "type": 71,
+   "flags": 0,
+   "seq": 41,
+   "payload": "03000000",
+   "frame": "c0470029040003000000472ec0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_list_get",
+   "message": "PRESET_LIST_GET",
+   "type": 85,
+   "flags": 0,
+   "seq": 41,
+   "payload": "00000000",
+   "frame": "c05500290400000000000220c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 0,
+    "max_count": 0
+   }
+  },
+  {
+   "name": "preset_list",
+   "message": "PRESET_LIST",
+   "type": 211,
+   "flags": 0,
+   "seq": 41,
+   "payload": "000002000000001000001000101112131415161718191a1b1c1d1e1f074576656e696e67202122232425262728292a2b2c2d2e2f054e69676874",
+   "frame": "c0d300293a00000002000000001000001000101112131415161718191a1b1c1d1e1f074576656e696e67202122232425262728292a2b2c2d2e2f054e69676874c338c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 0,
+    "left": 0,
+    "max_size": 4096,
+    "max_presets": 16,
+    "presets": [
+     {
+      "preset_id": "101112131415161718191a1b1c1d1e1f",
+      "name": "Evening"
+     },
+     {
+      "preset_id": "202122232425262728292a2b2c2d2e2f",
+      "name": "Night"
+     }
+    ]
+   }
+  },
+  {
+   "name": "preset_list_empty",
+   "message": "PRESET_LIST",
+   "type": 211,
+   "flags": 0,
+   "seq": 41,
+   "payload": "000000000000001000001000",
+   "frame": "c0d300290c000000000000000010000010008d65c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 0,
+    "left": 0,
+    "max_size": 4096,
+    "max_presets": 16,
+    "presets": []
+   }
+  },
+  {
+   "name": "preset_list_count_too_big",
+   "message": "PRESET_LIST",
+   "type": 211,
+   "flags": 0,
+   "seq": 41,
+   "payload": "000002000000001000001000101112131415161718191a1b1c1d1e1f0161",
+   "frame": "c0d300291e00000002000000001000001000101112131415161718191a1b1c1d1e1f0161ee38c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_list_no_name",
+   "message": "PRESET_LIST",
+   "type": 211,
+   "flags": 0,
+   "seq": 41,
+   "payload": "000001000000001000001000101112131415161718191a1b1c1d1e1f0000",
+   "frame": "c0d300291e00000001000000001000001000101112131415161718191a1b1c1d1e1f0000e41ac0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_get",
+   "message": "PRESET_GET",
+   "type": 93,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f10000000",
+   "frame": "c05d00291400101112131415161718191a1b1c1d1e1f10000000929fc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "preset_id": "101112131415161718191a1b1c1d1e1f",
+    "offset": 16
+   }
+  },
+  {
+   "name": "preset_get_short",
+   "message": "PRESET_GET",
+   "type": 93,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f",
+   "frame": "c05d00291000101112131415161718191a1b1c1d1e1f5117c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_data",
+   "message": "PRESET_DATA",
+   "type": 217,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f0a000000060000007778797a",
+   "frame": "c0d900291c00101112131415161718191a1b1c1d1e1f0a000000060000007778797a6ad9c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "preset_id": "101112131415161718191a1b1c1d1e1f",
+    "total_size": 10,
+    "offset": 6,
+    "data": "7778797a"
+   }
+  },
+  {
+   "name": "preset_data_beyond_total",
+   "message": "PRESET_DATA",
+   "type": 217,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f09000000060000007778797a",
+   "frame": "c0d900291c00101112131415161718191a1b1c1d1e1f09000000060000007778797af5dcc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_data_offset_beyond",
+   "message": "PRESET_DATA",
+   "type": 217,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f0500000006000000",
+   "frame": "c0d900291800101112131415161718191a1b1c1d1e1f0500000006000000b48bc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_apply",
+   "message": "PRESET_APPLY",
+   "type": 86,
+   "flags": 1,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f",
+   "frame": "c05601291000101112131415161718191a1b1c1d1e1faf83c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "preset_id": "101112131415161718191a1b1c1d1e1f"
+   }
+  },
+  {
+   "name": "preset_apply_revision",
+   "message": "PRESET_APPLY",
+   "type": 86,
+   "flags": 1,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f3e0407000000",
+   "frame": "c05601291600101112131415161718191a1b1c1d1e1f3e04070000005390c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "preset_id": "101112131415161718191a1b1c1d1e1f",
+    "expected_revision": 7
+   }
+  },
+  {
+   "name": "preset_apply_short",
+   "message": "PRESET_APPLY",
+   "type": 86,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e",
+   "frame": "c05600290f00101112131415161718191a1b1c1d1eda61c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_apply_unknown_tag",
+   "message": "PRESET_APPLY",
+   "type": 86,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f300178",
+   "frame": "c05600291300101112131415161718191a1b1c1d1e1f300178716dc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "preset_delete",
+   "message": "PRESET_DELETE",
+   "type": 87,
+   "flags": 1,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f",
+   "frame": "c05701291000101112131415161718191a1b1c1d1e1f5956c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "preset_id": "101112131415161718191a1b1c1d1e1f"
+   }
+  },
+  {
+   "name": "preset_delete_extra",
+   "message": "PRESET_DELETE",
+   "type": 87,
+   "flags": 0,
+   "seq": 41,
+   "payload": "101112131415161718191a1b1c1d1e1f00",
+   "frame": "c05700291100101112131415161718191a1b1c1d1e1f00da68c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  }
+ ]
+}

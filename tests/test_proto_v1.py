@@ -166,10 +166,14 @@ class TestPong(unittest.TestCase):
                 with self.assertRaises(ProtoDecodeError):
                     decode_pong(self.PONG[:n])
 
-    def test_trailing_byte_is_rejected(self):
-        """No count/length bounds PONG, so its size is exact (see report)."""
-        with self.assertRaises(ProtoDecodeError):
-            decode_pong(self.PONG + b"\x00")
+    def test_trailing_byte_is_accepted_and_ignored(self):
+        """§31: a response may be longer; the host skips the extra bytes.
+
+        Golden vector ``pong_longer`` is exactly this case.
+        """
+        pong = decode_pong(self.PONG + b"\x55")
+        self.assertEqual((pong.protocol, pong.fw_major, pong.fw_minor, pong.fw_build),
+                         (3, 0, 1, 1))
 
     def test_raises_only_the_shared_error_type(self):
         with self.assertRaises(ValueError):
@@ -226,9 +230,14 @@ class TestProtocolInfo(unittest.TestCase):
                 with self.assertRaises(ProtoDecodeError):
                     decode_protocol_info(self.INFO[:n])
 
-    def test_trailing_byte_is_rejected(self):
-        with self.assertRaises(ProtoDecodeError):
-            decode_protocol_info(self.INFO + b"\x00")
+    def test_trailing_bytes_are_accepted_and_ignored(self):
+        """§31: a longer PROTOCOL_INFO is read up to the known fields.
+
+        Golden vector ``protocol_info_longer`` is exactly this case.
+        """
+        info = decode_protocol_info(self.INFO + b"\x01\x02")
+        self.assertEqual(info.major, 1)
+        self.assertEqual(info.state_revision, 1)
 
 
 class TestDeviceInfo(unittest.TestCase):

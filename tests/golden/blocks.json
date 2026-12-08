@@ -1,0 +1,541 @@
+{
+ "protocol": "1.0",
+ "vectors": [
+  {
+   "name": "get_caps",
+   "message": "GET_CAPS",
+   "type": 64,
+   "flags": 0,
+   "seq": 4,
+   "payload": "",
+   "frame": "c04000040000a4dcc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {}
+  },
+  {
+   "name": "get_caps_with_payload",
+   "message": "GET_CAPS",
+   "type": 64,
+   "flags": 0,
+   "seq": 4,
+   "payload": "00",
+   "frame": "c0400004010000c199c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "caps",
+   "message": "CAPS",
+   "type": 192,
+   "flags": 0,
+   "seq": 4,
+   "payload": "03d4b3950004000300ff45800080bb000003340a444645206d6f64756c653505302e342e303605312e302e30",
+   "frame": "c0dbdc00042c0003d4b3950004000300ff45800080bb000003340a444645206d6f64756c653505302e342e303605312e302e309a69c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "dsp_proto_version": 3,
+    "layout_fp": 9810900,
+    "param_count": 4,
+    "slot_count": 3,
+    "feature_bits": 8406527,
+    "max_rate_hz": 48000,
+    "slot_bits_mask": 3,
+    "name": "DFE module",
+    "core_version": "0.4.0",
+    "fw_version": "1.0.0"
+   }
+  },
+  {
+   "name": "caps_unknown_tag",
+   "message": "CAPS",
+   "type": 192,
+   "flags": 0,
+   "seq": 4,
+   "payload": "03d4b3950004000300ff45800080bb000003340a444645206d6f64756c653505302e342e303605312e302e303f0178",
+   "frame": "c0dbdc00042f0003d4b3950004000300ff45800080bb000003340a444645206d6f64756c653505302e342e303605312e302e303f01786d00c0",
+   "valid": true,
+   "canonical": false,
+   "fields": {
+    "dsp_proto_version": 3,
+    "layout_fp": 9810900,
+    "param_count": 4,
+    "slot_count": 3,
+    "feature_bits": 8406527,
+    "max_rate_hz": 48000,
+    "slot_bits_mask": 3,
+    "name": "DFE module",
+    "core_version": "0.4.0",
+    "fw_version": "1.0.0"
+   }
+  },
+  {
+   "name": "caps_no_core_version",
+   "message": "CAPS",
+   "type": 192,
+   "flags": 0,
+   "seq": 4,
+   "payload": "03d4b3950004000300ff45800080bb00000334014d360131",
+   "frame": "c0dbdc0004180003d4b3950004000300ff45800080bb00000334014d3601311200c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "caps_empty_name",
+   "message": "CAPS",
+   "type": 192,
+   "flags": 0,
+   "seq": 4,
+   "payload": "03d4b3950004000300ff45800080bb0000033400350131360131",
+   "frame": "c0dbdc00041a0003d4b3950004000300ff45800080bb0000033400350131360131e45cc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "caps_long_name",
+   "message": "CAPS",
+   "type": 192,
+   "flags": 0,
+   "seq": 4,
+   "payload": "03d4b3950004000300ff45800080bb00000334204e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e350131360131",
+   "frame": "c0dbdc00043a0003d4b3950004000300ff45800080bb00000334204e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e350131360131ab98c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "caps_repeated_fw_version",
+   "message": "CAPS",
+   "type": 192,
+   "flags": 0,
+   "seq": 4,
+   "payload": "03d4b3950004000300ff45800080bb00000334014d350131360131360131",
+   "frame": "c0dbdc00041e0003d4b3950004000300ff45800080bb00000334014d3501313601313601310f9ac0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "caps_tlv_overrun",
+   "message": "CAPS",
+   "type": 192,
+   "flags": 0,
+   "seq": 4,
+   "payload": "03d4b3950004000300ff45800080bb00000334014d3501313601313f0961",
+   "frame": "c0dbdc00041e0003d4b3950004000300ff45800080bb00000334014d3501313601313f0961c2d7c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "caps_short",
+   "message": "CAPS",
+   "type": 192,
+   "flags": 0,
+   "seq": 4,
+   "payload": "03d4b3950004000300ff45800080bb0000",
+   "frame": "c0dbdc0004110003d4b3950004000300ff45800080bb0000bf26c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_block_desc",
+   "message": "GET_BLOCK_DESC",
+   "type": 79,
+   "flags": 0,
+   "seq": 5,
+   "payload": "00000000",
+   "frame": "c04f0005040000000000f9a0c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 0,
+    "max_count": 0
+   }
+  },
+  {
+   "name": "get_block_desc_short",
+   "message": "GET_BLOCK_DESC",
+   "type": 79,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000000",
+   "frame": "c04f00050300000000ffb3c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_block_desc_long",
+   "message": "GET_BLOCK_DESC",
+   "type": 79,
+   "flags": 0,
+   "seq": 5,
+   "payload": "0000000000",
+   "frame": "c04f0005050000000000008bf4c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "block_desc",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000003000000d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f0001000104746f6e65066466652e657100020006036f7574036f757400",
+   "frame": "c0cb00053c00000003000000d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f0001000104746f6e65066466652e657100020006036f7574036f7574006edbddc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 0,
+    "slots_left": 0,
+    "layout_fp": 9810900,
+    "state_revision": 7,
+    "slots": [
+     {
+      "slot": 0,
+      "flags": 47,
+      "name": "mono",
+      "type_id": "dfe.mono"
+     },
+     {
+      "slot": 1,
+      "flags": 1,
+      "name": "tone",
+      "type_id": "dfe.eq"
+     },
+     {
+      "slot": 2,
+      "flags": 6,
+      "name": "out",
+      "type_id": "out"
+     }
+    ]
+   }
+  },
+  {
+   "name": "block_desc_none",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "030000000000d4b3950007000000",
+   "frame": "c0cb00050e00030000000000d4b3950007000000e3c2c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 3,
+    "slots_left": 0,
+    "layout_fp": 9810900,
+    "state_revision": 7,
+    "slots": []
+   }
+  },
+  {
+   "name": "block_desc_max_names",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000001000000d4b39500070000000000001f6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e1f7474747474747474747474747474747474747474747474747474747474747400",
+   "frame": "c0cb00055200000001000000d4b39500070000000000001f6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e1f7474747474747474747474747474747474747474747474747474747474747400274dc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 0,
+    "slots_left": 0,
+    "layout_fp": 9810900,
+    "state_revision": 7,
+    "slots": [
+     {
+      "slot": 0,
+      "flags": 0,
+      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "type_id": "ttttttttttttttttttttttttttttttt"
+     }
+    ]
+   }
+  },
+  {
+   "name": "block_desc_record_tlv",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000001000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f033f017a",
+   "frame": "c0cb00052300000001000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f033f017ae206c0",
+   "valid": true,
+   "canonical": false,
+   "fields": {
+    "first_index": 0,
+    "slots_left": 2,
+    "layout_fp": 9810900,
+    "state_revision": 7,
+    "slots": [
+     {
+      "slot": 0,
+      "flags": 47,
+      "name": "mono",
+      "type_id": "dfe.mono"
+     }
+    ]
+   }
+  },
+  {
+   "name": "block_desc_trailing",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000001000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f001122",
+   "frame": "c0cb00052200000001000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f001122cb93c0",
+   "valid": true,
+   "canonical": false,
+   "fields": {
+    "first_index": 0,
+    "slots_left": 2,
+    "layout_fp": 9810900,
+    "state_revision": 7,
+    "slots": [
+     {
+      "slot": 0,
+      "flags": 47,
+      "name": "mono",
+      "type_id": "dfe.mono"
+     }
+    ]
+   }
+  },
+  {
+   "name": "block_desc_short_header",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000001000200d4b39500070000",
+   "frame": "c0cb00050d00000001000200d4b395000700004cb9c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "block_desc_count_too_big",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000002000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f00",
+   "frame": "c0cb00052000000002000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f00b7dbddc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "block_desc_empty_name",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000001000200d4b395000700000000002f00086466652e6d6f6e6f00",
+   "frame": "c0cb00051c00000001000200d4b395000700000000002f00086466652e6d6f6e6f00e8a4c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "block_desc_long_type_id",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000001000200d4b395000700000000002f046d6f6e6f20747474747474747474747474747474747474747474747474747474747474747400",
+   "frame": "c0cb00053800000001000200d4b395000700000000002f046d6f6e6f207474747474747474747474747474747474747474747474747474747474747474000eafc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "block_desc_tlv_len_overrun",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000001000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f04",
+   "frame": "c0cb00052000000001000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f041280c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "block_desc_tlv_cut",
+   "message": "BLOCK_DESC",
+   "type": 203,
+   "flags": 0,
+   "seq": 5,
+   "payload": "000001000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f033f0561",
+   "frame": "c0cb00052300000001000200d4b395000700000000002f046d6f6e6f086466652e6d6f6e6f033f05617c69c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "set_block",
+   "message": "SET_BLOCK",
+   "type": 68,
+   "flags": 1,
+   "seq": 6,
+   "payload": "000000d4b39500",
+   "frame": "c04401060700000000d4b39500736cc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "slot": 0,
+    "enabled": 0,
+    "layout_fp": 9810900
+   }
+  },
+  {
+   "name": "set_block_expected_revision",
+   "message": "SET_BLOCK",
+   "type": 68,
+   "flags": 1,
+   "seq": 6,
+   "payload": "000000d4b395003e0407000000",
+   "frame": "c04401060d00000000d4b395003e040700000037bac0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "slot": 0,
+    "enabled": 0,
+    "layout_fp": 9810900,
+    "expected_revision": 7
+   }
+  },
+  {
+   "name": "set_block_short",
+   "message": "SET_BLOCK",
+   "type": 68,
+   "flags": 1,
+   "seq": 6,
+   "payload": "000000d4b395",
+   "frame": "c04401060600000000d4b3958d55c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "set_block_enabled_2",
+   "message": "SET_BLOCK",
+   "type": 68,
+   "flags": 1,
+   "seq": 6,
+   "payload": "00000200000000",
+   "frame": "c0440106070000000200000000b30ac0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "set_block_unknown_tag",
+   "message": "SET_BLOCK",
+   "type": 68,
+   "flags": 1,
+   "seq": 6,
+   "payload": "000000d4b395003f0178",
+   "frame": "c04401060a00000000d4b395003f01783383c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "set_block_revision_twice",
+   "message": "SET_BLOCK",
+   "type": 68,
+   "flags": 1,
+   "seq": 6,
+   "payload": "000000d4b395003e04070000003e0407000000",
+   "frame": "c04401061300000000d4b395003e04070000003e04070000005dfcc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "set_block_revision_size",
+   "message": "SET_BLOCK",
+   "type": 68,
+   "flags": 1,
+   "seq": 6,
+   "payload": "000000d4b395003e020700",
+   "frame": "c04401060b00000000d4b395003e0207000be0c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "set_block_stray_byte",
+   "message": "SET_BLOCK",
+   "type": 68,
+   "flags": 1,
+   "seq": 6,
+   "payload": "000000d4b3950000",
+   "frame": "c04401060800000000d4b39500009b88c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "block_event",
+   "message": "BLOCK_EVENT",
+   "type": 205,
+   "flags": 0,
+   "seq": 9,
+   "payload": "00002bd4b395000800000001000000",
+   "frame": "c0cd00090f0000002bd4b39500080000000100000051fbc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "slot": 0,
+    "flags": 43,
+    "layout_fp": 9810900,
+    "state_revision": 8,
+    "origin_session_id": 1
+   }
+  },
+  {
+   "name": "block_event_longer",
+   "message": "BLOCK_EVENT",
+   "type": 205,
+   "flags": 0,
+   "seq": 9,
+   "payload": "00002bd4b39500080000000100000000",
+   "frame": "c0cd0009100000002bd4b3950008000000010000000031fcc0",
+   "valid": true,
+   "canonical": false,
+   "fields": {
+    "slot": 0,
+    "flags": 43,
+    "layout_fp": 9810900,
+    "state_revision": 8,
+    "origin_session_id": 1
+   }
+  },
+  {
+   "name": "block_event_short",
+   "message": "BLOCK_EVENT",
+   "type": 205,
+   "flags": 0,
+   "seq": 9,
+   "payload": "00002bd4b3950008000000010000",
+   "frame": "c0cd00090e0000002bd4b3950008000000010000c1dec0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  }
+ ]
+}

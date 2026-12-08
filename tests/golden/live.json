@@ -1,0 +1,993 @@
+{
+ "protocol": "1.0",
+ "vectors": [
+  {
+   "name": "ack_ok",
+   "message": "ACK",
+   "type": 254,
+   "flags": 2,
+   "seq": 21,
+   "payload": "0d00",
+   "frame": "c0fe021502000d00a7dbddc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "seq": 13,
+    "result": 0
+   }
+  },
+  {
+   "name": "ack_stale_layout",
+   "message": "ACK",
+   "type": 254,
+   "flags": 2,
+   "seq": 21,
+   "payload": "0d09",
+   "frame": "c0fe021502000d098e4ac0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "seq": 13,
+    "result": 9
+   }
+  },
+  {
+   "name": "ack_actual_rate",
+   "message": "ACK",
+   "type": 254,
+   "flags": 2,
+   "seq": 21,
+   "payload": "0e003f010f",
+   "frame": "c0fe021505000e003f010f50cdc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "seq": 14,
+    "result": 0,
+    "actual_rate_hz": 15
+   }
+  },
+  {
+   "name": "ack_short",
+   "message": "ACK",
+   "type": 254,
+   "flags": 2,
+   "seq": 21,
+   "payload": "0d",
+   "frame": "c0fe021501000df31ac0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "ack_rate_size",
+   "message": "ACK",
+   "type": 254,
+   "flags": 2,
+   "seq": 21,
+   "payload": "0d003f020100",
+   "frame": "c0fe021506000d003f0201002b24c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "bypass_read",
+   "message": "BYPASS",
+   "type": 76,
+   "flags": 0,
+   "seq": 21,
+   "payload": "",
+   "frame": "c04c00150000dc23c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "is_write": 0
+   }
+  },
+  {
+   "name": "bypass_on",
+   "message": "BYPASS",
+   "type": 76,
+   "flags": 1,
+   "seq": 21,
+   "payload": "01",
+   "frame": "c04c01150100014145c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "is_write": 1,
+    "on": 1
+   }
+  },
+  {
+   "name": "bypass_revision",
+   "message": "BYPASS",
+   "type": 76,
+   "flags": 1,
+   "seq": 21,
+   "payload": "003e0407000000",
+   "frame": "c04c01150700003e0407000000c507c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "is_write": 1,
+    "on": 0,
+    "expected_revision": 7
+   }
+  },
+  {
+   "name": "bypass_value_2",
+   "message": "BYPASS",
+   "type": 76,
+   "flags": 0,
+   "seq": 21,
+   "payload": "02",
+   "frame": "c04c001501000273dfc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "bypass_unknown_tag",
+   "message": "BYPASS",
+   "type": 76,
+   "flags": 0,
+   "seq": 21,
+   "payload": "013f0178",
+   "frame": "c04c00150400013f017848e9c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "bypass_state",
+   "message": "BYPASS_STATE",
+   "type": 204,
+   "flags": 0,
+   "seq": 21,
+   "payload": "01010900000001000000",
+   "frame": "c0cc00150a0001010900000001000000cc6cc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "on": 1,
+    "transitioning": 1,
+    "state_revision": 9,
+    "origin_session_id": 1
+   }
+  },
+  {
+   "name": "bypass_state_short",
+   "message": "BYPASS_STATE",
+   "type": 204,
+   "flags": 0,
+   "seq": 21,
+   "payload": "010109000000010000",
+   "frame": "c0cc001509000101090000000100005f30c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "volume_read",
+   "message": "VOLUME_CMD",
+   "type": 72,
+   "flags": 0,
+   "seq": 21,
+   "payload": "",
+   "frame": "c04800150000daaac0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "is_write": 0
+   }
+  },
+  {
+   "name": "volume_write",
+   "message": "VOLUME_CMD",
+   "type": 72,
+   "flags": 1,
+   "seq": 21,
+   "payload": "fef700fd",
+   "frame": "c04801150400fef700fd9d04c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "is_write": 1,
+    "volume_cdb": -2050,
+    "mute": 0,
+    "balance_db": -3
+   }
+  },
+  {
+   "name": "volume_write_revision",
+   "message": "VOLUME_CMD",
+   "type": 72,
+   "flags": 1,
+   "seq": 21,
+   "payload": "fef700fd3e0407000000",
+   "frame": "c04801150a00fef700fd3e0407000000c366c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "is_write": 1,
+    "volume_cdb": -2050,
+    "mute": 0,
+    "balance_db": -3,
+    "expected_revision": 7
+   }
+  },
+  {
+   "name": "volume_short",
+   "message": "VOLUME_CMD",
+   "type": 72,
+   "flags": 0,
+   "seq": 21,
+   "payload": "fef700",
+   "frame": "c04800150300fef700661cc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "volume_mute_2",
+   "message": "VOLUME_CMD",
+   "type": 72,
+   "flags": 0,
+   "seq": 21,
+   "payload": "00000200",
+   "frame": "c04800150400000002004b40c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "volume_stray_byte",
+   "message": "VOLUME_CMD",
+   "type": 72,
+   "flags": 0,
+   "seq": 21,
+   "payload": "fef700fd00",
+   "frame": "c04800150500fef700fd00c68ec0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "volume_state",
+   "message": "VOLUME_STATE",
+   "type": 196,
+   "flags": 0,
+   "seq": 21,
+   "payload": "0080010c020a00000000000000",
+   "frame": "c0c400150d000080010c020a00000000000000f672c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "volume_cdb": -32768,
+    "mute": 1,
+    "balance_db": 12,
+    "owner": 2,
+    "state_revision": 10,
+    "origin_session_id": 0
+   }
+  },
+  {
+   "name": "volume_state_short",
+   "message": "VOLUME_STATE",
+   "type": 196,
+   "flags": 0,
+   "seq": 21,
+   "payload": "0080010c020a000000000000",
+   "frame": "c0c400150c000080010c020a000000000000754ec0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "subscribe_levels",
+   "message": "SUBSCRIBE",
+   "type": 73,
+   "flags": 1,
+   "seq": 21,
+   "payload": "010014",
+   "frame": "c0490115030001001454f4c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "streams_mask": 1,
+    "rate_hz": 20
+   }
+  },
+  {
+   "name": "unsubscribe",
+   "message": "SUBSCRIBE",
+   "type": 73,
+   "flags": 1,
+   "seq": 21,
+   "payload": "000000",
+   "frame": "c04901150300000000d191c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "streams_mask": 0,
+    "rate_hz": 0
+   }
+  },
+  {
+   "name": "subscribe_block_meters",
+   "message": "SUBSCRIBE",
+   "type": 73,
+   "flags": 1,
+   "seq": 21,
+   "payload": "41000f44332211020580",
+   "frame": "c04901150a0041000f44332211020580c8c5c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "streams_mask": 65,
+    "rate_hz": 15,
+    "meters_fp": 287454020,
+    "mask": "0580"
+   }
+  },
+  {
+   "name": "subscribe_short",
+   "message": "SUBSCRIBE",
+   "type": 73,
+   "flags": 0,
+   "seq": 21,
+   "payload": "0100",
+   "frame": "c049001502000100bafec0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "subscribe_extra",
+   "message": "SUBSCRIBE",
+   "type": 73,
+   "flags": 0,
+   "seq": 21,
+   "payload": "01001400",
+   "frame": "c04900150400010014000974c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "subscribe_no_tail",
+   "message": "SUBSCRIBE",
+   "type": 73,
+   "flags": 0,
+   "seq": 21,
+   "payload": "400014",
+   "frame": "c04900150300400014a866c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "subscribe_mask_len_0",
+   "message": "SUBSCRIBE",
+   "type": 73,
+   "flags": 0,
+   "seq": 21,
+   "payload": "4000140100000000",
+   "frame": "c04900150800400014010000000039eac0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "subscribe_mask_len_33",
+   "message": "SUBSCRIBE",
+   "type": 73,
+   "flags": 0,
+   "seq": 21,
+   "payload": "4000140100000021000000000000000000000000000000000000000000000000000000000000000000",
+   "frame": "c0490015290040001401000000210000000000000000000000000000000000000000000000000000000000000000008407c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "subscribe_mask_cut",
+   "message": "SUBSCRIBE",
+   "type": 73,
+   "flags": 0,
+   "seq": 21,
+   "payload": "41000f443322110205",
+   "frame": "c0490015090041000f443322110205c579c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_meter_desc",
+   "message": "GET_METER_DESC",
+   "type": 92,
+   "flags": 0,
+   "seq": 21,
+   "payload": "00000000",
+   "frame": "c05c001504000000000038e9c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 0,
+    "max_count": 0
+   }
+  },
+  {
+   "name": "meter_desc",
+   "message": "METER_DESC",
+   "type": 215,
+   "flags": 0,
+   "seq": 21,
+   "payload": "00000200000044332211000003000200000000000000c0410d6c696d697465722e67725f64620264420001000300040100000000000000000d6c696d697465722e636c6970730000",
+   "frame": "c0d70015480000000200000044332211000003000200000000000000dbdc410d6c696d697465722e67725f64620264420001000300040100000000000000000d6c696d697465722e636c6970730000e090c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 0,
+    "meters_left": 0,
+    "meters_fp": 287454020,
+    "meters": [
+     {
+      "index": 0,
+      "slot": 3,
+      "kind": 2,
+      "value_type": 0,
+      "min": 0.0,
+      "max": 24.0,
+      "id": "limiter.gr_db",
+      "unit": "dB"
+     },
+     {
+      "index": 1,
+      "slot": 3,
+      "kind": 4,
+      "value_type": 1,
+      "min": 0.0,
+      "max": 0.0,
+      "id": "limiter.clips"
+     }
+    ]
+   }
+  },
+  {
+   "name": "meter_desc_empty",
+   "message": "METER_DESC",
+   "type": 215,
+   "flags": 0,
+   "seq": 21,
+   "payload": "02000000000044332211",
+   "frame": "c0d700150a00020000000000443322117bc9c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "first_index": 2,
+    "meters_left": 0,
+    "meters_fp": 287454020,
+    "meters": []
+   }
+  },
+  {
+   "name": "meter_desc_record_tlv",
+   "message": "METER_DESC",
+   "type": 215,
+   "flags": 0,
+   "seq": 21,
+   "payload": "00000100000044332211000003000200000000000000c0410d6c696d697465722e67725f6462026442033f017a",
+   "frame": "c0d700152d0000000100000044332211000003000200000000000000dbdc410d6c696d697465722e67725f6462026442033f017ae433c0",
+   "valid": true,
+   "canonical": false,
+   "fields": {
+    "first_index": 0,
+    "meters_left": 0,
+    "meters_fp": 287454020,
+    "meters": [
+     {
+      "index": 0,
+      "slot": 3,
+      "kind": 2,
+      "value_type": 0,
+      "min": 0.0,
+      "max": 24.0,
+      "id": "limiter.gr_db",
+      "unit": "dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "meter_desc_count_too_big",
+   "message": "METER_DESC",
+   "type": 215,
+   "flags": 0,
+   "seq": 21,
+   "payload": "00000200000044332211000003000200000000000000c0410d6c696d697465722e67725f646202644200",
+   "frame": "c0d700152a0000000200000044332211000003000200000000000000dbdc410d6c696d697465722e67725f6462026442003f79c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "meter_desc_empty_id",
+   "message": "METER_DESC",
+   "type": 215,
+   "flags": 0,
+   "seq": 21,
+   "payload": "00000100000044332211000003000200000000000000c0410002644200",
+   "frame": "c0d700151d0000000100000044332211000003000200000000000000dbdc410002644200a6e9c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "meter_desc_long_unit",
+   "message": "METER_DESC",
+   "type": 215,
+   "flags": 0,
+   "seq": 21,
+   "payload": "00000100000044332211000003000200000000000000c0410d6c696d697465722e67725f6462107575757575757575757575757575757500",
+   "frame": "c0d70015380000000100000044332211000003000200000000000000dbdc410d6c696d697465722e67725f6462107575757575757575757575757575757500fe10c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "meter_desc_tlv_overrun",
+   "message": "METER_DESC",
+   "type": 215,
+   "flags": 0,
+   "seq": 21,
+   "payload": "00000100000044332211000003000200000000000000c0410d6c696d697465722e67725f646202644203",
+   "frame": "c0d700152a0000000100000044332211000003000200000000000000dbdc410d6c696d697465722e67725f646202644203916ac0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "meters_levels",
+   "message": "METERS",
+   "type": 198,
+   "flags": 0,
+   "seq": 21,
+   "payload": "0100d4fe3efe24fa0080",
+   "frame": "c0c600150a000100d4fe3efe24fa008023f1c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "streams_mask": 1,
+    "peak_l": -300,
+    "peak_r": -450,
+    "rms_l": -1500,
+    "rms_r": -32768
+   }
+  },
+  {
+   "name": "meters_all",
+   "message": "METERS",
+   "type": 198,
+   "flags": 0,
+   "seq": 21,
+   "payload": "6100d4fe3efe24fa0080d4b395000101000000d040443322110200000000c07f010007000000",
+   "frame": "c0c6001526006100d4fe3efe24fa0080d4b395000101000000d040443322110200000000dbdc7f010007000000abb3c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "streams_mask": 97,
+    "peak_l": -300,
+    "peak_r": -450,
+    "rms_l": -1500,
+    "rms_r": -32768,
+    "layout_fp": 9810900,
+    "effective": [
+     {
+      "index": 1,
+      "bits": 1087373312
+     }
+    ],
+    "meters_fp": 287454020,
+    "block": [
+     {
+      "index": 0,
+      "bits": 2143289344
+     },
+     {
+      "index": 1,
+      "bits": 7
+     }
+    ]
+   }
+  },
+  {
+   "name": "meters_future_stream",
+   "message": "METERS",
+   "type": 198,
+   "flags": 0,
+   "seq": 21,
+   "payload": "8100d4fe3efe24fa008001",
+   "frame": "c0c600150b008100d4fe3efe24fa008001d600c0",
+   "valid": true,
+   "canonical": false,
+   "fields": {
+    "streams_mask": 129,
+    "peak_l": -300,
+    "peak_r": -450,
+    "rms_l": -1500,
+    "rms_r": -32768
+   }
+  },
+  {
+   "name": "meters_levels_cut",
+   "message": "METERS",
+   "type": 198,
+   "flags": 0,
+   "seq": 21,
+   "payload": "0100d4fe3efe24fa00",
+   "frame": "c0c6001509000100d4fe3efe24fa0033bfc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "meters_list_cut",
+   "message": "METERS",
+   "type": 198,
+   "flags": 0,
+   "seq": 21,
+   "payload": "6100d4fe3efe24fa0080d4b395000101000000d040443322110200000000c07f0100070000",
+   "frame": "c0c6001525006100d4fe3efe24fa0080d4b395000101000000d040443322110200000000dbdc7f0100070000e4acc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "meters_reserved_stream",
+   "message": "METERS",
+   "type": 198,
+   "flags": 0,
+   "seq": 21,
+   "payload": "0300d4fe3efe24fa0080",
+   "frame": "c0c600150a000300d4fe3efe24fa0080a92fc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_load",
+   "message": "GET_LOAD",
+   "type": 80,
+   "flags": 0,
+   "seq": 21,
+   "payload": "",
+   "frame": "c05000150000adacc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {}
+  },
+  {
+   "name": "get_load_with_payload",
+   "message": "GET_LOAD",
+   "type": 80,
+   "flags": 0,
+   "seq": 21,
+   "payload": "00",
+   "frame": "c050001501000056eec0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "load",
+   "message": "LOAD",
+   "type": 200,
+   "flags": 0,
+   "seq": 21,
+   "payload": "006608a00f02000000f401",
+   "frame": "c0c800150b00006608a00f02000000f4012922c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "flags": 0,
+    "mean_cdeg": 2150,
+    "peak_cdeg": 4000,
+    "overload_count": 2,
+    "window_ms": 500
+   }
+  },
+  {
+   "name": "load_slots",
+   "message": "LOAD",
+   "type": 200,
+   "flags": 0,
+   "seq": 21,
+   "payload": "016608a00f02000000f401d4b395000200006400960001008403b004",
+   "frame": "c0c800151c00016608a00f02000000f401d4b395000200006400960001008403b004916ec0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "flags": 1,
+    "mean_cdeg": 2150,
+    "peak_cdeg": 4000,
+    "overload_count": 2,
+    "window_ms": 500,
+    "layout_fp": 9810900,
+    "slots": [
+     {
+      "slot": 0,
+      "mean_cdeg": 100,
+      "peak_cdeg": 150
+     },
+     {
+      "slot": 1,
+      "mean_cdeg": 900,
+      "peak_cdeg": 1200
+     }
+    ]
+   }
+  },
+  {
+   "name": "load_short",
+   "message": "LOAD",
+   "type": 200,
+   "flags": 0,
+   "seq": 21,
+   "payload": "006608a00f02000000f4",
+   "frame": "c0c800150a00006608a00f02000000f4c60bc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "load_slots_cut",
+   "message": "LOAD",
+   "type": 200,
+   "flags": 0,
+   "seq": 21,
+   "payload": "016608a00f02000000f401d4b395000200006400960001008403b0",
+   "frame": "c0c800151b00016608a00f02000000f401d4b395000200006400960001008403b0984cc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_eq_curve",
+   "message": "GET_EQ_CURVE",
+   "type": 78,
+   "flags": 0,
+   "seq": 21,
+   "payload": "010040",
+   "frame": "c04e001503000100405c91c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "slot": 1,
+    "n_points": 64
+   }
+  },
+  {
+   "name": "get_eq_curve_zero",
+   "message": "GET_EQ_CURVE",
+   "type": 78,
+   "flags": 0,
+   "seq": 21,
+   "payload": "010000",
+   "frame": "c04e0015030001000098d9c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_eq_curve_129",
+   "message": "GET_EQ_CURVE",
+   "type": 78,
+   "flags": 0,
+   "seq": 21,
+   "payload": "010081",
+   "frame": "c04e001503000100813158c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_eq_curve_long",
+   "message": "GET_EQ_CURVE",
+   "type": 78,
+   "flags": 0,
+   "seq": 21,
+   "payload": "01004000",
+   "frame": "c04e0015040001004000d907c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "eq_curve",
+   "message": "EQ_CURVE",
+   "type": 202,
+   "flags": 0,
+   "seq": 21,
+   "payload": "01001400204e0350fb00005e01",
+   "frame": "c0ca00150d0001001400204e0350fb00005e01fa89c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "slot": 1,
+    "f_min_hz": 20,
+    "f_max_hz": 20000,
+    "points": [
+     -1200,
+     0,
+     350
+    ]
+   }
+  },
+  {
+   "name": "eq_curve_cut",
+   "message": "EQ_CURVE",
+   "type": 202,
+   "flags": 0,
+   "seq": 21,
+   "payload": "01001400204e0350fb00005e",
+   "frame": "c0ca00150c0001001400204e0350fb00005e5fcbc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "event_booted",
+   "message": "EVENT",
+   "type": 137,
+   "flags": 0,
+   "seq": 21,
+   "payload": "04",
+   "frame": "c08900150100048442c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "code": 4
+   }
+  },
+  {
+   "name": "event_format_changed",
+   "message": "EVENT",
+   "type": 137,
+   "flags": 0,
+   "seq": 21,
+   "payload": "41320444ac0000330120",
+   "frame": "c08900150a0041320444ac00003301204085c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "code": 65,
+    "rate_hz": 44100,
+    "slot_bits": 32
+   }
+  },
+  {
+   "name": "event_state_resync",
+   "message": "EVENT",
+   "type": 137,
+   "flags": 0,
+   "seq": 21,
+   "payload": "4a34040c000000350101",
+   "frame": "c08900150a004a34040c0000003501012506c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "code": 74,
+    "state_revision": 12,
+    "reason": 1
+   }
+  },
+  {
+   "name": "event_preset_applied",
+   "message": "EVENT",
+   "type": 137,
+   "flags": 0,
+   "seq": 21,
+   "payload": "443610000102030405060708090a0b0c0d0e0f37020200",
+   "frame": "c08900151700443610000102030405060708090a0b0c0d0e0f3702020052dcc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "code": 68,
+    "preset_id": "000102030405060708090a0b0c0d0e0f",
+    "skipped": 2
+   }
+  },
+  {
+   "name": "event_unknown_tag",
+   "message": "EVENT",
+   "type": 137,
+   "flags": 0,
+   "seq": 21,
+   "payload": "043f0178",
+   "frame": "c08900150400043f0178aac2c0",
+   "valid": true,
+   "canonical": false,
+   "fields": {
+    "code": 4
+   }
+  },
+  {
+   "name": "event_empty",
+   "message": "EVENT",
+   "type": 137,
+   "flags": 0,
+   "seq": 21,
+   "payload": "",
+   "frame": "c089001500003333c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "event_rate_size",
+   "message": "EVENT",
+   "type": 137,
+   "flags": 0,
+   "seq": 21,
+   "payload": "4132020000",
+   "frame": "c0890015050041320200007638c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "event_tlv_cut",
+   "message": "EVENT",
+   "type": 137,
+   "flags": 0,
+   "seq": 21,
+   "payload": "41320444ac00003301",
+   "frame": "c0890015090041320444ac00003301771cc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "log",
+   "message": "LOG",
+   "type": 138,
+   "flags": 0,
+   "seq": 21,
+   "payload": "02200e69327320636c6f636b206c6f7374",
+   "frame": "c08a0015110002200e69327320636c6f636b206c6f73743532c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "level": 2,
+    "text": "i2s clock lost"
+   }
+  },
+  {
+   "name": "log_empty",
+   "message": "LOG",
+   "type": 138,
+   "flags": 0,
+   "seq": 21,
+   "payload": "",
+   "frame": "c08a00150000e1ddc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "log_tlv_cut",
+   "message": "LOG",
+   "type": 138,
+   "flags": 0,
+   "seq": 21,
+   "payload": "0120056162",
+   "frame": "c08a001505000120056162719fc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  }
+ ]
+}
