@@ -1226,5 +1226,518 @@ class TestCrossMessageTagOverloads(unittest.TestCase):
         self.assertEqual(got.enum_items, ("on", "off"))
 
 
+class TestParamEvent(unittest.TestCase):
+    """§10.1: DSP_PARAM 0xC3 is 18 bytes, index + value + layout + revision + origin."""
+
+    # hand vector, straight from the §10.1 field list
+    PARAM = u16(1) + f32(-3.5) + u32(0x0095B3D4) + u32(8) + u32(1)
+
+    def test_is_18_bytes(self):
+        self.assertEqual(len(self.PARAM), proto_v1.PARAM_EVENT_SIZE)
+        self.assertEqual(len(self.PARAM), 18)
+
+    def test_decodes_every_field(self):
+        got = proto_v1.decode_param(self.PARAM)
+        self.assertEqual(got.index, 1)
+        self.assertAlmostEqual(got.value, -3.5, places=4)
+        self.assertEqual(got.layout_fp, 0x0095B3D4)
+        self.assertEqual(got.state_revision, 8)
+        self.assertEqual(got.origin_session_id, 1)
+
+    def test_origin_zero_means_not_from_a_host(self):
+        """§2.1: origin_session_id = 0 means console, memory or automation."""
+        got = proto_v1.decode_param(u16(0) + f32(1.0) + u32(0) + u32(2) + u32(0))
+        self.assertEqual(got.origin_session_id, 0)
+
+    def test_truncated_rejected(self):
+        for n in (0, 17):
+            with self.subTest(n=n):
+                with self.assertRaises(ProtoDecodeError):
+                    proto_v1.decode_param(self.PARAM[:n])
+
+    def test_trailing_bytes_accepted(self):
+        """§31: a longer response is skipped at the end."""
+        self.assertEqual(proto_v1.decode_param(self.PARAM + b"\x00").state_revision, 8)
+
+
+class TestBlockEvent(unittest.TestCase):
+    """§11: BLOCK_EVENT 0xCD is 15 bytes and carries the slot flags byte."""
+
+    # hand vector: slot 0, flags 0x2B = IS_BLOCK|PRESENT|CAN_DISABLE|PERSISTED
+    EVENT = u16(0) + b"\x2B" + u32(0x0095B3D4) + u32(8) + u32(1)
+
+    def test_is_15_bytes(self):
+        self.assertEqual(len(self.EVENT), proto_v1.BLOCK_EVENT_SIZE)
+        self.assertEqual(len(self.EVENT), 15)
+
+    def test_decodes_every_field(self):
+        got = proto_v1.decode_block_event(self.EVENT)
+        self.assertEqual(got.slot, 0)
+        self.assertEqual(got.flags, 0x2B)
+        self.assertEqual(got.layout_fp, 0x0095B3D4)
+        self.assertEqual(got.state_revision, 8)
+        self.assertEqual(got.origin_session_id, 1)
+
+    def test_flag_helpers_read_the_same_byte_as_block_desc(self):
+        """§7/§11: the event carries the flags byte, so the bits mean the same."""
+        got = proto_v1.decode_block_event(self.EVENT)
+        self.assertTrue(got.is_block)
+        self.assertTrue(got.is_present)
+        self.assertFalse(got.is_enabled)
+        self.assertTrue(got.can_disable)
+        self.assertFalse(got.auto_off)
+        self.assertTrue(got.persisted)
+        self.assertFalse(got.is_running)
+
+    def test_enabled_and_not_auto_off_is_running(self):
+        got = proto_v1.decode_block_event(u16(0) + b"\x00" + u32(0) + u32(1) + u32(0))
+        self.assertFalse(got.is_enabled)
+        got = proto_v1.decode_block_event(u16(0) + b"\x04" + u32(0) + u32(1) + u32(0))
+        self.assertTrue(got.is_enabled)
+        self.assertTrue(got.is_running)
+
+    def test_truncated_rejected(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_block_event(self.EVENT[:14])
+
+    def test_trailing_bytes_accepted(self):
+        self.assertEqual(proto_v1.decode_block_event(self.EVENT + b"\xAA").slot, 0)
+
+
+class TestBypassState(unittest.TestCase):
+    """§16: BYPASS_STATE 0xCC is 10 bytes."""
+
+    def test_decodes_every_field(self):
+        got = proto_v1.decode_bypass_state(u8(1) + u8(1) + u32(9) + u32(1))
+        self.assertEqual(got.on, 1)
+        self.assertEqual(got.transitioning, 1)
+        self.assertEqual(got.state_revision, 9)
+        self.assertEqual(got.origin_session_id, 1)
+        self.assertTrue(got.is_on)
+        self.assertFalse(got.is_settled)
+
+    def test_settled_means_transition_finished(self):
+        """§16: the second 0xCC after the crossfade has transitioning = 0."""
+        self.assertTrue(proto_v1.decode_bypass_state(u8(1) + u8(0) + u32(9) + u32(1)).is_settled)
+
+    def test_is_10_bytes(self):
+        self.assertEqual(len(u8(1) + u8(1) + u32(9) + u32(1)), proto_v1.BYPASS_STATE_SIZE)
+
+    def test_truncated_rejected(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_bypass_state(u8(1) + u8(1) + u32(9) + b"\x01\x00\x00")
+
+
+class TestVolumeState(unittest.TestCase):
+    """§17: DSP_VOLUME 0xC4 is 13 bytes; volume in hundredths of a dB, balance in dB."""
+
+    # hand vector: volume -32768 cdb, mute 1, balance +12 dB, owner 2 (host)
+    VOLUME = struct.pack("<hBbB", -32768, 1, 12, 2) + u32(10) + u32(0)
+
+    def test_is_13_bytes(self):
+        self.assertEqual(len(self.VOLUME), proto_v1.VOLUME_STATE_SIZE)
+        self.assertEqual(len(self.VOLUME), 13)
+
+    def test_decodes_every_field(self):
+        got = proto_v1.decode_volume_state(self.VOLUME)
+        self.assertEqual(got.volume_cdb, -32768)
+        self.assertEqual(got.mute, 1)
+        self.assertEqual(got.balance_db, 12)
+        self.assertEqual(got.owner, 2)
+        self.assertEqual(got.state_revision, 10)
+        self.assertEqual(got.origin_session_id, 0)
+
+    def test_negative_balance_is_signed(self):
+        """§17: balance_db is i8, so 0xFD is -3, not 253."""
+        got = proto_v1.decode_volume_state(struct.pack("<hBbB", -2050, 0, -3, 0) + u32(1) + u32(0))
+        self.assertEqual(got.balance_db, -3)
+
+    def test_volume_db_is_hundredths(self):
+        got = proto_v1.decode_volume_state(struct.pack("<hBbB", -2050, 0, 0, 0) + u32(1) + u32(0))
+        self.assertAlmostEqual(got.volume_db, -20.5, places=4)
+
+    def test_muted_flag(self):
+        self.assertTrue(proto_v1.decode_volume_state(self.VOLUME).is_muted)
+        quiet = struct.pack("<hBbB", 0, 0, 0, 0) + u32(1) + u32(0)
+        self.assertFalse(proto_v1.decode_volume_state(quiet).is_muted)
+
+    def test_truncated_rejected(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_volume_state(self.VOLUME[:12])
+
+    def test_trailing_bytes_accepted(self):
+        self.assertEqual(proto_v1.decode_volume_state(self.VOLUME + b"\x00").owner, 2)
+
+
+class TestLoad(unittest.TestCase):
+    """§21: LOAD 0xC8, 11 fixed bytes, optional per-slot tail when flags bit 0 is set."""
+
+    FIXED = u8(0) + u16(2150) + u16(4000) + u32(2) + u16(500)
+
+    def test_fixed_part_is_11_bytes(self):
+        self.assertEqual(len(self.FIXED), proto_v1.LOAD_SIZE)
+        self.assertEqual(len(self.FIXED), 11)
+
+    def test_decodes_the_fixed_part(self):
+        got = proto_v1.decode_load(self.FIXED)
+        self.assertEqual(got.flags, 0)
+        self.assertEqual(got.mean_cdeg, 2150)
+        self.assertEqual(got.peak_cdeg, 4000)
+        self.assertEqual(got.overload_count, 2)
+        self.assertEqual(got.window_ms, 500)
+        self.assertFalse(got.has_slots)
+        self.assertEqual(got.slots, ())
+        self.assertIsNone(got.layout_fp)
+
+    def test_decodes_the_slot_tail(self):
+        tail = u32(0x0095B3D4) + u8(2) + (u16(0) + u16(100) + u16(150)) + (
+            u16(1) + u16(900) + u16(1200)
+        )
+        got = proto_v1.decode_load(u8(1) + self.FIXED[1:] + tail)
+        self.assertTrue(got.has_slots)
+        self.assertEqual(got.layout_fp, 0x0095B3D4)
+        self.assertEqual(len(got.slots), 2)
+        self.assertEqual(got.slots[0], proto_v1.SlotLoad(slot=0, mean_cdeg=100, peak_cdeg=150))
+        self.assertEqual(got.slots[1], proto_v1.SlotLoad(slot=1, mean_cdeg=900, peak_cdeg=1200))
+
+    def test_cut_tail_rejects_the_frame(self):
+        """§21: the flag promised slot data that is not there."""
+        tail = u32(0x0095B3D4) + u8(2) + (u16(0) + u16(100) + u16(150))
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_load(u8(1) + self.FIXED[1:] + tail)
+
+    def test_cut_fixed_part_rejected(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_load(self.FIXED[:10])
+
+    def test_empty_tail_with_flag_set_rejected(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_load(u8(1) + self.FIXED[1:])
+
+
+class TestEqCurve(unittest.TestCase):
+    """§22: EQ_CURVE 0xCA, 7-byte header then n × i16 in hundredths of a dB."""
+
+    def test_decodes_the_points(self):
+        payload = u16(1) + u16(20) + u16(20000) + u8(3) + struct.pack("<hhh", -1200, 0, 350)
+        got = proto_v1.decode_eq_curve(payload)
+        self.assertEqual(got.slot, 1)
+        self.assertEqual(got.f_min_hz, 20)
+        self.assertEqual(got.f_max_hz, 20000)
+        self.assertEqual(got.points, (-1200, 0, 350))
+
+    def test_fewer_points_than_requested_is_fine(self):
+        """§22: "Точек может прийти меньше запрошенных" — n is what arrived."""
+        got = proto_v1.decode_eq_curve(u16(1) + u16(20) + u16(20000) + u8(1) + struct.pack("<h", -100))
+        self.assertEqual(len(got.points), 1)
+
+    def test_zero_points_allowed(self):
+        """The document puts no minimum on the answer, only on the request."""
+        got = proto_v1.decode_eq_curve(u16(1) + u16(20) + u16(20000) + u8(0))
+        self.assertEqual(got.points, ())
+
+    def test_points_past_the_end_reject_the_frame(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_eq_curve(u16(1) + u16(20) + u16(20000) + u8(3)
+                                     + struct.pack("<hh", -1200, 0))
+
+    def test_more_than_128_points_rejected(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_eq_curve(u16(1) + u16(20) + u16(20000) + u8(129))
+
+    def test_truncated_header_rejected(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_eq_curve(u16(1) + u16(20) + u16(20000))
+
+    def test_trailing_bytes_accepted(self):
+        payload = u16(1) + u16(20) + u16(20000) + u8(1) + struct.pack("<h", -100) + b"\xAA"
+        self.assertEqual(proto_v1.decode_eq_curve(payload).points, (-100,))
+
+
+class TestMeters(unittest.TestCase):
+    """§20: METERS 0xC6, mask then data in ascending bit order."""
+
+    def test_levels_only(self):
+        payload = u16(0x0001) + struct.pack("<hhhh", -300, -450, -1500, -32768)
+        got = proto_v1.decode_meters(payload)
+        self.assertEqual(got.streams_mask, 1)
+        self.assertEqual((got.peak_l, got.peak_r, got.rms_l, got.rms_r),
+                         (-300, -450, -1500, -32768))
+        self.assertTrue(got.has_levels)
+        self.assertFalse(got.has_effective)
+        self.assertFalse(got.has_block_meters)
+
+    def test_silence_is_none_in_db(self):
+        """§20: -32768 means silence, so it must not read as -327.68 dB."""
+        payload = u16(0x0001) + struct.pack("<hhhh", -300, -450, -1500, -32768)
+        peak_l, peak_r, rms_l, rms_r = proto_v1.decode_meters(payload).levels_db()
+        self.assertAlmostEqual(peak_l, -3.0, places=6)
+        self.assertAlmostEqual(peak_r, -4.5, places=6)
+        self.assertAlmostEqual(rms_l, -15.0, places=6)
+        self.assertIsNone(rms_r)
+
+    def test_all_three_streams(self):
+        payload = (u16(0x0061)
+                   + struct.pack("<hhhh", -300, -450, -1500, -32768)
+                   + u32(0x0095B3D4) + u8(1) + u16(1) + u32(0x40D00000)
+                   + u32(0x11223344) + u8(2) + u16(0) + u32(0x7FC00000) + u16(1) + u32(7))
+        got = proto_v1.decode_meters(payload)
+        self.assertEqual(got.layout_fp, 0x0095B3D4)
+        self.assertEqual(got.effective, (proto_v1.MeterPair(1, 0x40D00000),))
+        self.assertEqual(got.meters_fp, 0x11223344)
+        self.assertEqual(got.block, (proto_v1.MeterPair(0, 0x7FC00000), proto_v1.MeterPair(1, 7)))
+
+    def test_reserved_stream_bits_reject_the_frame(self):
+        """§20: bits 1–4 are unused in 1.x, so a frame using them is damaged."""
+        for bit in range(1, 5):
+            with self.subTest(bit=bit):
+                with self.assertRaises(ProtoDecodeError):
+                    proto_v1.decode_meters(u16(1 << bit))
+
+    def test_future_stream_bit_is_not_decoded_but_not_a_failure(self):
+        """§20: new streams get bits above 6; their data is skipped by the host."""
+        payload = u16(0x0081) + struct.pack("<hhhh", -300, -450, -1500, -32768) + b"\x01"
+        got = proto_v1.decode_meters(payload)
+        self.assertEqual(got.streams_mask, 0x0081)
+        self.assertEqual(got.peak_l, -300)
+        self.assertFalse(got.has_block_meters)
+
+    def test_empty_mask(self):
+        got = proto_v1.decode_meters(u16(0))
+        self.assertEqual(got.streams_mask, 0)
+        self.assertIsNone(got.peak_l)
+
+    def test_short_levels_reject_the_frame(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_meters(u16(1) + struct.pack("<hhh", -300, -450, -1500))
+
+    def test_list_cut_rejects_the_frame(self):
+        payload = u16(0x0040) + u32(0x11223344) + u8(2) + u16(0) + u32(0x7FC00000)
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_meters(payload)
+
+    def test_missing_mask_rejected(self):
+        with self.assertRaises(ProtoDecodeError):
+            proto_v1.decode_meters(b"\x01")
+
+    def test_meter_value_by_type(self):
+        """§19: the same 4 bytes mean f32 or u32 depending on the METER_DESC type."""
+        self.assertAlmostEqual(
+            proto_v1.meter_value(0x40D00000, proto_v1.METER_VALUE_F32), 6.5, places=4
+        )
+        self.assertEqual(proto_v1.meter_value(7, proto_v1.METER_VALUE_U32), 7)
+
+    def test_meter_value_nan_means_no_data(self):
+        """§20: f32 NaN is "no data" — the caller must be able to see it."""
+        value = proto_v1.meter_value(0x7FC00000, proto_v1.METER_VALUE_F32)
+        self.assertNotEqual(value, value)  # NaN
+
+    def test_meter_value_unknown_type_returns_raw(self):
+        self.assertEqual(proto_v1.meter_value(123, 9), 123)
+
+
+class TestCounterDelta(unittest.TestCase):
+    """§20: a 32-bit counter wraps, so differences are modulo 2^32; a new boot resets."""
+
+    def test_simple_difference(self):
+        self.assertEqual(proto_v1.counter_delta(150, 100, 7, 7), 50)
+
+    def test_no_change(self):
+        self.assertEqual(proto_v1.counter_delta(100, 100, 7, 7), 0)
+
+    def test_wraparound_is_one_step(self):
+        """The count goes past the maximum and restarts at zero (§20)."""
+        self.assertEqual(proto_v1.counter_delta(0, 0xFFFFFFFF, 7, 7), 1)
+
+    def test_wraparound_across_a_wide_gap(self):
+        self.assertEqual(proto_v1.counter_delta(5, 0xFFFFFFF0, 7, 7), 21)
+
+    def test_result_fits_32_bits(self):
+        self.assertEqual(proto_v1.counter_delta(0, 1, 7, 7), 0xFFFFFFFF)
+
+    def test_new_boot_id_starts_over(self):
+        """A new boot_id means the counter began at zero: the reading is the delta."""
+        self.assertEqual(proto_v1.counter_delta(42, 1000, 8, 7), 42)
+        self.assertEqual(proto_v1.counter_delta(0, 1000, 8, 7), 0)
+
+    def test_boot_id_is_compared_not_ordered(self):
+        """Boot ids are identifiers; any change counts, even a smaller number."""
+        self.assertEqual(proto_v1.counter_delta(9, 100, 3, 7), 9)
+
+    def test_inputs_are_masked_to_32_bits(self):
+        self.assertEqual(proto_v1.counter_delta(0x100000005, 5, 7, 7), 0)
+
+    def test_sequence_of_readings(self):
+        """Steps across a wrap add up: 4 to reach the maximum, then 4 more."""
+        total = 0
+        previous = 0xFFFFFFFB  # four steps below the maximum
+        boot = 1
+        for value in (0xFFFFFFFF, 0, 1, 2, 3):
+            total += proto_v1.counter_delta(value, previous, boot, boot)
+            previous = value
+        self.assertEqual(total, 4 + 4)
+
+
+class TestCommandEncoders(unittest.TestCase):
+    """§10, §11, §16-§18, §21, §22: exact bytes and strict argument checks."""
+
+    def test_set_param_by_index(self):
+        self.assertEqual(
+            proto_v1.encode_set_param_index(1, 0x0095B3D4, -3.5).hex(),
+            "000100d4b39500000060c0",
+        )
+
+    def test_set_param_by_index_with_revision(self):
+        self.assertEqual(
+            proto_v1.encode_set_param_index(1, 0x0095B3D4, -3.5, 7).hex(),
+            "000100d4b39500000060c03e0407000000",
+        )
+
+    def test_set_param_by_id(self):
+        self.assertEqual(
+            proto_v1.encode_set_param_id("tone.ls_gain", -3.5).hex(),
+            "010c746f6e652e6c735f6761696e000060c0",
+        )
+
+    def test_set_param_form_is_the_first_byte(self):
+        """§10: the form is chosen by the first byte, not by the length."""
+        self.assertEqual(proto_v1.encode_set_param_index(0, 0, 0.0)[0], 0)
+        self.assertEqual(proto_v1.encode_set_param_id("a.b", 0.0)[0], 1)
+
+    def test_set_param_rejects_nan_and_inf(self):
+        """§10: NaN or Inf is BAD_ARG, so the host must not send it."""
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=bad):
+                with self.assertRaises(ValueError):
+                    proto_v1.encode_set_param_index(0, 0, bad)
+                with self.assertRaises(ValueError):
+                    proto_v1.encode_set_param_id("a.b", bad)
+
+    def test_set_param_rejects_empty_and_long_id(self):
+        with self.assertRaises(ValueError):
+            proto_v1.encode_set_param_id("", 1.0)
+        with self.assertRaises(ValueError):
+            proto_v1.encode_set_param_id("a" * 64, 1.0)
+
+    def test_set_param_accepts_a_63_byte_id(self):
+        self.assertEqual(len(proto_v1.encode_set_param_id("a" * 63, 1.0)), 2 + 63 + 4)
+
+    def test_set_param_rejects_out_of_range_index(self):
+        for bad in (-1, 0x10000):
+            with self.subTest(index=bad):
+                with self.assertRaises(ValueError):
+                    proto_v1.encode_set_param_index(bad, 0, 1.0)
+
+    def test_set_block(self):
+        self.assertEqual(proto_v1.encode_set_block(0, 0, 0x0095B3D4).hex(), "000000d4b39500")
+        self.assertEqual(
+            proto_v1.encode_set_block(0, 0, 0x0095B3D4, 7).hex(), "000000d4b395003e0407000000"
+        )
+
+    def test_set_block_rejects_enabled_not_0_or_1(self):
+        for bad in (-1, 2, 255):
+            with self.subTest(enabled=bad):
+                with self.assertRaises(ValueError):
+                    proto_v1.encode_set_block(0, bad, 0)
+
+    def test_bypass(self):
+        self.assertEqual(proto_v1.encode_bypass_read(), b"")
+        self.assertEqual(proto_v1.encode_bypass(1).hex(), "01")
+        self.assertEqual(proto_v1.encode_bypass(0, 7).hex(), "003e0407000000")
+
+    def test_bypass_rejects_on_not_0_or_1(self):
+        with self.assertRaises(ValueError):
+            proto_v1.encode_bypass(2)
+
+    def test_volume(self):
+        self.assertEqual(proto_v1.encode_volume_read(), b"")
+        self.assertEqual(proto_v1.encode_volume(-2050, 0, -3).hex(), "fef700fd")
+        self.assertEqual(
+            proto_v1.encode_volume(-2050, 0, -3, 7).hex(), "fef700fd3e0407000000"
+        )
+
+    def test_volume_rejects_mute_not_0_or_1(self):
+        with self.assertRaises(ValueError):
+            proto_v1.encode_volume(0, 2, 0)
+
+    def test_volume_rejects_out_of_range_levels(self):
+        """§17 says the module clamps; a wrong i16/i8 is a caller mistake here."""
+        for args in ((-32769, 0, 0), (32768, 0, 0), (0, 0, -129), (0, 0, 128)):
+            with self.subTest(args=args):
+                with self.assertRaises(ValueError):
+                    proto_v1.encode_volume(*args)
+
+    def test_subscribe_levels(self):
+        self.assertEqual(proto_v1.encode_subscribe(1, 20).hex(), "010014")
+
+    def test_unsubscribe(self):
+        self.assertEqual(proto_v1.encode_subscribe(0, 0).hex(), "000000")
+
+    def test_subscribe_block_meters(self):
+        self.assertEqual(
+            proto_v1.encode_subscribe(0x41, 15, 0x11223344, bytes.fromhex("0580")).hex(),
+            "41000f44332211020580",
+        )
+
+    def test_subscribe_requires_a_tail_with_bit_6(self):
+        """§18/§10: a BLOCK_METERS subscription without the tail is a bad request."""
+        with self.assertRaises(ValueError):
+            proto_v1.encode_subscribe(0x40, 20)
+
+    def test_subscribe_rejects_a_tail_without_bit_6(self):
+        with self.assertRaises(ValueError):
+            proto_v1.encode_subscribe(1, 20, 0x11223344, b"\x00")
+
+    def test_subscribe_mask_length_limits(self):
+        """§18: mask_len is 1..32."""
+        with self.assertRaises(ValueError):
+            proto_v1.encode_subscribe(0x40, 20, 0, b"")
+        with self.assertRaises(ValueError):
+            proto_v1.encode_subscribe(0x40, 20, 0, b"\x00" * 33)
+        self.assertEqual(len(proto_v1.encode_subscribe(0x40, 20, 0, b"\x00" * 32)), 2 + 1 + 4 + 1 + 32)
+
+    def test_subscribe_rejects_rate_above_30(self):
+        """§18: 1..30 is the documented range; a larger value is clipped by the module."""
+        with self.assertRaises(ValueError):
+            proto_v1.encode_subscribe(1, 31)
+
+    def test_get_load_is_empty(self):
+        self.assertEqual(proto_v1.encode_get_load(), b"")
+
+    def test_get_eq_curve(self):
+        self.assertEqual(proto_v1.encode_get_eq_curve(1, 64).hex(), "010040")
+
+    def test_get_eq_curve_rejects_bad_point_count(self):
+        """§22: n_points is 1..128."""
+        for bad in (0, 129, -1, 1000):
+            with self.subTest(n=bad):
+                with self.assertRaises(ValueError):
+                    proto_v1.encode_get_eq_curve(1, bad)
+
+
+class TestCommandMessageTypes(unittest.TestCase):
+    """§32: the codes this step adds."""
+
+    def test_codes(self):
+        self.assertEqual(proto_v1.MSG_SET_PARAM, 0x43)
+        self.assertEqual(proto_v1.MSG_SET_BLOCK, 0x44)
+        self.assertEqual(proto_v1.MSG_VOLUME, 0x48)
+        self.assertEqual(proto_v1.MSG_SUBSCRIBE, 0x49)
+        self.assertEqual(proto_v1.MSG_BYPASS, 0x4C)
+        self.assertEqual(proto_v1.MSG_GET_EQ_CURVE, 0x4E)
+        self.assertEqual(proto_v1.MSG_GET_LOAD, 0x50)
+        self.assertEqual(proto_v1.MSG_PARAM, 0xC3)
+        self.assertEqual(proto_v1.MSG_VOLUME_STATE, 0xC4)
+        self.assertEqual(proto_v1.MSG_METERS, 0xC6)
+        self.assertEqual(proto_v1.MSG_LOAD, 0xC8)
+        self.assertEqual(proto_v1.MSG_EQ_CURVE, 0xCA)
+        self.assertEqual(proto_v1.MSG_BYPASS_STATE, 0xCC)
+        self.assertEqual(proto_v1.MSG_BLOCK_EVENT, 0xCD)
+
+    def test_expected_revision_tag(self):
+        """§10: EXPECTED_REVISION is 0x3E."""
+        self.assertEqual(proto_v1.TLV_EXPECTED_REVISION, 0x3E)
+
+
 if __name__ == "__main__":
     unittest.main()

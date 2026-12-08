@@ -26,6 +26,7 @@ Unknown TLVs are skipped. Unknown ACK codes are read as FAILED (§15).
 
 from __future__ import annotations
 
+import math
 import struct
 from dataclasses import dataclass
 from enum import IntEnum
@@ -61,6 +62,15 @@ __all__ = [
     "AckFrame",
     "LogFrame",
     "EventFrame",
+    "ParamEvent",
+    "BlockEvent",
+    "BypassState",
+    "VolumeState",
+    "SlotLoad",
+    "LoadFrame",
+    "EqCurve",
+    "MeterPair",
+    "MetersFrame",
     "decode_pong",
     "decode_protocol_info",
     "decode_device_info",
@@ -69,6 +79,15 @@ __all__ = [
     "decode_meter_desc",
     "decode_desc",
     "decode_state",
+    "decode_param",
+    "decode_block_event",
+    "decode_bypass_state",
+    "decode_volume_state",
+    "decode_load",
+    "decode_eq_curve",
+    "decode_meters",
+    "meter_value",
+    "counter_delta",
     "decode_ack",
     "decode_log",
     "decode_event",
@@ -80,6 +99,16 @@ __all__ = [
     "encode_get_meter_desc",
     "encode_get_desc",
     "encode_get_state",
+    "encode_set_param_index",
+    "encode_set_param_id",
+    "encode_set_block",
+    "encode_bypass_read",
+    "encode_bypass",
+    "encode_volume_read",
+    "encode_volume",
+    "encode_subscribe",
+    "encode_get_load",
+    "encode_get_eq_curve",
     "fnv1a32",
     "layout_fingerprint",
     "meters_fingerprint",
@@ -92,7 +121,14 @@ MSG_PING = 0x0D
 MSG_GET_CAPS = 0x40                      # DSP_GET_CAPS
 MSG_GET_DESC = 0x41                      # DSP_GET_DESC
 MSG_GET_STATE = 0x42                     # DSP_GET_STATE
+MSG_SET_PARAM = 0x43                     # DSP_SET_PARAM (§10)
+MSG_SET_BLOCK = 0x44                     # SET_BLOCK (§11)
+MSG_VOLUME = 0x48                        # DSP_SET_VOLUME / read (§17)
+MSG_SUBSCRIBE = 0x49                     # DSP_SUBSCRIBE (§18)
+MSG_BYPASS = 0x4C                        # BYPASS (§16)
+MSG_GET_EQ_CURVE = 0x4E                  # (§22)
 MSG_GET_BLOCK_DESC = 0x4F
+MSG_GET_LOAD = 0x50                      # (§21)
 MSG_GET_DEVICE_INFO = 0x51
 MSG_GET_PROTOCOL_INFO = 0x52
 MSG_GET_METER_DESC = 0x5C
@@ -103,7 +139,14 @@ MSG_PONG = 0x8B
 MSG_CAPS = 0xC0                          # DSP_CAPS
 MSG_DESC = 0xC1                          # DSP_DESC
 MSG_STATE = 0xC2                         # DSP_STATE
+MSG_PARAM = 0xC3                         # DSP_PARAM (§10.1)
+MSG_VOLUME_STATE = 0xC4                  # DSP_VOLUME (§17)
+MSG_METERS = 0xC6                        # (§20)
+MSG_LOAD = 0xC8                          # (§21)
+MSG_EQ_CURVE = 0xCA                      # (§22)
 MSG_BLOCK_DESC = 0xCB
+MSG_BYPASS_STATE = 0xCC                  # (§16)
+MSG_BLOCK_EVENT = 0xCD                   # (§11)
 MSG_DEVICE_INFO = 0xD0
 MSG_PROTOCOL_INFO = 0xD1
 MSG_METER_DESC = 0xD7
@@ -132,6 +175,7 @@ TLV_UNIT = 0x3A            # DSP_DESC record; DEVICE_INFO MANUFACTURER
 TLV_SERIAL_NUMBER = 0x3B   # DEVICE_INFO
 TLV_UI_HINT = 0x3C         # DSP_DESC record
 TLV_PRECISION = 0x3D       # DSP_DESC record
+TLV_EXPECTED_REVISION = 0x3E  # optional guard on host write commands (§10)
 TLV_ACTUAL_RATE_HZ = 0x3F  # ACK (§15)
 
 # ---- "Known tag" sets, one per message -------------------------------
@@ -187,6 +231,34 @@ PRECISION_MAX = 6                   # §8
 DESC_RECORD_FIXED = 29              # §8: fixed part before id_len
 DESC_RECORD_MAX = 321               # §8: the worst legal record
 STATE_MAX_VALUES = 126              # §9: "в кадре не больше 126 значений"
+
+PARAM_EVENT_SIZE = 18               # §10.1 DSP_PARAM
+BLOCK_EVENT_SIZE = 15               # §11
+BYPASS_STATE_SIZE = 10              # §16
+VOLUME_STATE_SIZE = 13              # §17
+LOAD_SIZE = 11                      # §21: fixed part before the optional tail
+LOAD_HAS_SLOTS = 0x01               # §21: flags bit 0
+EQ_POINTS_MAX = 128                 # §22: 1..128 requested points
+EQ_POINTS_DEFAULT_MAX = EQ_POINTS_MAX  # a module may send fewer than requested
+
+# ---- Stream bits of SUBSCRIBE / METERS (§18, §20) --------------------------
+
+STREAM_LEVELS = 1 << 0              # LEVELS: output peak/rms
+STREAM_EFFECTIVE = 1 << 5           # EFFECTIVE: Coordinator values
+STREAM_BLOCK_METERS = 1 << 6        # BLOCK_METERS: block meter list
+
+#: §20: "Биты 1–4 в версиях 1.x не используются"; a frame carrying one is damaged.
+STREAM_RESERVED_BITS = 0x001E
+
+#: §20: bits this version knows. Higher bits are future streams whose data
+#: follows the known ones, and the host skips them (§20, §31).
+STREAMS_KNOWN = STREAM_LEVELS | STREAM_EFFECTIVE | STREAM_BLOCK_METERS
+
+#: §20: "тишина -32768" — a level reading of this value means no signal.
+SILENCE_CDB = -32768
+
+SUBSCRIBE_MASK_MAX_LEN = 32         # §18: mask_len 1..32
+SUBSCRIBE_RATE_MAX_HZ = 30          # §18: rate 1..30, larger is clipped by the module
 
 # ---- Feature bits, DSP_CAPS.feature_bits (§6.1) ----------------------------
 
@@ -386,6 +458,14 @@ class _Cur:
         v = self._buf[self.pos] | (self._buf[self.pos + 1] << 8)
         self.pos += 2
         return v
+
+    def i8(self, what: str) -> int:
+        v = self.u8(what)
+        return v - 0x100 if v >= 0x80 else v
+
+    def i16(self, what: str) -> int:
+        v = self.u16(what)
+        return v - 0x10000 if v >= 0x8000 else v
 
     def u32(self, what: str) -> int:
         self._need(4, what)
@@ -1183,6 +1263,400 @@ def decode_state(payload: bytes) -> StateFrame:
     )
 
 
+# ---- §10.1 DSP_PARAM -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ParamEvent:
+    """``DSP_PARAM`` 0xC3, 18 bytes (§10.1): one setting changed, from any source."""
+
+    index: int
+    value: float
+    layout_fp: int
+    state_revision: int
+    origin_session_id: int
+
+
+def decode_param(payload: bytes) -> ParamEvent:
+    # §31: longer is a later-minor extension; the known 18 bytes are read.
+    cur = _fixed(payload, PARAM_EVENT_SIZE, "PARAM")
+    return ParamEvent(
+        index=cur.u16("index"),
+        value=cur.f32("value"),
+        layout_fp=cur.u32("layout_fp"),
+        state_revision=cur.u32("state_revision"),
+        origin_session_id=cur.u32("origin_session_id"),
+    )
+
+
+# ---- §11 BLOCK_EVENT -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BlockEvent:
+    """``BLOCK_EVENT`` 0xCD, 15 bytes (§11): block on/off, carries slot flags."""
+
+    slot: int
+    flags: int
+    layout_fp: int
+    state_revision: int
+    origin_session_id: int
+
+    @property
+    def is_block(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_IS_BLOCK)
+
+    @property
+    def is_present(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_PRESENT)
+
+    @property
+    def is_enabled(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_ENABLED)
+
+    @property
+    def can_disable(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_CAN_DISABLE)
+
+    @property
+    def auto_off(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_AUTO_OFF)
+
+    @property
+    def persisted(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_PERSISTED)
+
+    @property
+    def is_running(self) -> bool:
+        """§7: a block runs when ENABLED = 1 and AUTO_OFF = 0."""
+        return self.is_enabled and not self.auto_off
+
+
+def decode_block_event(payload: bytes) -> BlockEvent:
+    # §31: longer accepted, extra bytes skipped.
+    cur = _fixed(payload, BLOCK_EVENT_SIZE, "BLOCK_EVENT")
+    return BlockEvent(
+        slot=cur.u16("slot"),
+        flags=cur.u8("flags"),
+        layout_fp=cur.u32("layout_fp"),
+        state_revision=cur.u32("state_revision"),
+        origin_session_id=cur.u32("origin_session_id"),
+    )
+
+
+# ---- §16 BYPASS_STATE ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BypassState:
+    """``BYPASS_STATE`` 0xCC, 10 bytes (§16)."""
+
+    on: int
+    transitioning: int
+    state_revision: int
+    origin_session_id: int
+
+    @property
+    def is_on(self) -> bool:
+        return self.on == 1
+
+    @property
+    def is_settled(self) -> bool:
+        """§16: the second 0xCC carries ``transitioning = 0`` after the crossfade."""
+        return self.transitioning == 0
+
+
+def decode_bypass_state(payload: bytes) -> BypassState:
+    cur = _fixed(payload, BYPASS_STATE_SIZE, "BYPASS_STATE")
+    return BypassState(
+        on=cur.u8("on"),
+        transitioning=cur.u8("transitioning"),
+        state_revision=cur.u32("state_revision"),
+        origin_session_id=cur.u32("origin_session_id"),
+    )
+
+
+# ---- §17 VOLUME_STATE ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class VolumeState:
+    """``DSP_VOLUME`` 0xC4, 13 bytes (§17)."""
+
+    volume_cdb: int
+    mute: int
+    balance_db: int
+    owner: int
+    state_revision: int
+    origin_session_id: int
+
+    @property
+    def is_muted(self) -> bool:
+        return self.mute == 1
+
+    @property
+    def volume_db(self) -> float:
+        """Hundredths of a dB are the wire unit (§17)."""
+        return self.volume_cdb / 100.0
+
+
+def decode_volume_state(payload: bytes) -> VolumeState:
+    cur = _fixed(payload, VOLUME_STATE_SIZE, "VOLUME_STATE")
+    return VolumeState(
+        volume_cdb=cur.i16("volume_cdb"),
+        mute=cur.u8("mute"),
+        balance_db=cur.i8("balance_db"),
+        owner=cur.u8("owner"),
+        state_revision=cur.u32("state_revision"),
+        origin_session_id=cur.u32("origin_session_id"),
+    )
+
+
+# ---- §21 LOAD --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SlotLoad:
+    slot: int
+    mean_cdeg: int
+    peak_cdeg: int
+
+
+@dataclass(frozen=True)
+class LoadFrame:
+    """``LOAD`` 0xC8, 11 fixed bytes plus an optional per-slot tail (§21)."""
+
+    flags: int
+    mean_cdeg: int
+    peak_cdeg: int
+    overload_count: int
+    window_ms: int
+    layout_fp: Optional[int] = None
+    slots: Tuple[SlotLoad, ...] = ()
+
+    @property
+    def has_slots(self) -> bool:
+        return bool(self.flags & LOAD_HAS_SLOTS)
+
+
+def decode_load(payload: bytes) -> LoadFrame:
+    n = len(payload)
+    if n < LOAD_SIZE:
+        raise ProtoDecodeError(f"LOAD: need {LOAD_SIZE} fixed bytes, got {n}")
+    cur = _Cur(payload, 0, n, "LOAD")
+    flags = cur.u8("flags")
+    mean_cdeg = cur.u16("mean_cdeg")
+    peak_cdeg = cur.u16("peak_cdeg")
+    overload_count = cur.u32("overload_count")
+    window_ms = cur.u16("window_ms")
+
+    layout_fp: Optional[int] = None
+    slots: Tuple[SlotLoad, ...] = ()
+    if flags & LOAD_HAS_SLOTS:
+        # §21: with bit 0 set the tail is mandatory. A cut tail is a damaged
+        # frame — the flag promised data that is not there.
+        layout_fp = cur.u32("layout_fp")
+        count = cur.u8("count")
+        records: List[SlotLoad] = []
+        for i in range(count):
+            where = f"LOAD.slots[{i}]"
+            records.append(
+                SlotLoad(
+                    slot=cur.u16(f"{where}.slot"),
+                    mean_cdeg=cur.u16(f"{where}.mean_cdeg"),
+                    peak_cdeg=cur.u16(f"{where}.peak_cdeg"),
+                )
+            )
+        slots = tuple(records)
+
+    return LoadFrame(
+        flags=flags,
+        mean_cdeg=mean_cdeg,
+        peak_cdeg=peak_cdeg,
+        overload_count=overload_count,
+        window_ms=window_ms,
+        layout_fp=layout_fp,
+        slots=slots,
+    )
+
+
+# ---- §22 EQ_CURVE ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EqCurve:
+    """``EQ_CURVE`` 0xCA (§22): ``n × i16`` in hundredths of a dB."""
+
+    slot: int
+    f_min_hz: int
+    f_max_hz: int
+    points: Tuple[int, ...]
+
+
+def decode_eq_curve(payload: bytes) -> EqCurve:
+    n = len(payload)
+    if n < 7:
+        raise ProtoDecodeError(f"EQ_CURVE: header is 7 bytes, got {n}")
+    cur = _Cur(payload, 0, n, "EQ_CURVE")
+    slot = cur.u16("slot")
+    f_min_hz = cur.u16("f_min_hz")
+    f_max_hz = cur.u16("f_max_hz")
+    count = cur.u8("n")
+    if count > EQ_POINTS_MAX:
+        raise ProtoDecodeError(f"EQ_CURVE: {count} points above {EQ_POINTS_MAX}")
+    points = tuple(cur.i16(f"points[{i}]") for i in range(count))
+    # §22: "Точек может прийти меньше запрошенных" — `n` bounds the points, so a
+    # longer frame is an extension and its tail is skipped (§31).
+
+    return EqCurve(slot=slot, f_min_hz=f_min_hz, f_max_hz=f_max_hz, points=points)
+
+
+# ---- §20 METERS ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MeterPair:
+    """One meter reading: the index plus the **raw** 4 bytes (§20).
+
+    The bytes are kept as a u32 because the meaning depends on the meter's
+    ``value_type`` from METER_DESC (§19): f32 (NaN = "no data") or u32. Use
+    :func:`meter_value` to convert once that type is known.
+    """
+
+    index: int
+    bits: int
+
+
+@dataclass(frozen=True)
+class MetersFrame:
+    """``METERS`` 0xC6 (§20): the mask says which streams this frame carries."""
+
+    streams_mask: int
+    peak_l: Optional[int] = None
+    peak_r: Optional[int] = None
+    rms_l: Optional[int] = None
+    rms_r: Optional[int] = None
+    layout_fp: Optional[int] = None
+    effective: Tuple[MeterPair, ...] = ()
+    meters_fp: Optional[int] = None
+    block: Tuple[MeterPair, ...] = ()
+
+    @property
+    def has_levels(self) -> bool:
+        return bool(self.streams_mask & STREAM_LEVELS)
+
+    @property
+    def has_effective(self) -> bool:
+        return bool(self.streams_mask & STREAM_EFFECTIVE)
+
+    @property
+    def has_block_meters(self) -> bool:
+        return bool(self.streams_mask & STREAM_BLOCK_METERS)
+
+    def levels_db(self) -> Tuple[Optional[float], ...]:
+        """Peak/RMS in dBFS; ``None`` where the module sent ``-32768`` (silence)."""
+        out: List[Optional[float]] = []
+        for value in (self.peak_l, self.peak_r, self.rms_l, self.rms_r):
+            if value is None or value <= SILENCE_CDB:
+                out.append(None)
+            else:
+                out.append(value / 100.0)
+        return tuple(out)
+
+
+def _meter_list(cur: _Cur, what: str) -> Tuple[int, Tuple[MeterPair, ...]]:
+    """``u32 fp | u8 count | count × (u16 index | 4 raw bytes)`` (§20)."""
+    fp = cur.u32(f"{what}.fp")
+    count = cur.u8(f"{what}.count")
+    pairs: List[MeterPair] = []
+    for i in range(count):
+        index = cur.u16(f"{what}[{i}].index")
+        bits = cur.u32(f"{what}[{i}].bits")
+        pairs.append(MeterPair(index=index, bits=bits))
+    return fp, tuple(pairs)
+
+
+def decode_meters(payload: bytes) -> MetersFrame:
+    """Parse ``METERS`` following the mask order of §20 exactly.
+
+    The document fixes both the order (ascending bit) and the contents. Bits the
+    document does not define for 1.x are a firmware defect: §20 says bits 1–4 are
+    unused, and the golden vector ``meters_reserved_stream`` rejects such a frame.
+    Bits above 6 are future streams (``meters_future_stream``): their data comes
+    after the known streams and is not decoded, so this parser stops after the
+    last known stream instead of failing.
+    """
+    n = len(payload)
+    if n < 2:
+        raise ProtoDecodeError(f"METERS: need a 2-byte mask, got {n}")
+    cur = _Cur(payload, 0, n, "METERS")
+    mask = cur.u16("streams_mask")
+    if mask & STREAM_RESERVED_BITS:
+        raise ProtoDecodeError(
+            f"METERS: reserved stream bit(s) 0x{mask & STREAM_RESERVED_BITS:04X} set (§20)"
+        )
+
+    peak_l = peak_r = rms_l = rms_r = None
+    if mask & STREAM_LEVELS:
+        peak_l = cur.i16("peak_l")
+        peak_r = cur.i16("peak_r")
+        rms_l = cur.i16("rms_l")
+        rms_r = cur.i16("rms_r")
+
+    layout_fp = None
+    effective: Tuple[MeterPair, ...] = ()
+    if mask & STREAM_EFFECTIVE:
+        layout_fp, effective = _meter_list(cur, "effective")
+
+    meters_fp = None
+    block: Tuple[MeterPair, ...] = ()
+    if mask & STREAM_BLOCK_METERS:
+        meters_fp, block = _meter_list(cur, "block")
+
+    return MetersFrame(
+        streams_mask=mask,
+        peak_l=peak_l,
+        peak_r=peak_r,
+        rms_l=rms_l,
+        rms_r=rms_r,
+        layout_fp=layout_fp,
+        effective=effective,
+        meters_fp=meters_fp,
+        block=block,
+    )
+
+
+def meter_value(bits: int, value_type: int):
+    """Convert the raw 4 bytes of a meter reading using its METER_DESC type (§19).
+
+    ``value_type`` 0 is f32 (NaN means "no data": block off, bypass, no
+    measurement — §20), 1 is u32 (a counter, always sent, §20). An unknown type
+    returns the raw int: better a number than a guess.
+    """
+    if value_type == METER_VALUE_F32:
+        return struct.unpack("<f", struct.pack("<I", bits & 0xFFFFFFFF))[0]
+    if value_type == METER_VALUE_U32:
+        return bits & 0xFFFFFFFF
+    return bits & 0xFFFFFFFF
+
+
+def _u32_delta(new: int, old: int) -> int:
+    return (new - old) & 0xFFFFFFFF
+
+
+def counter_delta(new: int, old: int, new_boot_id: int, old_boot_id: int) -> int:
+    """Difference between two readings of a 32-bit counter (§20).
+
+    The module counts from load and wraps at the maximum, so the host computes
+    differences modulo 2^32: "хост считает разности по модулю 2³²". A new
+    ``boot_id`` means the counter started over, so the reading itself is the
+    delta — there is no previous value in this boot to subtract.
+    """
+    if new_boot_id != old_boot_id:
+        return new & 0xFFFFFFFF
+    return _u32_delta(new, old)
+
+
 # ---- §15 ACK ---------------------------------------------------------------
 
 
@@ -1455,6 +1929,220 @@ def encode_get_desc(first_index: int = 0, max_count: int = 0) -> bytes:
 def encode_get_state(first_index: int = 0, max_count: int = 0) -> bytes:
     """§9: ``DSP_GET_STATE`` 0x42, same shape as GET_DESC (note: 14-byte header)."""
     return _paged(first_index, max_count)
+
+
+# ---- Write commands and the remaining GET requests (§10, §11, §16-§18, §21, §22)
+#
+# §31: "Запросы хоста модуль проверяет строго: лишнее — BAD_ARG." This module is
+# the host side, so the same strictness starts here: every argument is checked and
+# a bad one raises ``ValueError`` instead of producing a frame the module would
+# only reject. The one optional tail is EXPECTED_REVISION (§10), at most once.
+
+
+def _u8(value: int, what: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{what} must be an int, got {type(value).__name__}")
+    if not 0 <= value <= 0xFF:
+        raise ValueError(f"{what} out of u8 range: {value}")
+    return value
+
+
+def _i8(value: int, what: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{what} must be an int, got {type(value).__name__}")
+    if not -0x80 <= value <= 0x7F:
+        raise ValueError(f"{what} out of i8 range: {value}")
+    return value
+
+
+def _u32(value: int, what: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{what} must be an int, got {type(value).__name__}")
+    if not 0 <= value <= 0xFFFFFFFF:
+        raise ValueError(f"{what} out of u32 range: {value}")
+    return value
+
+
+def _i16(value: int, what: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{what} must be an int, got {type(value).__name__}")
+    if not -0x8000 <= value <= 0x7FFF:
+        raise ValueError(f"{what} out of i16 range: {value}")
+    return value
+
+
+def _f32(value: float, what: str) -> bytes:
+    """A value the wire can carry: a finite float that fits f32 (§10: NaN/Inf is BAD_ARG)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{what} must be a number, got {type(value).__name__}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{what} must be finite, got {result!r}")
+    try:
+        packed = struct.pack("<f", result)
+    except (OverflowError, ValueError):
+        raise ValueError(f"{what} does not fit f32: {result!r}") from None
+    if not math.isfinite(struct.unpack("<f", packed)[0]):
+        raise ValueError(f"{what} does not fit f32: {result!r}")
+    return packed
+
+
+def _revision_tail(expected_revision: Optional[int]) -> bytes:
+    """§10: the only optional TLV of a write command, at most once."""
+    if expected_revision is None:
+        return b""
+    return bytes([TLV_EXPECTED_REVISION, 4]) + struct.pack(
+        "<I", _u32(expected_revision, "expected_revision")
+    )
+
+
+def encode_set_param_index(
+    index: int, layout_fp: int, value: float, expected_revision: Optional[int] = None
+) -> bytes:
+    """§10, form "by index": ``u8 0 | u16 index | u32 layout_fp | f32 value | TLV``.
+
+    The form is chosen by the first byte, not by the length, so a caller must say
+    which one it wants: this function always builds the index form.
+    """
+    out = bytearray([0])
+    out += struct.pack("<H", _u16(index, "index"))
+    out += struct.pack("<I", _u32(layout_fp, "layout_fp"))
+    out += _f32(value, "value")
+    out += _revision_tail(expected_revision)
+    return bytes(out)
+
+
+def encode_set_param_id(
+    param_id: str, value: float, expected_revision: Optional[int] = None
+) -> bytes:
+    """§10, form "by id": ``u8 1 | u8 id_len | id | f32 value | TLV``.
+
+    The id is the **full** id ``<slot>.<id>`` (§5), 1..63 bytes of UTF-8.
+    """
+    if not isinstance(param_id, str):
+        raise ValueError(f"param_id must be a str, got {type(param_id).__name__}")
+    raw = param_id.encode("utf-8")
+    if not raw:
+        raise ValueError("param_id must not be empty")
+    if len(raw) > PARAM_ID_MAX:
+        raise ValueError(f"param_id is {len(raw)} bytes, limit is {PARAM_ID_MAX}")
+    out = bytearray([1, len(raw)])
+    out += raw
+    out += _f32(value, "value")
+    out += _revision_tail(expected_revision)
+    return bytes(out)
+
+
+def encode_set_block(
+    slot: int, enabled: int, layout_fp: int, expected_revision: Optional[int] = None
+) -> bytes:
+    """§11: ``u16 slot | u8 enabled (0/1) | u32 layout_fp | TLV``."""
+    if enabled not in (0, 1) or isinstance(enabled, bool):
+        raise ValueError(f"enabled must be 0 or 1, got {enabled!r}")
+    out = bytearray()
+    out += struct.pack("<H", _u16(slot, "slot"))
+    out.append(int(enabled))
+    out += struct.pack("<I", _u32(layout_fp, "layout_fp"))
+    out += _revision_tail(expected_revision)
+    return bytes(out)
+
+
+def encode_bypass_read() -> bytes:
+    """§16: an empty payload reads the current bypass state."""
+    return b""
+
+
+def encode_bypass(on: int, expected_revision: Optional[int] = None) -> bytes:
+    """§16 write form: ``u8 on (0/1) | TLV``."""
+    if on not in (0, 1) or isinstance(on, bool):
+        raise ValueError(f"on must be 0 or 1, got {on!r}")
+    return bytes([int(on)]) + _revision_tail(expected_revision)
+
+
+def encode_volume_read() -> bytes:
+    """§17: an empty payload reads volume, mute and balance."""
+    return b""
+
+
+def encode_volume(
+    volume_cdb: int,
+    mute: int,
+    balance_db: int,
+    expected_revision: Optional[int] = None,
+) -> bytes:
+    """§17 write form: ``i16 volume_cdb | u8 mute (0/1) | i8 balance_db | TLV``.
+
+    The module clamps the range itself (§17), so an out-of-range level is a
+    caller mistake here, not something to silently clamp: it raises.
+    """
+    if mute not in (0, 1) or isinstance(mute, bool):
+        raise ValueError(f"mute must be 0 or 1, got {mute!r}")
+    out = bytearray()
+    out += struct.pack("<h", _i16(volume_cdb, "volume_cdb"))
+    out.append(int(mute))
+    out += struct.pack("<b", _i8(balance_db, "balance_db"))
+    out += _revision_tail(expected_revision)
+    return bytes(out)
+
+
+def encode_subscribe(
+    streams_mask: int,
+    rate_hz: int,
+    meters_fp: Optional[int] = None,
+    mask: Optional[bytes] = None,
+) -> bytes:
+    """§18: ``u16 streams_mask | u8 rate_hz`` and, with bit 6, ``meters_fp | mask_len | mask``.
+
+    The shape follows the mask, and the document forbids both mismatches: a tail
+    without BLOCK_METERS ("неверный хвост — BAD_ARG") and BLOCK_METERS without a
+    tail ("subscribe_no_tail" in the vectors). ``rate_hz`` 0 unsubscribes, 1..30 is
+    the documented range and a larger value is clipped by the module — this
+    function rejects it instead, because the host should not send what it knows
+    will be changed.
+    """
+    mask_u16 = _u16(streams_mask, "streams_mask")
+    rate = _u8(rate_hz, "rate_hz")
+    if rate > SUBSCRIBE_RATE_MAX_HZ:
+        raise ValueError(f"rate_hz is {rate}, above {SUBSCRIBE_RATE_MAX_HZ}")
+
+    wants_block_meters = bool(mask_u16 & STREAM_BLOCK_METERS)
+    has_tail = meters_fp is not None or mask is not None
+    if wants_block_meters and not has_tail:
+        raise ValueError("streams_mask has BLOCK_METERS but no meters_fp/mask tail")
+    if has_tail and not wants_block_meters:
+        raise ValueError("meters_fp/mask tail given without BLOCK_METERS in streams_mask")
+
+    out = bytearray()
+    out += struct.pack("<H", mask_u16)
+    out.append(rate)
+    if not wants_block_meters:
+        return bytes(out)
+
+    if meters_fp is None:
+        raise ValueError("meters_fp is required with BLOCK_METERS")
+    raw_mask = b"" if mask is None else bytes(mask)
+    if not 1 <= len(raw_mask) <= SUBSCRIBE_MASK_MAX_LEN:
+        raise ValueError(
+            f"mask is {len(raw_mask)} bytes, must be 1..{SUBSCRIBE_MASK_MAX_LEN}"
+        )
+    out += struct.pack("<I", _u32(meters_fp, "meters_fp"))
+    out.append(len(raw_mask))
+    out += raw_mask
+    return bytes(out)
+
+
+def encode_get_load() -> bytes:
+    """§21: ``GET_LOAD`` 0x50 is empty."""
+    return b""
+
+
+def encode_get_eq_curve(slot: int, n_points: int) -> bytes:
+    """§22: ``u16 slot | u8 n_points (1..128)``."""
+    if not isinstance(n_points, int) or isinstance(n_points, bool):
+        raise ValueError(f"n_points must be an int, got {type(n_points).__name__}")
+    if not 1 <= n_points <= EQ_POINTS_MAX:
+        raise ValueError(f"n_points must be 1..{EQ_POINTS_MAX}, got {n_points}")
+    return struct.pack("<HB", _u16(slot, "slot"), n_points)
 
 
 # ---- Convenience -----------------------------------------------------------

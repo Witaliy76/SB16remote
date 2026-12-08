@@ -42,7 +42,7 @@ FLOAT_REL_TOL = 1e-6
 #: Fields the vectors give as hex strings.
 HEX_FIELDS = frozenset(("device_id", "client_id", "preset_id", "mask", "data"))
 
-#: Decoders of messages this module reads (§1.2-§1.4, §5-§9, §15, §23).
+#: Decoders of messages this module reads (§1.2-§1.4, §5-§9, §10-§23).
 DECODERS = {
     "PONG": proto_v1.decode_pong,
     "PROTOCOL_INFO": proto_v1.decode_protocol_info,
@@ -52,6 +52,13 @@ DECODERS = {
     "METER_DESC": proto_v1.decode_meter_desc,
     "DESC": proto_v1.decode_desc,
     "STATE": proto_v1.decode_state,
+    "PARAM": proto_v1.decode_param,
+    "BLOCK_EVENT": proto_v1.decode_block_event,
+    "BYPASS_STATE": proto_v1.decode_bypass_state,
+    "VOLUME_STATE": proto_v1.decode_volume_state,
+    "LOAD": proto_v1.decode_load,
+    "EQ_CURVE": proto_v1.decode_eq_curve,
+    "METERS": proto_v1.decode_meters,
     "ACK": proto_v1.decode_ack,
     "LOG": proto_v1.decode_log,
     "EVENT": proto_v1.decode_event,
@@ -69,7 +76,52 @@ def _encode_paged(encoder):
     return build
 
 
-#: Request encoders of this module (§1.2, §1.3, §1.4, §6-§9, §19).
+def _encode_set_param(fields):
+    """§10: the form is chosen by the first payload byte, so the vector says which."""
+    revision = fields.get("expected_revision")
+    if fields.get("by_id"):
+        return proto_v1.encode_set_param_id(fields["id"], fields["value"], revision)
+    return proto_v1.encode_set_param_index(
+        fields["index"], fields["layout_fp"], fields["value"], revision
+    )
+
+
+def _encode_set_block(fields):
+    return proto_v1.encode_set_block(
+        fields["slot"], fields["enabled"], fields["layout_fp"], fields.get("expected_revision")
+    )
+
+
+def _encode_bypass(fields):
+    """§16: an empty payload reads, ``on`` writes."""
+    if not fields.get("is_write"):
+        return proto_v1.encode_bypass_read()
+    return proto_v1.encode_bypass(fields["on"], fields.get("expected_revision"))
+
+
+def _encode_volume(fields):
+    """§17: an empty payload reads, the triple writes."""
+    if not fields.get("is_write"):
+        return proto_v1.encode_volume_read()
+    return proto_v1.encode_volume(
+        fields["volume_cdb"],
+        fields["mute"],
+        fields["balance_db"],
+        fields.get("expected_revision"),
+    )
+
+
+def _encode_subscribe(fields):
+    mask = fields.get("mask")
+    return proto_v1.encode_subscribe(
+        fields["streams_mask"],
+        fields["rate_hz"],
+        fields.get("meters_fp"),
+        None if mask is None else _hex(mask),
+    )
+
+
+#: Request encoders of this module (§1.2-§1.4, §6-§11, §16-§19, §21, §22).
 ENCODERS = {
     "PING": lambda fields: proto_v1.encode_ping(),
     "GET_PROTOCOL_INFO": lambda fields: proto_v1.encode_get_protocol_info(),
@@ -79,6 +131,15 @@ ENCODERS = {
     "GET_METER_DESC": _encode_paged(proto_v1.encode_get_meter_desc),
     "GET_DESC": _encode_paged(proto_v1.encode_get_desc),
     "GET_STATE": _encode_paged(proto_v1.encode_get_state),
+    "GET_LOAD": lambda fields: proto_v1.encode_get_load(),
+    "GET_EQ_CURVE": lambda fields: proto_v1.encode_get_eq_curve(
+        int(fields["slot"]), int(fields["n_points"])
+    ),
+    "SET_PARAM": _encode_set_param,
+    "SET_BLOCK": _encode_set_block,
+    "BYPASS": _encode_bypass,
+    "VOLUME_CMD": _encode_volume,
+    "SUBSCRIBE": _encode_subscribe,
 }
 
 #: Vector field name -> dataclass attribute, per message. The vectors keep the
@@ -89,11 +150,13 @@ MESSAGE_ALIASES = {
     "EVENT": {"reason": "resync_reason"},
 }
 
-#: Nested record list: message -> (vector key, frame attribute, record aliases).
-RECORD_LISTS = {
-    "BLOCK_DESC": ("slots", "records", {}),
-    "METER_DESC": ("meters", "records", {"id": "meter_id"}),
-    "DESC": ("params", "records", {"id": "param_id", "def": "default"}),
+#: Nested record lists: message -> {vector key: (frame attribute, record aliases)}.
+RECORD_LISTS: dict[str, dict[str, tuple[str, dict]]] = {
+    "BLOCK_DESC": {"slots": ("records", {})},
+    "METER_DESC": {"meters": ("records", {"id": "meter_id"})},
+    "DESC": {"params": ("records", {"id": "param_id", "def": "default"})},
+    "LOAD": {"slots": ("slots", {})},
+    "METERS": {"effective": ("effective", {}), "block": ("block", {})},
 }
 
 #: DESC carries its identity TLVs as a nested object (§8).
@@ -102,6 +165,7 @@ IDENTITY_FRAME_ATTRS = ("name", "core_version", "fw_version")
 #: Collected for the summary printed after the run.
 _STATS: dict[str, dict[str, int]] = {}
 _NOT_COVERED: dict[str, set[str]] = {}
+_NOT_APPLICABLE: dict[str, set[str]] = {}
 
 
 def _load_vectors():
@@ -127,7 +191,15 @@ def _hex(value: str) -> bytes:
 
 def _stat(file_stem: str) -> dict[str, int]:
     return _STATS.setdefault(
-        file_stem, {"vectors": 0, "frames": 0, "checked": 0, "passed": 0, "not covered": 0}
+        file_stem,
+        {
+            "vectors": 0,
+            "frames": 0,
+            "checked": 0,
+            "passed": 0,
+            "not covered": 0,
+            "not applicable": 0,
+        },
     )
 
 
@@ -192,9 +264,9 @@ def _check_decoded(tc: unittest.TestCase, vector: dict, where: str) -> None:
     aliases = MESSAGE_ALIASES.get(vector["message"], {})
 
     for key, value in expected.items():
-        record_spec = RECORD_LISTS.get(vector["message"])
-        if record_spec is not None and key == record_spec[0]:
-            _key, attr, record_aliases = record_spec
+        record_spec = RECORD_LISTS.get(vector["message"], {})
+        if key in record_spec:
+            attr, record_aliases = record_spec[key]
             records = getattr(frame, attr)
             tc.assertEqual(len(records), len(value), f"{where}: {key} length")
             for index, (rec, want) in enumerate(zip(records, value)):
@@ -207,6 +279,10 @@ def _check_decoded(tc: unittest.TestCase, vector: dict, where: str) -> None:
             tc.assertEqual(len(frame.values), len(value), f"{where}: values length")
             for index, (got, want) in enumerate(zip(frame.values, value)):
                 checker.scalar(got, want, f"{where}.values[{index}]")
+        elif key == "points":
+            tc.assertEqual(len(frame.points), len(value), f"{where}: points length")
+            for index, (got, want) in enumerate(zip(frame.points, value)):
+                checker.scalar(got, want, f"{where}.points[{index}]")
         else:
             checker.field(frame, aliases.get(key, key), value, f"{where}.{key}")
 
@@ -217,6 +293,34 @@ def _check_encoded(tc: unittest.TestCase, vector: dict, where: str) -> None:
         return
     produced = ENCODERS[vector["message"]](vector.get("fields", {}))
     tc.assertEqual(produced.hex(), vector["payload"].lower().replace(" ", ""), f"{where}: payload")
+
+
+#: Invalid vectors of host -> module messages that an **argument check** can
+#: express: the encoder must refuse to build them. Keyed by ``(file, name)``.
+#: Everything else in that class is a rule for the module side (it checks the
+#: bytes it receives), which this host module does not implement.
+ENCODER_ARG_CHECKS = {
+    ("params", "set_param_nan"): lambda: proto_v1.encode_set_param_index(
+        1, 9810900, float("nan")
+    ),
+    ("params", "set_param_inf"): lambda: proto_v1.encode_set_param_id(
+        "tone.ls_gain", float("inf")
+    ),
+    ("params", "set_param_empty_id"): lambda: proto_v1.encode_set_param_id("", 1.0),
+    ("blocks", "set_block_enabled_2"): lambda: proto_v1.encode_set_block(0, 2, 0),
+    ("live", "bypass_value_2"): lambda: proto_v1.encode_bypass(2),
+    ("live", "volume_mute_2"): lambda: proto_v1.encode_volume(0, 2, 0),
+    ("live", "subscribe_mask_len_0"): lambda: proto_v1.encode_subscribe(
+        0x40, 20, 0x11223344, b""
+    ),
+    ("live", "subscribe_mask_len_33"): lambda: proto_v1.encode_subscribe(
+        0x40, 20, 0x11223344, b"\x00" * 33
+    ),
+    ("live", "subscribe_no_tail"): lambda: proto_v1.encode_subscribe(0x40, 20),
+    ("live", "subscribe_extra"): lambda: proto_v1.encode_subscribe(1, 20, 0, b"\x00"),
+    ("live", "get_eq_curve_zero"): lambda: proto_v1.encode_get_eq_curve(1, 0),
+    ("live", "get_eq_curve_129"): lambda: proto_v1.encode_get_eq_curve(1, 129),
+}
 
 
 class TestGoldenVectors(unittest.TestCase):
@@ -248,18 +352,25 @@ class TestGoldenVectors(unittest.TestCase):
                 stats["checked"] += 1
                 stats["passed"] += 1
             elif message in ENCODERS and vector.get("canonical", False):
-                # Only a canonical request vector can be checked here: the
-                # encoder builds a payload, it does not validate incoming ones.
+                # A canonical request vector is built byte for byte.
                 with self.subTest(vector=where, part="encode"):
                     _check_encoded(self, vector, where)
                 stats["checked"] += 1
                 stats["passed"] += 1
             elif message in ENCODERS:
-                # A non-canonical request vector is a rule for the *module* side
-                # (extra or short bytes must be BAD_ARG), which this host module
-                # does not implement. Counted, not silently dropped.
-                stats["not covered"] += 1
-                _NOT_COVERED.setdefault(message + " (module-side rejection)", set()).add(name)
+                check = ENCODER_ARG_CHECKS.get((file_stem, name))
+                if check is not None:
+                    # An argument check can express this: the encoder must refuse.
+                    with self.subTest(vector=where, part="arg-check"):
+                        with self.assertRaises(ValueError, msg=f"{where}: must be refused"):
+                            check()
+                    stats["checked"] += 1
+                    stats["passed"] += 1
+                else:
+                    # A rule for the module side: it validates incoming request
+                    # bytes, which this host module does not do. Counted, not lost.
+                    stats["not applicable"] += 1
+                    _NOT_APPLICABLE.setdefault(message, set()).add(name)
             else:
                 stats["not covered"] += 1
                 _NOT_COVERED.setdefault(message, set()).add(name)
@@ -274,17 +385,27 @@ class TestGoldenVectors(unittest.TestCase):
         )
 
     def test_no_vector_is_dropped_silently(self):
-        """Every vector is either covered or counted as not covered — never lost."""
+        """Every vector lands in exactly one bucket: checked, not covered, or n/a."""
         vectors = _load_vectors()
-        covered = sum(
-            1
-            for _stem, v in vectors
-            if v["message"] in DECODERS
-            or (v["message"] in ENCODERS and v.get("canonical", False))
+        covered = not_covered = not_applicable = preset_content = 0
+        for file_stem, vector in vectors:
+            message = vector["message"]
+            if message == "PRESET_CONTENT":
+                preset_content += 1
+            elif message in DECODERS:
+                covered += 1
+            elif message in ENCODERS and vector.get("canonical", False):
+                covered += 1
+            elif message in ENCODERS:
+                if (file_stem, vector["name"]) in ENCODER_ARG_CHECKS:
+                    covered += 1
+                else:
+                    not_applicable += 1
+            else:
+                not_covered += 1
+        self.assertEqual(
+            covered + not_covered + not_applicable + preset_content, len(vectors)
         )
-        preset_content = sum(1 for _stem, v in vectors if v["message"] == "PRESET_CONTENT")
-        not_covered = len(vectors) - covered - preset_content
-        self.assertEqual(covered + not_covered + preset_content, len(vectors))
         self.assertGreater(covered, 0)
 
 
@@ -292,28 +413,28 @@ def tearDownModule() -> None:
     if not _STATS:
         return
     print("\nGolden vectors (DFE_proto v1.0.0-rc1, commit c1340cd)")
-    header = f"{'file':<12}{'vectors':>8}{'frames':>8}{'checked':>9}{'passed':>8}{'not covered':>13}"
+    cols = ("vectors", "frames", "checked", "passed", "not covered", "not applicable")
+    header = f"{'file':<12}" + "".join(f"{c:>15}" for c in cols)
     print(header)
     print("-" * len(header))
-    totals = {"vectors": 0, "frames": 0, "checked": 0, "passed": 0, "not covered": 0}
+    totals = {key: 0 for key in cols}
     for file_stem in sorted(_STATS):
         stats = _STATS[file_stem]
-        print(
-            f"{file_stem:<12}{stats['vectors']:>8}{stats['frames']:>8}"
-            f"{stats['checked']:>9}{stats['passed']:>8}{stats['not covered']:>13}"
-        )
+        print(f"{file_stem:<12}" + "".join(f"{stats[c]:>15}" for c in cols))
         for key in totals:
             totals[key] += stats[key]
     print("-" * len(header))
-    print(
-        f"{'TOTAL':<12}{totals['vectors']:>8}{totals['frames']:>8}"
-        f"{totals['checked']:>9}{totals['passed']:>8}{totals['not covered']:>13}"
-    )
+    print(f"{'TOTAL':<12}" + "".join(f"{totals[c]:>15}" for c in cols))
     if _NOT_COVERED:
         print("\nNot covered yet (message: vectors):")
         for message in sorted(_NOT_COVERED):
             names = ", ".join(sorted(_NOT_COVERED[message]))
             print(f"  {message}: {len(_NOT_COVERED[message])} ({names})")
+    if _NOT_APPLICABLE:
+        print("\nNot applicable: module-side rejection rules of host messages:")
+        for message in sorted(_NOT_APPLICABLE):
+            names = ", ".join(sorted(_NOT_APPLICABLE[message]))
+            print(f"  {message}: {len(_NOT_APPLICABLE[message])} ({names})")
 
 
 if __name__ == "__main__":
