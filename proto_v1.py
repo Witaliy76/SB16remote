@@ -1,0 +1,1384 @@
+"""DFE protocol v1.0 — READ side (module -> host) plus the GET requests.
+
+Source of truth: ``Witaliy76/DFE_proto``, ``docs/PROTOCOL.md``, branch ``main``,
+commit ``997f688``. Section numbers in this file refer to that document. The
+``docs/PROTOCOL.md`` that used to live in this repository was a v0.x draft and
+is **not** implemented here: only v1.0 exists for this module — no v0 mode, no
+v0.1 layouts, and the LOG text tag is ``0x20`` only (``0x31`` is not read).
+
+Scope (step M-2): decoders for the responses of §1.2-§1.4, §5-§9, §15 and §23,
+the eight GET requests that ask for them, and the two fingerprints of §13/§19.
+Deliberately **not** here: UI, session, demo module, SET_* commands, METERS
+(§20), SCOPE, presets and the rest of the registry. This module is not wired
+into the application yet.
+
+The frame layer is not reimplemented: SLIP, CRC-16/CCITT-FALSE, the 5-byte
+header and the 520-byte payload limit come from :mod:`codec` (§14), which is
+shared with the v0 transport. Only payload layouts live here.
+
+Strictness (§31). A module response may be longer than this document says —
+extra bytes at the end are skipped *where a count or a record length defines the
+boundary*. A TLV, a ``tlv_len``, a ``name_len`` or a ``unit_len`` that runs
+outside the frame rejects the **whole** frame, because the bytes the frame
+claims to carry are not there; the same applies to a record that does not fit.
+Unknown TLVs are skipped. Unknown ACK codes are read as FAILED (§15).
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass
+from enum import IntEnum
+from typing import Dict, List, Optional, Sequence, Tuple
+
+# The frame layer (§14) and the shared error type come from the v0 codec, so a
+# caller can catch one exception class for both protocol generations.
+from codec import (  # noqa: F401  (re-exported for callers of this module)
+    FLAG_IS_ACK,
+    FLAG_WANT_ACK,
+    MAX_PAYLOAD,
+    Frame,
+    ProtoDecodeError,
+    SlipDecoder,
+    crc16,
+    encode_frame,
+)
+
+__all__ = [
+    "ProtoDecodeError",
+    "AckResult",
+    "Pong",
+    "ProtocolInfo",
+    "DeviceInfo",
+    "Caps",
+    "SlotRecord",
+    "BlockDescFrame",
+    "MeterRecord",
+    "MeterDescFrame",
+    "ParamDesc",
+    "DescFrame",
+    "StateFrame",
+    "AckFrame",
+    "LogFrame",
+    "EventFrame",
+    "decode_pong",
+    "decode_protocol_info",
+    "decode_device_info",
+    "decode_caps",
+    "decode_block_desc",
+    "decode_meter_desc",
+    "decode_desc",
+    "decode_state",
+    "decode_ack",
+    "decode_log",
+    "decode_event",
+    "encode_ping",
+    "encode_get_protocol_info",
+    "encode_get_device_info",
+    "encode_get_caps",
+    "encode_get_block_desc",
+    "encode_get_meter_desc",
+    "encode_get_desc",
+    "encode_get_state",
+    "fnv1a32",
+    "layout_fingerprint",
+    "meters_fingerprint",
+    "is_service_param",
+]
+
+# ---- Message types (§32 registry) -------------------------------------------
+
+MSG_PING = 0x0D
+MSG_GET_CAPS = 0x40                      # DSP_GET_CAPS
+MSG_GET_DESC = 0x41                      # DSP_GET_DESC
+MSG_GET_STATE = 0x42                     # DSP_GET_STATE
+MSG_GET_BLOCK_DESC = 0x4F
+MSG_GET_DEVICE_INFO = 0x51
+MSG_GET_PROTOCOL_INFO = 0x52
+MSG_GET_METER_DESC = 0x5C
+
+MSG_EVENT = 0x89
+MSG_LOG = 0x8A
+MSG_PONG = 0x8B
+MSG_CAPS = 0xC0                          # DSP_CAPS
+MSG_DESC = 0xC1                          # DSP_DESC
+MSG_STATE = 0xC2                         # DSP_STATE
+MSG_BLOCK_DESC = 0xCB
+MSG_DEVICE_INFO = 0xD0
+MSG_PROTOCOL_INFO = 0xD1
+MSG_METER_DESC = 0xD7
+MSG_ACK = 0xFE
+
+#: ``dsp_proto_version`` / ``PONG.protocol`` of this document (§1.2, §6).
+DSP_PROTO_VERSION_V1 = 3
+
+# ---- TLV tags --------------------------------------------------------------
+#
+# §31: "TLV-теги действуют внутри своего типа сообщения" — the same byte means
+# different things in different messages. The names below are the canonical
+# names of §8 (DSP_DESC) and §23; the overloads are listed next to them and are
+# read per message, never globally.
+
+TLV_TEXT = 0x20            # LOG text (§23) — the only text tag of v1.0
+TLV_RATE_HZ = 0x32         # EVENT FORMAT_CHANGED: u32 (§23)
+TLV_SLOT_BITS = 0x33       # EVENT FORMAT_CHANGED: u8 (§23)
+TLV_NAME = 0x34            # DEVICE_INFO / CAPS / DESC identity; STATE_RESYNC revision
+TLV_CORE_VERSION = 0x35    # CAPS / DESC identity; STATE_RESYNC reason
+TLV_FW_VERSION = 0x36      # DEVICE_INFO / CAPS / DESC identity; PRESET_APPLIED id
+TLV_LABEL = 0x37           # DSP_DESC record
+TLV_ENUM_ITEMS = 0x38      # DSP_DESC record; DEVICE_INFO MODEL
+TLV_GROUP = 0x39           # DSP_DESC record; DEVICE_INFO HW_VERSION
+TLV_UNIT = 0x3A            # DSP_DESC record; DEVICE_INFO MANUFACTURER
+TLV_SERIAL_NUMBER = 0x3B   # DEVICE_INFO
+TLV_UI_HINT = 0x3C         # DSP_DESC record
+TLV_PRECISION = 0x3D       # DSP_DESC record
+TLV_ACTUAL_RATE_HZ = 0x3F  # ACK (§15)
+
+# ---- Limits from the document ----------------------------------------------
+
+PONG_SIZE = 5                       # §1.2
+PROTOCOL_INFO_SIZE = 21             # §1.3
+DEVICE_INFO_FIXED = 24              # §1.4
+CAPS_FIXED = 18                     # §6
+BLOCK_DESC_HEADER = 14              # §7
+METER_DESC_HEADER = 10              # §19
+DESC_HEADER = 10                    # §8
+STATE_HEADER = 14                   # §9
+
+NAME_MAX = 31                       # §1.4, §6
+VERSION_MAX = 23                    # §1.4, §6
+SLOT_NAME_MAX = 31                  # §7
+TYPE_ID_MAX = 31                    # §7
+PARAM_ID_MAX = 63                   # §5, §8
+METER_ID_MAX = 63                   # §19
+METER_UNIT_MAX = 15                 # §19
+GROUP_MAX = 39                      # §8
+UNIT_MAX = 15                       # §8
+LABEL_MAX = 31                      # §8
+ENUM_ITEMS_MAX = 16                 # §8: n <= 16
+ENUM_ITEMS_MAX_BYTES = 128          # §8: value up to 128 bytes
+UI_HINT_SIZE = 2                    # §8
+PRECISION_MAX = 6                   # §8
+DESC_RECORD_FIXED = 29              # §8: fixed part before id_len
+DESC_RECORD_MAX = 321               # §8: the worst legal record
+STATE_MAX_VALUES = 126              # §9: "в кадре не больше 126 значений"
+
+# ---- Feature bits, DSP_CAPS.feature_bits (§6.1) ----------------------------
+
+FEAT_EQ_CURVE = 1 << 0
+FEAT_STATE = 1 << 1
+FEAT_SET_BY_ID = 1 << 2
+FEAT_PARAM_EVENT = 1 << 3
+FEAT_ENUM_ITEMS = 1 << 4
+FEAT_METERS = 1 << 5
+FEAT_BLOCK_DESC = 1 << 6
+FEAT_SET_BLOCK = 1 << 7
+FEAT_BYPASS_RW = 1 << 8
+FEAT_LOAD = 1 << 10
+FEAT_BLOCK_EVENT = 1 << 14
+FEAT_METER_DESC = 1 << 23
+
+# ---- Protocol feature bits, PROTOCOL_INFO.protocol_feature_bits (§1.3) -----
+
+PROTO_FEAT_SESSION = 1 << 0
+PROTO_FEAT_MULTI_SESSION = 1 << 1
+PROTO_FEAT_MULTI_CONTROLLER = 1 << 2
+PROTO_FEAT_STATE_REVISION = 1 << 3
+PROTO_FEAT_SECURITY_ROLES = 1 << 4
+PROTO_FEAT_DYNAMIC_UI_METADATA = 1 << 5
+PROTO_FEAT_EXPECTED_REVISION = 1 << 6
+
+# ---- Block slot flags (§7) -------------------------------------------------
+
+SLOT_FLAG_IS_BLOCK = 1 << 0
+SLOT_FLAG_PRESENT = 1 << 1
+SLOT_FLAG_ENABLED = 1 << 2
+SLOT_FLAG_CAN_DISABLE = 1 << 3
+SLOT_FLAG_AUTO_OFF = 1 << 4
+SLOT_FLAG_PERSISTED = 1 << 5
+SLOT_FLAGS_RESERVED = 0xC0          # §7: bits 6-7 are reserved, 0
+
+# ---- Parameter record flags (§8) -------------------------------------------
+
+PARAM_FLAG_ADVANCED = 1 << 0
+PARAM_FLAG_READ_ONLY = 1 << 1
+PARAM_FLAG_REQUIRES_RESTART = 1 << 2
+PARAM_FLAG_HIDDEN = 1 << 3
+PARAM_FLAG_VOLATILE = 1 << 4
+PARAM_FLAG_AUTO_CAPABLE = 1 << 5
+PARAM_FLAGS_RESERVED = 0xC0         # §8: bits 6-7 are reserved, 0
+
+# ---- Parameter type / scale (§8) -------------------------------------------
+
+PARAM_TYPE_FLOAT = 0
+PARAM_TYPE_INT = 1
+PARAM_TYPE_BOOL = 2
+PARAM_TYPE_ENUM = 3
+PARAM_TYPE_NAMES = {
+    PARAM_TYPE_FLOAT: "FLOAT",
+    PARAM_TYPE_INT: "INT",
+    PARAM_TYPE_BOOL: "BOOL",
+    PARAM_TYPE_ENUM: "ENUM",
+}
+
+PARAM_SCALE_LIN = 0
+PARAM_SCALE_LOG = 1
+
+# ---- Meter kind / value type (§19) -----------------------------------------
+
+METER_KIND_COMMON = 0
+METER_KIND_LEVEL = 1
+METER_KIND_REDUCTION = 2
+METER_KIND_GAIN = 3
+METER_KIND_COUNTER = 4
+METER_KIND_FLAG = 5
+
+METER_VALUE_F32 = 0
+METER_VALUE_U32 = 1
+
+# ---- UI hint widgets (§8) --------------------------------------------------
+
+UI_WIDGET_AUTO = 0
+UI_WIDGET_SLIDER = 1
+UI_WIDGET_NUMBER = 2
+UI_WIDGET_SWITCH = 3
+UI_WIDGET_SELECT = 4
+UI_WIDGET_READ_ONLY = 5
+UI_WIDGET_MAX = UI_WIDGET_READ_ONLY
+
+# ---- Events (§23) ----------------------------------------------------------
+
+EVT_I2S_CLOCK_LOST = 0x03
+EVT_BOOTED = 0x04
+EVT_CLOCK_BACK = 0x40
+EVT_FORMAT_CHANGED = 0x41
+EVT_FORMAT_ERROR = 0x42
+EVT_OVERLOAD = 0x43
+EVT_PRESET_APPLIED = 0x44
+EVT_DEVICE_READY = 0x45
+EVT_DSP_LAYOUT_CHANGED = 0x48
+EVT_DEVICE_RESTARTING = 0x49
+EVT_STATE_RESYNC = 0x4A
+
+EVENT_NAMES = {
+    EVT_I2S_CLOCK_LOST: "I2S_CLOCK_LOST",
+    EVT_BOOTED: "BOOTED",
+    EVT_CLOCK_BACK: "CLOCK_BACK",
+    EVT_FORMAT_CHANGED: "FORMAT_CHANGED",
+    EVT_FORMAT_ERROR: "FORMAT_ERROR",
+    EVT_OVERLOAD: "OVERLOAD",
+    EVT_PRESET_APPLIED: "PRESET_APPLIED",
+    EVT_DEVICE_READY: "DEVICE_READY",
+    EVT_DSP_LAYOUT_CHANGED: "DSP_LAYOUT_CHANGED",
+    EVT_DEVICE_RESTARTING: "DEVICE_RESTARTING",
+    EVT_STATE_RESYNC: "STATE_RESYNC",
+}
+
+# STATE_RESYNC causes (§3.3)
+RESYNC_REASON_OVERFLOW = 1
+RESYNC_REASON_MASS_CHANGE = 2
+RESYNC_REASON_PRESET = 3
+RESYNC_REASON_NAMES = {
+    RESYNC_REASON_OVERFLOW: "OVERFLOW",
+    RESYNC_REASON_MASS_CHANGE: "MASS_CHANGE",
+    RESYNC_REASON_PRESET: "PRESET",
+}
+
+# ---- ACK results (§15) -----------------------------------------------------
+
+
+class AckResult(IntEnum):
+    """``u8 result`` of ACK (§15). ``STALE_LAYOUT`` is 9, not 5."""
+
+    OK = 0
+    BAD_ARG = 1
+    BUSY = 2
+    UNSUPPORTED = 3
+    FAILED = 4
+    UNAUTHORIZED = 5
+    CONFLICT = 6
+    NOT_FOUND = 7
+    RATE_LIMITED = 8
+    STALE_LAYOUT = 9
+    TOO_LARGE = 10
+    INTERNAL = 11
+
+
+# ---- Bounded reading -------------------------------------------------------
+
+
+class _Cur:
+    """Cursor over one payload where every read either fits or raises.
+
+    Nothing here can index past ``end``: a truncated frame becomes a
+    :class:`ProtoDecodeError` in the decoder, never an ``IndexError`` in the
+    reader thread.
+    """
+
+    __slots__ = ("_buf", "pos", "end", "where")
+
+    def __init__(
+        self, buf: bytes, pos: int = 0, end: Optional[int] = None, where: str = "payload"
+    ) -> None:
+        self._buf = buf
+        self.pos = pos
+        self.end = len(buf) if end is None else end
+        self.where = where
+
+    @property
+    def left(self) -> int:
+        return self.end - self.pos
+
+    def _need(self, n: int, what: str) -> None:
+        if n < 0:
+            raise ProtoDecodeError(f"{self.where}.{what}: negative length {n}")
+        if self.pos + n > self.end:
+            raise ProtoDecodeError(
+                f"{self.where}.{what}: need {n} bytes at {self.pos}, have {self.left}"
+            )
+
+    def u8(self, what: str) -> int:
+        self._need(1, what)
+        v = self._buf[self.pos]
+        self.pos += 1
+        return v
+
+    def u16(self, what: str) -> int:
+        self._need(2, what)
+        v = self._buf[self.pos] | (self._buf[self.pos + 1] << 8)
+        self.pos += 2
+        return v
+
+    def u32(self, what: str) -> int:
+        self._need(4, what)
+        b = self._buf
+        p = self.pos
+        v = b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
+        self.pos += 4
+        return v
+
+    def f32(self, what: str) -> float:
+        raw = self.u32(what)
+        return struct.unpack("<f", struct.pack("<I", raw))[0]
+
+    def take(self, n: int, what: str) -> bytes:
+        self._need(n, what)
+        out = bytes(self._buf[self.pos : self.pos + n])
+        self.pos += n
+        return out
+
+    def text(self, n: int, what: str) -> str:
+        return _utf8(self.take(n, what), what)
+
+
+def _utf8(raw: bytes, what: str) -> str:
+    """UTF-8 without a terminator (§ "Общие правила"); invalid → error, not a repair."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ProtoDecodeError(f"{what}: not valid UTF-8 ({exc})") from None
+
+
+def _tlv_run(cur: _Cur, what: str) -> List[Tuple[int, bytes]]:
+    """Read TLVs from ``cur.pos`` to ``cur.end``; a short item rejects the frame.
+
+    Unknown tags are returned to the caller, which ignores them (§31).
+    """
+    out: List[Tuple[int, bytes]] = []
+    while cur.pos < cur.end:
+        if cur.left < 2:
+            raise ProtoDecodeError(f"{what}: TLV header truncated at {cur.pos}, {cur.left} left")
+        tag = cur.u8(f"{what}.tag")
+        ln = cur.u8(f"{what}.len")
+        if cur.left < ln:
+            raise ProtoDecodeError(
+                f"{what}: TLV 0x{tag:02X} length {ln} runs past the frame "
+                f"({cur.left} bytes left)"
+            )
+        out.append((tag, cur.take(ln, f"{what}.value")))
+    return out
+
+
+def _need_len(value: bytes, lo: int, hi: int, what: str) -> bytes:
+    """Check a TLV value against its documented length range (§1.4, §6)."""
+    n = len(value)
+    if n < lo or n > hi:
+        raise ProtoDecodeError(f"{what}: length {n} outside {lo}..{hi}")
+    return value
+
+
+def _exact(payload: bytes, size: int, what: str) -> _Cur:
+    """Cursor for a fixed-size message: trailing bytes reject it.
+
+    §31 allows a response to grow at the end, but only where a count or record
+    length defines the boundary. PONG and PROTOCOL_INFO are fixed-size with no
+    such field, so their length is exact — see the report for this reading.
+    """
+    n = len(payload)
+    if n != size:
+        raise ProtoDecodeError(f"{what}: payload is {n} bytes, expected exactly {size}")
+    return _Cur(payload, 0, n, what)
+
+
+# ---- §1.2 PONG -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Pong:
+    protocol: int
+    fw_major: int
+    fw_minor: int
+    fw_build: int
+
+    @property
+    def is_v1(self) -> bool:
+        """§1.2: ``protocol`` is 3 for v1.0. One PONG alone does not prove DFE."""
+        return self.protocol == DSP_PROTO_VERSION_V1
+
+
+def decode_pong(payload: bytes) -> Pong:
+    cur = _exact(payload, PONG_SIZE, "PONG")
+    return Pong(
+        protocol=cur.u8("protocol"),
+        fw_major=cur.u8("fw_major"),
+        fw_minor=cur.u8("fw_minor"),
+        fw_build=cur.u16("fw_build"),
+    )
+
+
+# ---- §1.3 PROTOCOL_INFO ----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ProtocolInfo:
+    major: int
+    minor: int
+    patch: int
+    min_compatible_minor: int
+    max_payload: int
+    max_inflight: int
+    transport_bits: int
+    protocol_feature_bits: int
+    session_id: int
+    state_revision: int
+
+    def has(self, bit: int) -> bool:
+        return bool(self.protocol_feature_bits & bit)
+
+    @property
+    def is_v1(self) -> bool:
+        return self.major == 1
+
+
+def decode_protocol_info(payload: bytes) -> ProtocolInfo:
+    cur = _exact(payload, PROTOCOL_INFO_SIZE, "PROTOCOL_INFO")
+    return ProtocolInfo(
+        major=cur.u8("major"),
+        minor=cur.u8("minor"),
+        patch=cur.u8("patch"),
+        min_compatible_minor=cur.u8("min_compatible_minor"),
+        max_payload=cur.u16("max_payload"),
+        max_inflight=cur.u8("max_inflight"),
+        transport_bits=cur.u16("transport_bits"),
+        protocol_feature_bits=cur.u32("protocol_feature_bits"),
+        session_id=cur.u32("session_id"),
+        state_revision=cur.u32("state_revision"),
+    )
+
+
+# ---- §1.4 DEVICE_INFO ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DeviceInfo:
+    device_id: bytes
+    boot_id: int
+    device_class: int
+    max_sessions: int
+    active_sessions: int
+    flags: int
+    name: str = ""
+    fw_version: str = ""
+    model: str = ""
+    hw_version: str = ""
+    manufacturer: str = ""
+    serial_number: str = ""
+
+
+def decode_device_info(payload: bytes) -> DeviceInfo:
+    n = len(payload)
+    if n < DEVICE_INFO_FIXED:
+        raise ProtoDecodeError(f"DEVICE_INFO: need {DEVICE_INFO_FIXED} fixed bytes, got {n}")
+    cur = _Cur(payload, 0, n, "DEVICE_INFO")
+    device_id = cur.take(16, "device_id")
+    boot_id = cur.u32("boot_id")
+    device_class = cur.u8("device_class")
+    max_sessions = cur.u8("max_sessions")
+    active_sessions = cur.u8("active_sessions")
+    flags = cur.u8("flags")
+
+    name = fw_version = model = hw_version = manufacturer = serial_number = ""
+    for tag, value in _tlv_run(cur, "DEVICE_INFO"):
+        if tag == TLV_NAME:
+            name = _utf8(_need_len(value, 1, NAME_MAX, "DEVICE_INFO.NAME"), "DEVICE_INFO.NAME")
+        elif tag == TLV_FW_VERSION:
+            fw_version = _utf8(
+                _need_len(value, 1, VERSION_MAX, "DEVICE_INFO.FW_VERSION"),
+                "DEVICE_INFO.FW_VERSION",
+            )
+        elif tag == TLV_ENUM_ITEMS:  # 0x38 = MODEL in this message
+            model = _utf8(_need_len(value, 1, NAME_MAX, "DEVICE_INFO.MODEL"), "DEVICE_INFO.MODEL")
+        elif tag == TLV_GROUP:  # 0x39 = HW_VERSION
+            hw_version = _utf8(
+                _need_len(value, 1, VERSION_MAX, "DEVICE_INFO.HW_VERSION"),
+                "DEVICE_INFO.HW_VERSION",
+            )
+        elif tag == TLV_UNIT:  # 0x3A = MANUFACTURER
+            manufacturer = _utf8(
+                _need_len(value, 1, NAME_MAX, "DEVICE_INFO.MANUFACTURER"),
+                "DEVICE_INFO.MANUFACTURER",
+            )
+        elif tag == TLV_SERIAL_NUMBER:
+            serial_number = _utf8(
+                _need_len(value, 1, NAME_MAX, "DEVICE_INFO.SERIAL_NUMBER"),
+                "DEVICE_INFO.SERIAL_NUMBER",
+            )
+        # Any other tag: skipped (§31).
+
+    missing = [
+        label for label, got in (("NAME", name), ("FW_VERSION", fw_version)) if not got
+    ]
+    if missing:
+        raise ProtoDecodeError(f"DEVICE_INFO: mandatory TLV(s) missing: {', '.join(missing)}")
+
+    return DeviceInfo(
+        device_id=device_id,
+        boot_id=boot_id,
+        device_class=device_class,
+        max_sessions=max_sessions,
+        active_sessions=active_sessions,
+        flags=flags,
+        name=name,
+        fw_version=fw_version,
+        model=model,
+        hw_version=hw_version,
+        manufacturer=manufacturer,
+        serial_number=serial_number,
+    )
+
+
+# ---- §6 DSP_CAPS -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Caps:
+    dsp_proto_version: int
+    layout_fp: int
+    param_count: int
+    slot_count: int
+    feature_bits: int
+    max_rate_hz: int
+    slot_bits_mask: int
+    name: str
+    core_version: str
+    fw_version: str
+
+    def has(self, bit: int) -> bool:
+        """§6.1: the host looks at bits, never at the version number."""
+        return bool(self.feature_bits & bit)
+
+    @property
+    def is_v1(self) -> bool:
+        return self.dsp_proto_version == DSP_PROTO_VERSION_V1
+
+
+def decode_caps(payload: bytes) -> Caps:
+    n = len(payload)
+    if n < CAPS_FIXED:
+        raise ProtoDecodeError(f"CAPS: fixed part is {CAPS_FIXED} bytes, got {n}")
+    cur = _Cur(payload, 0, n, "CAPS")
+    version = cur.u8("dsp_proto_version")
+    layout_fp = cur.u32("layout_fp")
+    param_count = cur.u16("param_count")
+    slot_count = cur.u16("slot_count")
+    feature_bits = cur.u32("feature_bits")
+    max_rate_hz = cur.u32("max_rate_hz")
+    slot_bits_mask = cur.u8("slot_bits_mask")
+
+    name = core_version = fw_version = ""
+    for tag, value in _tlv_run(cur, "CAPS"):
+        if tag == TLV_NAME:
+            name = _utf8(_need_len(value, 1, NAME_MAX, "CAPS.NAME"), "CAPS.NAME")
+        elif tag == TLV_CORE_VERSION:
+            core_version = _utf8(
+                _need_len(value, 1, VERSION_MAX, "CAPS.CORE_VERSION"), "CAPS.CORE_VERSION"
+            )
+        elif tag == TLV_FW_VERSION:
+            fw_version = _utf8(
+                _need_len(value, 1, VERSION_MAX, "CAPS.FW_VERSION"), "CAPS.FW_VERSION"
+            )
+
+    # §6: all three are mandatory in every CAPS. Empty or over-long is a
+    # firmware defect that the host must treat as a damaged frame.
+    missing = [
+        label
+        for label, got in (
+            ("NAME", name),
+            ("CORE_VERSION", core_version),
+            ("FW_VERSION", fw_version),
+        )
+        if not got
+    ]
+    if missing:
+        raise ProtoDecodeError(f"CAPS: mandatory TLV(s) missing: {', '.join(missing)}")
+
+    return Caps(
+        dsp_proto_version=version,
+        layout_fp=layout_fp,
+        param_count=param_count,
+        slot_count=slot_count,
+        feature_bits=feature_bits,
+        max_rate_hz=max_rate_hz,
+        slot_bits_mask=slot_bits_mask,
+        name=name,
+        core_version=core_version,
+        fw_version=fw_version,
+    )
+
+
+# ---- §7 BLOCK_DESC ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SlotRecord:
+    slot: int
+    flags: int
+    name: str
+    type_id: str
+    extra_tlvs: Tuple[Tuple[int, bytes], ...] = ()
+
+    @property
+    def is_block(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_IS_BLOCK)
+
+    @property
+    def is_present(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_PRESENT)
+
+    @property
+    def is_enabled(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_ENABLED)
+
+    @property
+    def can_disable(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_CAN_DISABLE)
+
+    @property
+    def auto_off(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_AUTO_OFF)
+
+    @property
+    def persisted(self) -> bool:
+        return bool(self.flags & SLOT_FLAG_PERSISTED)
+
+    @property
+    def is_running(self) -> bool:
+        """§7: a block runs when ENABLED = 1 and AUTO_OFF = 0."""
+        return self.is_enabled and not self.auto_off
+
+
+@dataclass(frozen=True)
+class BlockDescFrame:
+    first_index: int
+    count: int
+    slots_left: int
+    layout_fp: int
+    state_revision: int
+    records: Tuple[SlotRecord, ...]
+
+
+def decode_block_desc(payload: bytes) -> BlockDescFrame:
+    n = len(payload)
+    if n < BLOCK_DESC_HEADER:
+        raise ProtoDecodeError(f"BLOCK_DESC: header is {BLOCK_DESC_HEADER} bytes, got {n}")
+    cur = _Cur(payload, 0, n, "BLOCK_DESC")
+    first_index = cur.u16("first_index")
+    count = cur.u16("count")
+    slots_left = cur.u16("slots_left")
+    layout_fp = cur.u32("layout_fp")
+    state_revision = cur.u32("state_revision")
+
+    records: List[SlotRecord] = []
+    for i in range(count):
+        where = f"BLOCK_DESC.record[{i}]"
+        slot = cur.u16(f"{where}.slot")
+        flags = cur.u8(f"{where}.flags")
+        if flags & SLOT_FLAGS_RESERVED:
+            raise ProtoDecodeError(f"{where}: reserved flag bits set (0x{flags:02X})")
+        name_len = cur.u8(f"{where}.name_len")
+        if not 1 <= name_len <= SLOT_NAME_MAX:
+            raise ProtoDecodeError(f"{where}: name_len {name_len} outside 1..{SLOT_NAME_MAX}")
+        name = cur.text(name_len, f"{where}.name")
+        type_len = cur.u8(f"{where}.type_len")
+        if not 1 <= type_len <= TYPE_ID_MAX:
+            raise ProtoDecodeError(f"{where}: type_len {type_len} outside 1..{TYPE_ID_MAX}")
+        type_id = cur.text(type_len, f"{where}.type_id")
+        tlv_len = cur.u8(f"{where}.tlv_len")
+        raw = cur.take(tlv_len, f"{where}.tlv")
+        extra = _tlv_run(_Cur(raw, 0, len(raw), f"{where}.tlv"), f"{where}.tlv")
+        records.append(
+            SlotRecord(slot=slot, flags=flags, name=name, type_id=type_id,
+                       extra_tlvs=tuple(extra))
+        )
+    # §31: anything after the last record is a later-minor extension; `count`
+    # already told us where the records end, so it is skipped, not parsed.
+
+    return BlockDescFrame(
+        first_index=first_index,
+        count=count,
+        slots_left=slots_left,
+        layout_fp=layout_fp,
+        state_revision=state_revision,
+        records=tuple(records),
+    )
+
+
+# ---- §19 METER_DESC --------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MeterRecord:
+    index: int
+    slot: int
+    kind: int
+    value_type: int
+    min: float
+    max: float
+    meter_id: str
+    unit: str = ""
+    extra_tlvs: Tuple[Tuple[int, bytes], ...] = ()
+
+    @property
+    def kind_known(self) -> int:
+        """§19: an unknown kind is read as "common" (0)."""
+        if METER_KIND_COMMON <= self.kind <= METER_KIND_FLAG:
+            return self.kind
+        return METER_KIND_COMMON
+
+    @property
+    def value_size(self) -> int:
+        return 4  # §19: f32 and u32 are both 4 bytes
+
+
+@dataclass(frozen=True)
+class MeterDescFrame:
+    first_index: int
+    count: int
+    meters_left: int
+    meters_fp: int
+    records: Tuple[MeterRecord, ...]
+
+
+def decode_meter_desc(payload: bytes) -> MeterDescFrame:
+    n = len(payload)
+    if n < METER_DESC_HEADER:
+        raise ProtoDecodeError(f"METER_DESC: header is {METER_DESC_HEADER} bytes, got {n}")
+    cur = _Cur(payload, 0, n, "METER_DESC")
+    first_index = cur.u16("first_index")
+    count = cur.u16("count")
+    meters_left = cur.u16("meters_left")
+    meters_fp = cur.u32("meters_fp")
+
+    records: List[MeterRecord] = []
+    for i in range(count):
+        where = f"METER_DESC.record[{i}]"
+        index = cur.u16(f"{where}.index")
+        slot = cur.u16(f"{where}.slot")
+        kind = cur.u8(f"{where}.kind")
+        value_type = cur.u8(f"{where}.value_type")
+        if value_type not in (METER_VALUE_F32, METER_VALUE_U32):
+            raise ProtoDecodeError(f"{where}: value_type {value_type} is not 0 or 1")
+        rmin = cur.f32(f"{where}.min")
+        rmax = cur.f32(f"{where}.max")
+        id_len = cur.u8(f"{where}.id_len")
+        if not 1 <= id_len <= METER_ID_MAX:
+            raise ProtoDecodeError(f"{where}: id_len {id_len} outside 1..{METER_ID_MAX}")
+        meter_id = cur.text(id_len, f"{where}.id")
+        unit_len = cur.u8(f"{where}.unit_len")
+        if unit_len > METER_UNIT_MAX:
+            raise ProtoDecodeError(f"{where}: unit_len {unit_len} above {METER_UNIT_MAX}")
+        unit = cur.text(unit_len, f"{where}.unit")
+        tlv_len = cur.u8(f"{where}.tlv_len")
+        raw = cur.take(tlv_len, f"{where}.tlv")
+        extra = _tlv_run(_Cur(raw, 0, len(raw), f"{where}.tlv"), f"{where}.tlv")
+        records.append(
+            MeterRecord(
+                index=index,
+                slot=slot,
+                kind=kind,
+                value_type=value_type,
+                min=rmin,
+                max=rmax,
+                meter_id=meter_id,
+                unit=unit,
+                extra_tlvs=tuple(extra),
+            )
+        )
+
+    return MeterDescFrame(
+        first_index=first_index,
+        count=count,
+        meters_left=meters_left,
+        meters_fp=meters_fp,
+        records=tuple(records),
+    )
+
+
+# ---- §8 DSP_DESC -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ParamDesc:
+    index: int
+    slot: int
+    type: int
+    scale: int
+    flags: int
+    value_size: int
+    min: float
+    max: float
+    default: float
+    step: float
+    smooth_ms: float
+    param_id: str
+    label: str = ""
+    enum_items: Tuple[str, ...] = ()
+    group: str = ""
+    unit: str = ""
+    ui_widget: Optional[int] = None
+    ui_flags: int = 0
+    precision: Optional[int] = None
+
+    @property
+    def type_name(self) -> str:
+        return PARAM_TYPE_NAMES.get(self.type, f"?{self.type}")
+
+    @property
+    def is_advanced(self) -> bool:
+        return bool(self.flags & PARAM_FLAG_ADVANCED)
+
+    @property
+    def is_read_only(self) -> bool:
+        return bool(self.flags & PARAM_FLAG_READ_ONLY)
+
+    @property
+    def requires_restart(self) -> bool:
+        return bool(self.flags & PARAM_FLAG_REQUIRES_RESTART)
+
+    @property
+    def is_hidden(self) -> bool:
+        return bool(self.flags & PARAM_FLAG_HIDDEN)
+
+    @property
+    def is_volatile(self) -> bool:
+        return bool(self.flags & PARAM_FLAG_VOLATILE)
+
+    @property
+    def is_auto_capable(self) -> bool:
+        return bool(self.flags & PARAM_FLAG_AUTO_CAPABLE)
+
+
+@dataclass(frozen=True)
+class DescFrame:
+    first_index: int
+    count: int
+    params_left: int
+    layout_fp: int
+    records: Tuple[ParamDesc, ...]
+    name: str = ""
+    core_version: str = ""
+    fw_version: str = ""
+
+
+def _parse_enum_items(value: bytes, where: str) -> Tuple[str, ...]:
+    """``u8 n`` then ``n × (u8 len + UTF-8)``; n <= 16, value <= 128 bytes (§8)."""
+    n = len(value)
+    if n < 1:
+        raise ProtoDecodeError(f"{where}: empty value, needs a count byte")
+    if n > ENUM_ITEMS_MAX_BYTES:
+        raise ProtoDecodeError(f"{where}: {n} value bytes, limit is {ENUM_ITEMS_MAX_BYTES}")
+    cur = _Cur(value, 0, n, where)
+    count = cur.u8("n")
+    if count > ENUM_ITEMS_MAX:
+        raise ProtoDecodeError(f"{where}: {count} items, limit is {ENUM_ITEMS_MAX}")
+    items: List[str] = []
+    for i in range(count):
+        ln = cur.u8(f"item[{i}].len")
+        items.append(cur.text(ln, f"item[{i}]"))
+    if cur.left:
+        raise ProtoDecodeError(f"{where}: {cur.left} bytes after {count} items")
+    return tuple(items)
+
+
+def _decode_desc_record(cur: _Cur, where: str) -> ParamDesc:
+    index = cur.u16(f"{where}.index")
+    slot = cur.u16(f"{where}.slot")
+    ptype = cur.u8(f"{where}.type")
+    scale = cur.u8(f"{where}.scale")
+    flags = cur.u8(f"{where}.flags")
+    value_size = cur.u8(f"{where}.value_size")
+    if ptype not in PARAM_TYPE_NAMES:
+        raise ProtoDecodeError(f"{where}: type {ptype} is not 0..3")
+    if scale not in (PARAM_SCALE_LIN, PARAM_SCALE_LOG):
+        raise ProtoDecodeError(f"{where}: scale {scale} is not 0 or 1")
+    if value_size != 4:
+        raise ProtoDecodeError(f"{where}: value_size {value_size}, only 4 (f32) is defined")
+    if flags & PARAM_FLAGS_RESERVED:
+        raise ProtoDecodeError(f"{where}: reserved flag bits set (0x{flags:02X})")
+
+    pmin = cur.f32(f"{where}.min")
+    pmax = cur.f32(f"{where}.max")
+    pdef = cur.f32(f"{where}.def")
+    step = cur.f32(f"{where}.step")
+    smooth_ms = cur.f32(f"{where}.smooth_ms")
+
+    id_len = cur.u8(f"{where}.id_len")
+    if not 1 <= id_len <= PARAM_ID_MAX:
+        raise ProtoDecodeError(f"{where}: id_len {id_len} outside 1..{PARAM_ID_MAX}")
+    param_id = cur.text(id_len, f"{where}.id")
+
+    tlv_len = cur.u8(f"{where}.tlv_len")
+    raw = cur.take(tlv_len, f"{where}.tlv")
+
+    label = group = unit = ""
+    enum_items: Tuple[str, ...] = ()
+    ui_widget: Optional[int] = None
+    ui_flags = 0
+    precision: Optional[int] = None
+
+    for tag, value in _tlv_run(_Cur(raw, 0, len(raw), f"{where}.tlv"), f"{where}.tlv"):
+        if tag == TLV_LABEL:
+            _need_len(value, 1, LABEL_MAX, f"{where}.LABEL")
+            label = _utf8(value, f"{where}.LABEL")
+        elif tag == TLV_ENUM_ITEMS:
+            enum_items = _parse_enum_items(value, f"{where}.ENUM_ITEMS")
+        elif tag == TLV_GROUP:
+            _need_len(value, 1, GROUP_MAX, f"{where}.GROUP")
+            group = _utf8(value, f"{where}.GROUP")
+        elif tag == TLV_UNIT:
+            _need_len(value, 1, UNIT_MAX, f"{where}.UNIT")
+            unit = _utf8(value, f"{where}.UNIT")
+        elif tag == TLV_UI_HINT:
+            if len(value) != UI_HINT_SIZE:
+                raise ProtoDecodeError(
+                    f"{where}.UI_HINT: {len(value)} bytes, expected {UI_HINT_SIZE}"
+                )
+            widget = value[0]
+            if widget > UI_WIDGET_MAX:
+                raise ProtoDecodeError(f"{where}.UI_HINT: widget {widget} above {UI_WIDGET_MAX}")
+            ui_widget = widget
+            ui_flags = value[1]
+        elif tag == TLV_PRECISION:
+            if len(value) != 1:
+                raise ProtoDecodeError(f"{where}.PRECISION: {len(value)} bytes, expected 1")
+            if value[0] > PRECISION_MAX:
+                raise ProtoDecodeError(
+                    f"{where}.PRECISION: {value[0]} decimals above {PRECISION_MAX}"
+                )
+            precision = value[0]
+        # Any other tag: skipped (§31).
+
+    # §8: ENUM_ITEMS is mandatory for ENUM ("обязателен для ENUM"). A non-ENUM
+    # record carrying it is contradictory; the strict reading rejects it, as the
+    # v0.1 codec did — see the report.
+    if ptype == PARAM_TYPE_ENUM and not enum_items:
+        raise ProtoDecodeError(f"{where}: record {param_id!r} is ENUM without ENUM_ITEMS")
+    if ptype != PARAM_TYPE_ENUM and enum_items:
+        raise ProtoDecodeError(
+            f"{where}: record {param_id!r} is {PARAM_TYPE_NAMES[ptype]} but carries ENUM_ITEMS"
+        )
+
+    return ParamDesc(
+        index=index,
+        slot=slot,
+        type=ptype,
+        scale=scale,
+        flags=flags,
+        value_size=value_size,
+        min=pmin,
+        max=pmax,
+        default=pdef,
+        step=step,
+        smooth_ms=smooth_ms,
+        param_id=param_id,
+        label=label,
+        enum_items=enum_items,
+        group=group,
+        unit=unit,
+        ui_widget=ui_widget,
+        ui_flags=ui_flags,
+        precision=precision,
+    )
+
+
+def decode_desc(payload: bytes) -> DescFrame:
+    n = len(payload)
+    if n < DESC_HEADER:
+        raise ProtoDecodeError(f"DESC: header is {DESC_HEADER} bytes, got {n}")
+    cur = _Cur(payload, 0, n, "DESC")
+    first_index = cur.u16("first_index")
+    count = cur.u16("count")
+    params_left = cur.u16("params_left")
+    layout_fp = cur.u32("layout_fp")
+
+    # Every record carries `tlv_len`, so a record is self-delimiting: `count`
+    # and the record lengths decide the boundaries, with no search needed.
+    records = [_decode_desc_record(cur, f"DESC.record[{i}]") for i in range(count)]
+
+    name = core_version = fw_version = ""
+    if first_index == 0:
+        # §8: on the first page the three identity TLVs of §6 follow the
+        # records. They are mandatory, so a cut frame cannot pass as complete.
+        for tag, value in _tlv_run(cur, "DESC.identity"):
+            if tag == TLV_NAME:
+                name = _utf8(_need_len(value, 1, NAME_MAX, "DESC.NAME"), "DESC.NAME")
+            elif tag == TLV_CORE_VERSION:
+                core_version = _utf8(
+                    _need_len(value, 1, VERSION_MAX, "DESC.CORE_VERSION"), "DESC.CORE_VERSION"
+                )
+            elif tag == TLV_FW_VERSION:
+                fw_version = _utf8(
+                    _need_len(value, 1, VERSION_MAX, "DESC.FW_VERSION"), "DESC.FW_VERSION"
+                )
+        missing = [
+            label
+            for label, got in (
+                ("NAME", name),
+                ("CORE_VERSION", core_version),
+                ("FW_VERSION", fw_version),
+            )
+            if not got
+        ]
+        if missing:
+            raise ProtoDecodeError(
+                f"DESC: first page without mandatory TLV(s): {', '.join(missing)}"
+            )
+    # §31: a response may be longer than this document says, and `count` plus the
+    # record lengths already bound this page, so anything after the last record
+    # on a later page is skipped rather than parsed. Requiring a well-formed TLV
+    # run there would reject a frame §31 tells the host to accept. The identity
+    # block is documented for first_index = 0 only, so it means nothing here.
+
+    return DescFrame(
+        first_index=first_index,
+        count=count,
+        params_left=params_left,
+        layout_fp=layout_fp,
+        records=tuple(records),
+        name=name,
+        core_version=core_version,
+        fw_version=fw_version,
+    )
+
+
+# ---- §9 DSP_STATE ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StateFrame:
+    first_index: int
+    count: int
+    params_left: int
+    layout_fp: int
+    state_revision: int
+    values: Tuple[float, ...]
+
+
+def decode_state(payload: bytes) -> StateFrame:
+    n = len(payload)
+    if n < STATE_HEADER:
+        raise ProtoDecodeError(f"STATE: header is {STATE_HEADER} bytes, got {n}")
+    cur = _Cur(payload, 0, n, "STATE")
+    first_index = cur.u16("first_index")
+    count = cur.u16("count")
+    params_left = cur.u16("params_left")
+    layout_fp = cur.u32("layout_fp")
+    state_revision = cur.u32("state_revision")
+
+    # §9: at most 126 values per frame; 127 would not fit 520 bytes.
+    if count > STATE_MAX_VALUES:
+        raise ProtoDecodeError(f"STATE: count {count} above {STATE_MAX_VALUES} per frame")
+    values = tuple(cur.f32(f"value[{i}]") for i in range(count))
+    # §31: extra bytes after the values are a later-minor extension; `count`
+    # bounds the values, so they are skipped.
+
+    return StateFrame(
+        first_index=first_index,
+        count=count,
+        params_left=params_left,
+        layout_fp=layout_fp,
+        state_revision=state_revision,
+        values=values,
+    )
+
+
+# ---- §15 ACK ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AckFrame:
+    seq: int
+    result: AckResult
+    result_code: int
+    actual_rate_hz: Optional[int] = None
+
+    @property
+    def ok(self) -> bool:
+        return self.result is AckResult.OK
+
+
+def decode_ack(payload: bytes) -> AckFrame:
+    n = len(payload)
+    if n < 2:
+        raise ProtoDecodeError(f"ACK: need seq and result, got {n} bytes")
+    cur = _Cur(payload, 0, n, "ACK")
+    seq = cur.u8("seq")
+    code = cur.u8("result")
+    # §15: an unknown result code is read as FAILED; the raw code is kept so a
+    # caller can still log what the module actually sent.
+    result = AckResult(code) if code in AckResult._value2member_map_ else AckResult.FAILED
+
+    actual_rate_hz: Optional[int] = None
+    for tag, value in _tlv_run(cur, "ACK"):
+        if tag == TLV_ACTUAL_RATE_HZ:
+            if len(value) != 1:
+                raise ProtoDecodeError(
+                    f"ACK.ACTUAL_RATE_HZ: {len(value)} bytes, expected 1"
+                )
+            actual_rate_hz = value[0]
+    return AckFrame(seq=seq, result=result, result_code=code, actual_rate_hz=actual_rate_hz)
+
+
+# ---- §23 LOG ---------------------------------------------------------------
+
+LOG_LEVEL_ERROR = 1
+LOG_LEVEL_WARN = 2
+LOG_LEVEL_NAMES = {LOG_LEVEL_ERROR: "ERROR", LOG_LEVEL_WARN: "WARN"}
+
+
+@dataclass(frozen=True)
+class LogFrame:
+    level: int
+    text: str
+
+    @property
+    def level_name(self) -> str:
+        return LOG_LEVEL_NAMES[self.level]
+
+
+def decode_log(payload: bytes) -> LogFrame:
+    n = len(payload)
+    if n < 1:
+        raise ProtoDecodeError("LOG: empty payload, needs a level byte")
+    cur = _Cur(payload, 0, n, "LOG")
+    level = cur.u8("level")
+    # §23 defines exactly two levels. Anything else is not something this host
+    # can display honestly, so it is rejected rather than guessed — see report.
+    if level not in LOG_LEVEL_NAMES:
+        raise ProtoDecodeError(f"LOG: level {level} is not 1 (ERROR) or 2 (WARN)")
+
+    text: Optional[str] = None
+    for tag, value in _tlv_run(cur, "LOG"):
+        if tag == TLV_TEXT:  # 0x20 only; 0x31 is not a v1.0 text tag (§23, §24)
+            text = _utf8(value, "LOG.TEXT")
+        # Anything else, including 0x31, is skipped as an unknown tag (§31).
+    if text is None:
+        raise ProtoDecodeError("LOG: mandatory TLV 0x20 TEXT missing")
+    return LogFrame(level=level, text=text)
+
+
+# ---- §23 EVENT -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EventFrame:
+    code: int
+    raw_tlvs: Tuple[Tuple[int, bytes], ...] = ()
+    rate_hz: Optional[int] = None
+    slot_bits: Optional[int] = None
+    state_revision: Optional[int] = None
+    resync_reason: Optional[int] = None
+
+    @property
+    def name(self) -> str:
+        return EVENT_NAMES.get(self.code, f"0x{self.code:02X}")
+
+    @property
+    def is_known(self) -> bool:
+        return self.code in EVENT_NAMES
+
+    @property
+    def resync_reason_name(self) -> Optional[str]:
+        if self.resync_reason is None:
+            return None
+        return RESYNC_REASON_NAMES.get(self.resync_reason, str(self.resync_reason))
+
+
+def decode_event(payload: bytes) -> EventFrame:
+    n = len(payload)
+    if n < 1:
+        raise ProtoDecodeError("EVENT: empty payload, needs a code byte")
+    cur = _Cur(payload, 0, n, "EVENT")
+    code = cur.u8("code")
+    tlvs = _tlv_run(cur, "EVENT")
+
+    rate_hz: Optional[int] = None
+    slot_bits: Optional[int] = None
+    state_revision: Optional[int] = None
+    reason: Optional[int] = None
+
+    if code == EVT_FORMAT_CHANGED:
+        for tag, value in tlvs:
+            if tag == TLV_RATE_HZ:
+                if len(value) != 4:
+                    raise ProtoDecodeError(f"EVENT.FORMAT_CHANGED.RATE_HZ: {len(value)} of 4")
+                rate_hz = int.from_bytes(value, "little")
+            elif tag == TLV_SLOT_BITS:
+                if len(value) != 1:
+                    raise ProtoDecodeError(f"EVENT.FORMAT_CHANGED.SLOT_BITS: {len(value)} of 1")
+                slot_bits = value[0]
+    elif code == EVT_STATE_RESYNC:
+        for tag, value in tlvs:
+            if tag == TLV_NAME:  # 0x34 = state_revision inside STATE_RESYNC (§3.3)
+                if len(value) != 4:
+                    raise ProtoDecodeError(f"EVENT.STATE_RESYNC.REVISION: {len(value)} of 4")
+                state_revision = int.from_bytes(value, "little")
+            elif tag == TLV_CORE_VERSION:  # 0x35 = cause inside STATE_RESYNC (§3.3)
+                if len(value) != 1:
+                    raise ProtoDecodeError(f"EVENT.STATE_RESYNC.REASON: {len(value)} of 1")
+                if value[0] not in RESYNC_REASON_NAMES:
+                    raise ProtoDecodeError(f"EVENT.STATE_RESYNC: reason {value[0]} not 1..3")
+                reason = value[0]
+
+    # An unknown code is not malformed: new events may appear in a later minor
+    # version (§31) and §23 makes the TLV set per-code. It is kept with its raw
+    # TLVs so the caller can log it.
+    return EventFrame(
+        code=code,
+        raw_tlvs=tuple(tlvs),
+        rate_hz=rate_hz,
+        slot_bits=slot_bits,
+        state_revision=state_revision,
+        resync_reason=reason,
+    )
+
+
+# ---- Fingerprints (§13, §19) ----------------------------------------------
+
+
+def fnv1a32(data: bytes) -> int:
+    """FNV-1a 32 bit: offset basis 0x811C9DC5, prime 0x01000193."""
+    h = 0x811C9DC5
+    for byte in data:
+        h = ((h ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def is_service_param(param_id: str) -> bool:
+    """§13: a service param has the part after the first dot starting with ``_``.
+
+    Such params are absent from DESC, STATE, ``param_count`` and both
+    fingerprints.
+    """
+    _, dot, rest = param_id.partition(".")
+    return bool(dot) and rest.startswith("_")
+
+
+def layout_fingerprint(chain: Sequence[Tuple[str, Sequence[str]]]) -> int:
+    """``layout_fp`` of §13 over ``[(slot_name, [full_param_id, ...]), ...]``.
+
+    For each slot in chain order (``out`` last) the slot name and ``0x00``,
+    then each of its params' **full** ids and ``0x00``. Service params are
+    skipped. Reference: ``mono(mode), tone(ls_gain, hs_gain), out(norm_on)`` is
+    0x0095B3D4 over 62 bytes; an empty chain is 0x811C9DC5.
+    """
+    stream = bytearray()
+    for slot_name, param_ids in chain:
+        stream += slot_name.encode("utf-8") + b"\x00"
+        for param_id in param_ids:
+            if is_service_param(param_id):
+                continue
+            stream += param_id.encode("utf-8") + b"\x00"
+    return fnv1a32(bytes(stream))
+
+
+def meters_fingerprint(meter_ids: Sequence[str]) -> int:
+    """``meters_fp`` of §19: every meter id in index order, each with ``0x00``."""
+    stream = bytearray()
+    for meter_id in meter_ids:
+        stream += meter_id.encode("utf-8") + b"\x00"
+    return fnv1a32(bytes(stream))
+
+
+# ---- GET requests (§1, §6-§9, §19) ----------------------------------------
+
+
+def _u16(value: int, what: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{what} must be an int, got {type(value).__name__}")
+    if not 0 <= value <= 0xFFFF:
+        raise ValueError(f"{what} out of u16 range: {value}")
+    return value
+
+
+def _paged(first_index: int, max_count: int) -> bytes:
+    """§7/§8/§9/§19: ``u16 first_index | u16 max_count`` (0 = as many as fit)."""
+    return struct.pack("<HH", _u16(first_index, "first_index"), _u16(max_count, "max_count"))
+
+
+def encode_ping() -> bytes:
+    """§1.2: PING has an empty payload."""
+    return b""
+
+
+def encode_get_protocol_info() -> bytes:
+    """§1.3: the request is empty."""
+    return b""
+
+
+def encode_get_device_info() -> bytes:
+    """§1.4: the request is empty."""
+    return b""
+
+
+def encode_get_caps() -> bytes:
+    """§6: ``DSP_GET_CAPS`` 0x40 is empty."""
+    return b""
+
+
+def encode_get_block_desc(first_index: int = 0, max_count: int = 0) -> bytes:
+    """§7: ``GET_BLOCK_DESC`` 0x4F."""
+    return _paged(first_index, max_count)
+
+
+def encode_get_meter_desc(first_index: int = 0, max_count: int = 0) -> bytes:
+    """§19: ``GET_METER_DESC`` 0x5C."""
+    return _paged(first_index, max_count)
+
+
+def encode_get_desc(first_index: int = 0, max_count: int = 0) -> bytes:
+    """§8: ``DSP_GET_DESC`` 0x41."""
+    return _paged(first_index, max_count)
+
+
+def encode_get_state(first_index: int = 0, max_count: int = 0) -> bytes:
+    """§9: ``DSP_GET_STATE`` 0x42, same shape as GET_DESC (note: 14-byte header)."""
+    return _paged(first_index, max_count)
+
+
+# ---- Convenience -----------------------------------------------------------
+
+
+def tlv_map(tlvs: Sequence[Tuple[int, bytes]]) -> Dict[int, bytes]:
+    """Tag -> value for a TLV run; the last occurrence wins (as in :mod:`codec`)."""
+    return {tag: value for tag, value in tlvs}
