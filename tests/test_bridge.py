@@ -85,6 +85,64 @@ class TestV01ModelOnTheBridge(unittest.TestCase):
         self.assertIsNone(b._model)
 
 
+class TestV1LinkOnTheBridge(unittest.TestCase):
+    """The §1.1 handshake reaches the bridge as a JSON-safe summary."""
+
+    def _bridge(self, v1_handshake: bool):
+        clock = FakeClock()
+        b = PultBridge(
+            demo=True,
+            v1_handshake=v1_handshake,
+            clock=clock,
+            settings_path=temp_settings_path("link"),
+        )
+        b.start()
+        return b
+
+    def test_link_summary_lands_in_state_and_is_json_safe(self):
+        import json
+
+        b = self._bridge(True)
+        try:
+            self.assertTrue(wait_until(
+                lambda: b.get_state()["link"] is not None, timeout_s=5.0
+            ))
+            st = b.get_state()
+            json.dumps(st)
+            link = st["link"]
+            self.assertEqual(link["proto"], "1.0.0")
+            self.assertEqual(link["name"], "SB16 (demo)")
+            self.assertEqual(link["model"], "SB16")
+            self.assertEqual(link["session_id"], 7)
+            self.assertTrue(link["can_write"])
+            self.assertFalse(link["implicit_session"])
+            self.assertEqual(link["role"], 2)
+            # The handshake runs before the model read (§1.1), and both arrive.
+            self.assertTrue(wait_until(
+                lambda: b.get_state()["model"] is not None, timeout_s=5.0
+            ))
+        finally:
+            b.close()
+
+    def test_link_is_off_by_default(self):
+        b = self._bridge(False)
+        try:
+            self.assertTrue(wait_until(
+                lambda: b.get_state()["model"] is not None, timeout_s=5.0
+            ))
+            self.assertIsNone(b.get_state()["link"])
+        finally:
+            b.close()
+
+    def test_close_drops_the_link(self):
+        b = self._bridge(True)
+        self.assertTrue(wait_until(
+            lambda: b.get_state()["link"] is not None, timeout_s=5.0
+        ))
+        b.close()
+        self.assertIsNone(b.get_state()["link"])
+
+
 class TestPultBridge(unittest.TestCase):
     def setUp(self) -> None:
         self.clock = FakeClock()

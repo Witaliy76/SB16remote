@@ -51,6 +51,10 @@ Demo (no hardware, in-process fake module — **does not** open a real COM port)
   `DSP_GET_CAPS` / `DESC` / `STATE` are unknown message types for it (`ACK UNSUPPORTED`,
   silence without `WANT_ACK`). Without this option the demo emulates **v0.1**:
   CAPS / DESC / STATE are answered per §3.2.1-3.2.4 from the table in `demo_chain.py`.
+- `--v1` (demo and live): run the DFE v1.0 handshake of §1.1 before reading the model —
+  `PING` → `PROTOCOL_INFO` → `DEVICE_INFO` → `SESSION_OPEN` (only if the module announces
+  the SESSION feature bit). Without it the transport starts straight at `CAPS`, exactly as
+  before. In the demo the fake module answers the handshake too when this is on.
 
 Live module (when available):
 
@@ -62,7 +66,9 @@ Port: "Auto (303A:1001)" or a manual selection; changing the port restarts the t
 The port is always opened with `dtr=False`, `rts=False` (D-094).
 
 The pult only **reads** the v0.1 parameter model (`DSP_GET_CAPS` → `DSP_DESC` pages →
-`DSP_STATE` pages); no write path exists in this stage of the UI.
+`DSP_STATE` pages); no write path exists in this stage of the UI. With `--v1` the read is
+preceded by the v1.0 handshake, and its result (device name, model, firmware, session id,
+granted role) is available in the bridge state as `link`.
 
 ## Module console (read-only)
 

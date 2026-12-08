@@ -56,6 +56,7 @@ class PultBridge:
         demo: bool = False,
         volume_on_subscribe: bool = False,
         demo_model_version: int = 1,
+        v1_handshake: bool = False,
         clock: Optional[Callable[[], float]] = None,
         transport_factory: Optional[Callable[..., tr.PultTransport]] = None,
         settings_path: Optional[Union[str, Path]] = None,
@@ -68,6 +69,9 @@ class PultBridge:
         # Demo only: 1 emulates the v0.1 model messages, 0 emulates today's v0
         # firmware (which does not answer them at all).
         self.demo_model_version = 1 if int(demo_model_version) >= 1 else 0
+        # §1.1 handshake. Off by default: it sends four extra requests that a
+        # module without PROTOCOL_INFO would only answer UNSUPPORTED.
+        self.v1_handshake = bool(v1_handshake)
         self._lock = threading.Lock()
         self._transport: Optional[tr.PultTransport] = None
         self._demo_module: Optional[FakeModule] = None
@@ -120,6 +124,7 @@ class PultBridge:
             on_error=self._on_error,
             on_volume_ack=self._on_volume_ack,
             on_model=self._on_model,
+            on_link=self._on_link if self.v1_handshake else None,
         )
 
     def _fresh_state(self) -> Dict[str, Any]:
@@ -144,6 +149,10 @@ class PultBridge:
             # js_api state dict. None = no complete v0.1 read this session.
             "model": None,
             "model_at": 0.0,
+            # DFE v1.0 handshake result (§1.1). None = no link agreed yet.
+            # A summary only: the dataclasses themselves never reach js_api.
+            "link": None,
+            "link_at": 0.0,
             "logs": [],
             "stats": {},
             "errors": [],
@@ -221,6 +230,7 @@ class PultBridge:
                 FakeModule(
                     volume_on_subscribe=self.volume_on_subscribe,
                     model_version=self.demo_model_version,
+                    v1_handshake=self.v1_handshake,
                 )
             )
             self._demo_module = mod
@@ -246,6 +256,10 @@ class PultBridge:
         self._state["meters_at"] = 0.0
         self._state["volume"] = None
         self._state["last_frame_at"] = 0.0
+        # §4.3: after a reconnect the whole of §1 repeats; the link summary of the
+        # old connection must not survive it.
+        self._state["link"] = None
+        self._state["link_at"] = 0.0
         # The model's numbering is valid for one session only (D-103).
         self._state["model"] = None
         self._state["model_at"] = 0.0
@@ -900,6 +914,43 @@ class PultBridge:
         with self._lock:
             self._note_frame()
             self._state["firmware"] = info.get("fw", "")
+
+    def _on_link(self, link) -> None:
+        """The DFE v1.0 handshake of §1.1 agreed a link.
+
+        §1.2: a PONG alone does not prove DFE — this is the point where the
+        module has answered PROTOCOL_INFO, so the pult can say what it talks to.
+        Only a summary is kept: the dataclasses stay out of the polled state.
+        """
+        session = link.session if link.session is not None else None
+        summary = {
+            "name": link.device.name,
+            "model": link.device.model,
+            "manufacturer": link.device.manufacturer,
+            "serial": link.device.serial_number,
+            "fw_version": link.device.fw_version,
+            "boot_id": int(link.device.boot_id),
+            "proto": f"{link.info.major}.{link.info.minor}.{link.info.patch}",
+            "max_payload": int(link.info.max_payload),
+            "max_inflight": int(link.info.max_inflight),
+            "session_id": int(link.session_id),
+            "implicit_session": bool(link.implicit_session),
+            "role": link.granted_role,
+            "can_write": bool(link.can_write),
+            "heartbeat_s": int(link.heartbeat_s),
+            "session_flags": 0 if session is None else int(session.session_flags),
+        }
+        with self._lock:
+            self._state["link"] = summary
+            self._state["link_at"] = self._clock()
+            self._append_log(
+                "LOG",
+                f"DFE v1.0: {summary['name']}"
+                + (f" / {summary['model']}" if summary["model"] else "")
+                + f", fw {summary['fw_version']}, сессия {summary['session_id']} "
+                + ("неявная" if summary["implicit_session"] else "явная")
+                + f", роль {session.role_name if session is not None else 'Controller'}",
+            )
 
     def _on_model(self, model) -> None:
         """A complete v0.1 model was read.
