@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import math
 import struct
+import zlib
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
@@ -72,6 +73,12 @@ __all__ = [
     "EqCurve",
     "MeterPair",
     "MetersFrame",
+    "PresetTransfer",
+    "PresetEntry",
+    "PresetListFrame",
+    "PresetDataFrame",
+    "PresetContentRecord",
+    "PresetContentFrame",
     "decode_pong",
     "decode_protocol_info",
     "decode_device_info",
@@ -112,6 +119,24 @@ __all__ = [
     "encode_subscribe",
     "encode_get_load",
     "encode_get_eq_curve",
+    "decode_session_info",
+    "encode_session_open",
+    "encode_session_close",
+    "encode_volume_owner_read",
+    "encode_volume_owner",
+    "decode_preset_transfer",
+    "decode_preset_list",
+    "decode_preset_data",
+    "decode_preset_content",
+    "encode_preset_begin",
+    "encode_preset_chunk",
+    "encode_preset_commit",
+    "encode_get_preset_list",
+    "encode_get_preset",
+    "encode_preset_apply",
+    "encode_preset_delete",
+    "encode_preset_content",
+    "preset_crc32",
     "fnv1a32",
     "layout_fingerprint",
     "meters_fingerprint",
@@ -126,6 +151,9 @@ MSG_GET_DESC = 0x41                      # DSP_GET_DESC
 MSG_GET_STATE = 0x42                     # DSP_GET_STATE
 MSG_SET_PARAM = 0x43                     # DSP_SET_PARAM (§10)
 MSG_SET_BLOCK = 0x44                     # SET_BLOCK (§11)
+MSG_PRESET_BEGIN = 0x45                  # start a preset transfer (§26)
+MSG_PRESET_CHUNK = 0x46                  # one piece of a preset (§26)
+MSG_PRESET_COMMIT = 0x47                 # commit a preset transfer (§26)
 MSG_VOLUME = 0x48                        # DSP_SET_VOLUME / read (§17)
 MSG_SUBSCRIBE = 0x49                     # DSP_SUBSCRIBE (§18)
 MSG_BYPASS = 0x4C                        # BYPASS (§16)
@@ -137,7 +165,11 @@ MSG_GET_DEVICE_INFO = 0x51
 MSG_GET_PROTOCOL_INFO = 0x52
 MSG_SESSION_OPEN = 0x53                  # SESSION_OPEN (§2.2)
 MSG_SESSION_CLOSE = 0x54                 # SESSION_CLOSE (§2.2)
+MSG_GET_PRESET_LIST = 0x55               # preset list request (§26)
+MSG_PRESET_APPLY = 0x56                  # apply a stored preset (§26)
+MSG_PRESET_DELETE = 0x57                 # delete a stored preset (§26)
 MSG_GET_METER_DESC = 0x5C
+MSG_GET_PRESET = 0x5D                    # read stored preset content (§26)
 
 MSG_EVENT = 0x89
 MSG_LOG = 0x8A
@@ -156,6 +188,9 @@ MSG_BLOCK_EVENT = 0xCD                   # (§11)
 MSG_DEVICE_INFO = 0xD0
 MSG_PROTOCOL_INFO = 0xD1
 MSG_SESSION_INFO = 0xD2                  # SESSION_INFO (§2.2)
+MSG_PRESET_LIST = 0xD3                   # preset list reply (§26)
+MSG_PRESET_TRANSFER = 0xD8               # BEGIN reply: transfer_id, max_chunk
+MSG_PRESET_DATA = 0xD9                   # stored preset content piece (§26)
 MSG_METER_DESC = 0xD7
 MSG_ACK = 0xFE
 
@@ -247,6 +282,12 @@ SESSION_INFO_SIZE = 12              # §2.2
 SESSION_CLIENT_ID = 16              # §2.2 SESSION_OPEN client_id
 SESSION_NAME_MAX = 31               # §2.2: name 1..31
 SESSION_VERSION_MAX = 23            # §2.2: version 1..23
+PRESET_ID_SIZE = 16                 # §26: preset_id is 16 bytes
+PRESET_NAME_MAX = 31                # §26: name 1..31
+PRESET_FORMAT_VERSION = 1           # §26: the only format this version accepts
+PRESET_MAX_CHUNK = 510              # §26: CHUNK len and max_chunk are 1..510
+PRESET_CONTENT_SLOT_NAME_MAX = 31   # §26 record type 1: slot name 1..31
+PRESET_CONTENT_ID_MAX = 63          # §26 record type 2/3: full id 1..63
 LOAD_SIZE = 11                      # §21: fixed part before the optional tail
 LOAD_HAS_SLOTS = 0x01               # §21: flags bit 0
 EQ_POINTS_MAX = 128                 # §22: 1..128 requested points
@@ -292,6 +333,7 @@ FEAT_SET_BLOCK = 1 << 7
 FEAT_BYPASS_RW = 1 << 8
 FEAT_LOAD = 1 << 10
 FEAT_BLOCK_EVENT = 1 << 14
+FEAT_PRESET_STORAGE = 1 << 15        # §6.1 bit 15, §26 device-side presets
 FEAT_METER_DESC = 1 << 23
 
 # ---- Protocol feature bits, PROTOCOL_INFO.protocol_feature_bits (§1.3) -----
@@ -2344,6 +2386,393 @@ def encode_volume_owner(owner: int) -> bytes:
     if not OWNER_SHARED <= owner <= OWNER_MAX:
         raise ValueError(f"owner must be {OWNER_SHARED}..{OWNER_MAX}, got {owner}")
     return bytes([owner])
+
+
+# ---- §26 presets -----------------------------------------------------------
+#
+# Device-side presets (CAPS bit 15). The wire format of this section is fixed by
+# the golden vectors of ``vectors/presets.json``, which is why every limit below
+# cites the vector that pins it as well as the section that states it.
+
+
+@dataclass(frozen=True)
+class PresetTransfer:
+    """``PRESET_BEGIN`` reply 0xD8: ``u32 transfer_id | u16 max_chunk``."""
+
+    transfer_id: int
+    max_chunk: int
+
+
+def decode_preset_transfer(payload: bytes) -> PresetTransfer:
+    """§26: ``max_chunk`` is 1..510; 0 or 511 is a damaged reply."""
+    cur = _fixed(payload, 6, "PRESET_TRANSFER")
+    transfer_id = cur.u32("transfer_id")
+    max_chunk = cur.u16("max_chunk")
+    if not 1 <= max_chunk <= PRESET_MAX_CHUNK:
+        raise ProtoDecodeError(
+            f"PRESET_TRANSFER.max_chunk: {max_chunk} outside 1..{PRESET_MAX_CHUNK}"
+        )
+    return PresetTransfer(transfer_id=transfer_id, max_chunk=max_chunk)
+
+
+@dataclass(frozen=True)
+class PresetEntry:
+    """One record of ``PRESET_LIST``: ``preset_id[16] | u8 name_len | name``."""
+
+    preset_id: bytes
+    name: str
+
+
+@dataclass(frozen=True)
+class PresetListFrame:
+    """``PRESET_LIST`` 0xD3, paged (§26)."""
+
+    first_index: int
+    count: int
+    left: int
+    max_size: int
+    max_presets: int
+    presets: Tuple[PresetEntry, ...]
+
+
+PRESET_LIST_HEADER = 12             # §26: first_index, count, left, max_size, max_presets
+
+
+def decode_preset_list(payload: bytes) -> PresetListFrame:
+    """§26: fewer records than ``count``, or an empty/over-long name, is damage."""
+    n = len(payload)
+    if n < PRESET_LIST_HEADER:
+        raise ProtoDecodeError(
+            f"PRESET_LIST: need {PRESET_LIST_HEADER} header bytes, got {n}"
+        )
+    # Not _fixed(): the records live after the header, so the cursor must span
+    # the whole payload rather than stop at the documented header size.
+    cur = _Cur(payload, 0, n, "PRESET_LIST")
+    first_index = cur.u16("first_index")
+    count = cur.u16("count")
+    left = cur.u16("left")
+    max_size = cur.u32("max_size")
+    max_presets = cur.u16("max_presets")
+
+    presets: List[PresetEntry] = []
+    for i in range(count):
+        if cur.left < PRESET_ID_SIZE + 1:
+            raise ProtoDecodeError(
+                f"PRESET_LIST: record {i} of {count} does not fit, {cur.left} bytes left"
+            )
+        preset_id = cur.take(PRESET_ID_SIZE, f"preset[{i}].preset_id")
+        name_len = cur.u8(f"preset[{i}].name_len")
+        name = _utf8(
+            _need_len(
+                cur.take(name_len, f"preset[{i}].name"),
+                1,
+                PRESET_NAME_MAX,
+                f"PRESET_LIST.preset[{i}].name",
+            ),
+            f"PRESET_LIST.preset[{i}].name",
+        )
+        presets.append(PresetEntry(preset_id=preset_id, name=name))
+
+    return PresetListFrame(
+        first_index=first_index,
+        count=count,
+        left=left,
+        max_size=max_size,
+        max_presets=max_presets,
+        presets=tuple(presets),
+    )
+
+
+@dataclass(frozen=True)
+class PresetDataFrame:
+    """``PRESET_DATA`` 0xD9: ``preset_id[16] | u32 total_size | u32 offset | data``.
+
+    ``data`` is everything up to the end of the message, so this one cannot be
+    extended at the tail in a later minor version (§26).
+    """
+
+    preset_id: bytes
+    total_size: int
+    offset: int
+    data: bytes
+
+    @property
+    def end_offset(self) -> int:
+        return self.offset + len(self.data)
+
+    @property
+    def is_complete(self) -> bool:
+        """True when this piece reaches ``total_size`` and the preset is whole."""
+        return self.offset == 0 and self.end_offset == self.total_size
+
+
+PRESET_DATA_HEADER = 24             # §26: preset_id[16] + total_size + offset
+
+
+def decode_preset_data(payload: bytes) -> PresetDataFrame:
+    """§26: ``offset + len(data)`` past ``total_size`` means a damaged message."""
+    cur = _fixed(payload, PRESET_DATA_HEADER, "PRESET_DATA")
+    preset_id = cur.take(PRESET_ID_SIZE, "preset_id")
+    total_size = cur.u32("total_size")
+    offset = cur.u32("offset")
+    data = bytes(payload[cur.pos :])
+
+    if offset + len(data) > total_size:
+        raise ProtoDecodeError(
+            f"PRESET_DATA: offset {offset} + {len(data)} bytes runs past total_size {total_size}"
+        )
+    return PresetDataFrame(
+        preset_id=preset_id, total_size=total_size, offset=offset, data=data
+    )
+
+
+#: Record types of preset content (§26).
+PRESET_REC_BLOCK = 1        # slot: u8 name_len | name | u8 enabled
+PRESET_REC_PARAM = 2        # parameter: u8 id_len | full id | f32 value
+PRESET_REC_CHECK = 3        # Coordinator check: u8 id_len | full id
+PRESET_REC_COORD = 4        # Coordinator switch: u8 on
+
+
+@dataclass(frozen=True)
+class PresetContentRecord:
+    """One record of preset content (§26). Unknown types are skipped, not kept."""
+
+    type: int
+    name: str = ""                  # slot name (type 1) or full id (types 2, 3)
+    on: Optional[int] = None        # type 1 ``enabled``, type 4 Coordinator switch
+    value: Optional[float] = None   # type 2
+
+
+@dataclass(frozen=True)
+class PresetContentFrame:
+    """Decoded preset content: records in file order (§26)."""
+
+    records: Tuple[PresetContentRecord, ...]
+
+    def blocks(self) -> Tuple[PresetContentRecord, ...]:
+        return tuple(r for r in self.records if r.type == PRESET_REC_BLOCK)
+
+    def params(self) -> Tuple[PresetContentRecord, ...]:
+        return tuple(r for r in self.records if r.type == PRESET_REC_PARAM)
+
+    def checks(self) -> Tuple[PresetContentRecord, ...]:
+        return tuple(r for r in self.records if r.type == PRESET_REC_CHECK)
+
+    def coord_switch(self) -> Optional[int]:
+        """§26: no type-4 record at all means "Coordinator off" on apply."""
+        for rec in reversed(self.records):
+            if rec.type == PRESET_REC_COORD:
+                return rec.on
+        return None
+
+
+def decode_preset_content(payload: bytes) -> PresetContentFrame:
+    """§26: ``records`` are ``u8 type | u16 len | data`` back to back.
+
+    Unknown types are skipped (§26 "неизвестные пропускаются"), but a *known*
+    type with a wrong length, a slot name outside 1..31, an id outside 1..63, an
+    ``enabled``/``on`` other than 0/1, or a NaN/Inf value makes the content
+    damaged: the module would refuse to store it.
+    """
+    n = len(payload)
+    cur = _Cur(payload, 0, n, "PRESET_CONTENT")
+    records: List[PresetContentRecord] = []
+
+    while cur.pos < cur.end:
+        if cur.left < 3:
+            raise ProtoDecodeError(
+                f"PRESET_CONTENT: record header truncated at {cur.pos}, {cur.left} left"
+            )
+        rec_type = cur.u8("record.type")
+        rec_len = cur.u16("record.len")
+        if cur.left < rec_len:
+            raise ProtoDecodeError(
+                f"PRESET_CONTENT: record {rec_type} of {rec_len} bytes runs past the "
+                f"end ({cur.left} left)"
+            )
+        body = cur.take(rec_len, f"record[{rec_type}].data")
+        where = f"PRESET_CONTENT.record[{rec_type}]"
+
+        if rec_type == PRESET_REC_BLOCK:
+            bcur = _Cur(body, 0, len(body), where)
+            name_len = bcur.u8("name_len")
+            name = _utf8(
+                _need_len(
+                    bcur.take(name_len, "name"),
+                    1,
+                    PRESET_CONTENT_SLOT_NAME_MAX,
+                    f"{where}.name",
+                ),
+                f"{where}.name",
+            )
+            enabled = _preset_bool(bcur.u8("enabled"), f"{where}.enabled")
+            if bcur.left:
+                raise ProtoDecodeError(f"{where}: {bcur.left} trailing bytes")
+            records.append(PresetContentRecord(type=rec_type, name=name, on=enabled))
+        elif rec_type in (PRESET_REC_PARAM, PRESET_REC_CHECK):
+            bcur = _Cur(body, 0, len(body), where)
+            id_len = bcur.u8("id_len")
+            param_id = _utf8(
+                _need_len(
+                    bcur.take(id_len, "id"), 1, PRESET_CONTENT_ID_MAX, f"{where}.id"
+                ),
+                f"{where}.id",
+            )
+            if rec_type == PRESET_REC_PARAM:
+                value = bcur.f32("value")
+                if not math.isfinite(value):
+                    raise ProtoDecodeError(f"{where}.value: {value!r} is not finite")
+                if bcur.left:
+                    raise ProtoDecodeError(f"{where}: {bcur.left} trailing bytes")
+                records.append(
+                    PresetContentRecord(type=rec_type, name=param_id, value=value)
+                )
+            else:
+                if bcur.left:
+                    raise ProtoDecodeError(f"{where}: {bcur.left} trailing bytes")
+                records.append(PresetContentRecord(type=rec_type, name=param_id))
+        elif rec_type == PRESET_REC_COORD:
+            bcur = _Cur(body, 0, len(body), where)
+            on = _preset_bool(bcur.u8("on"), f"{where}.on")
+            if bcur.left:
+                raise ProtoDecodeError(f"{where}: {bcur.left} trailing bytes")
+            records.append(PresetContentRecord(type=rec_type, on=on))
+        # Any other type: skipped (§26).
+
+    return PresetContentFrame(records=tuple(records))
+
+
+def _preset_bool(value: int, where: str) -> int:
+    """§26: ``enabled`` and ``on`` are 0 or 1; anything else is damage."""
+    if value not in (0, 1):
+        raise ProtoDecodeError(f"{where}: {value} is not 0 or 1")
+    return value
+
+
+def encode_preset_begin(
+    preset_id: bytes,
+    total_size: int,
+    crc32: int,
+    name: str,
+    format_version: int = PRESET_FORMAT_VERSION,
+) -> bytes:
+    """§26: ``preset_id[16] | u16 format_version | u32 total_size | u32 crc32 | u8 name_len | name``."""
+    if format_version != PRESET_FORMAT_VERSION:
+        raise ValueError(
+            f"format_version must be {PRESET_FORMAT_VERSION}, got {format_version}"
+        )
+    out = bytearray(_preset_id(preset_id))
+    out += struct.pack("<H", PRESET_FORMAT_VERSION)
+    out += struct.pack("<I", _u32(total_size, "total_size"))
+    out += struct.pack("<I", _u32(crc32, "crc32"))
+    raw_name = _session_text(name, "name", PRESET_NAME_MAX)
+    out.append(len(raw_name))
+    out += raw_name
+    return bytes(out)
+
+
+def encode_preset_chunk(transfer_id: int, offset: int, data: bytes) -> bytes:
+    """§26: ``u32 transfer_id | u32 offset | u16 len | data``, ``len`` 1..510."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise ValueError(f"data must be bytes, got {type(data).__name__}")
+    if not 1 <= len(data) <= PRESET_MAX_CHUNK:
+        raise ValueError(
+            f"chunk data is {len(data)} bytes, must be 1..{PRESET_MAX_CHUNK}"
+        )
+    out = bytearray()
+    out += struct.pack("<I", _u32(transfer_id, "transfer_id"))
+    out += struct.pack("<I", _u32(offset, "offset"))
+    out += struct.pack("<H", len(data))
+    out += bytes(data)
+    return bytes(out)
+
+
+def encode_preset_commit(transfer_id: int, crc32: int) -> bytes:
+    """§26: ``u32 transfer_id | u32 crc32``."""
+    return struct.pack(
+        "<II", _u32(transfer_id, "transfer_id"), _u32(crc32, "crc32")
+    )
+
+
+def encode_get_preset_list(first_index: int = 0, max_count: int = 0) -> bytes:
+    """§26: ``u16 first_index | u16 max_count`` (0 = as many as fit)."""
+    return _paged(first_index, max_count)
+
+
+def encode_get_preset(preset_id: bytes, offset: int = 0) -> bytes:
+    """§26: ``preset_id[16] | u32 offset``."""
+    return _preset_id(preset_id) + struct.pack("<I", _u32(offset, "offset"))
+
+
+def encode_preset_apply(
+    preset_id: bytes, expected_revision: Optional[int] = None
+) -> bytes:
+    """§26: ``preset_id[16] | TLV`` with the optional EXPECTED_REVISION guard."""
+    return _preset_id(preset_id) + _revision_tail(expected_revision)
+
+
+def encode_preset_delete(preset_id: bytes) -> bytes:
+    """§26: ``preset_id[16]`` and nothing else."""
+    return _preset_id(preset_id)
+
+
+def _preset_id(preset_id: bytes) -> bytes:
+    """§26: the identifier is exactly 16 bytes."""
+    if not isinstance(preset_id, (bytes, bytearray)):
+        raise ValueError(f"preset_id must be bytes, got {type(preset_id).__name__}")
+    if len(preset_id) != PRESET_ID_SIZE:
+        raise ValueError(
+            f"preset_id is {len(preset_id)} bytes, must be exactly {PRESET_ID_SIZE}"
+        )
+    return bytes(preset_id)
+
+
+def encode_preset_content(content: PresetContentFrame) -> bytes:
+    """Serialize preset content back to the ``u8 type | u16 len | data`` stream.
+
+    Building content from decoded records is the only path here, so the encoder
+    cannot produce a NaN value or an out-of-range name: the decoder that fed it
+    already rejected those.
+    """
+    out = bytearray()
+    for rec in content.records:
+        if rec.type == PRESET_REC_BLOCK:
+            raw_name = _session_text(rec.name, "slot name", PRESET_CONTENT_SLOT_NAME_MAX)
+            body = bytes([len(raw_name)]) + raw_name + bytes([_preset_bool_value(rec.on)])
+        elif rec.type == PRESET_REC_PARAM:
+            raw_id = _session_text(rec.name, "id", PRESET_CONTENT_ID_MAX)
+            body = (
+                bytes([len(raw_id)]) + raw_id
+                + struct.pack("<f", _f32_value(rec.value))
+            )
+        elif rec.type == PRESET_REC_CHECK:
+            raw_id = _session_text(rec.name, "id", PRESET_CONTENT_ID_MAX)
+            body = bytes([len(raw_id)]) + raw_id
+        elif rec.type == PRESET_REC_COORD:
+            body = bytes([_preset_bool_value(rec.on)])
+        else:
+            raise ValueError(f"unknown preset record type {rec.type}")
+        out += bytes([rec.type])
+        out += struct.pack("<H", len(body))
+        out += body
+    return bytes(out)
+
+
+def _preset_bool_value(value: Optional[int]) -> int:
+    if value not in (0, 1):
+        raise ValueError(f"preset flag must be 0 or 1, got {value!r}")
+    return int(value)
+
+
+def _f32_value(value: Optional[float]):
+    if value is None:
+        raise ValueError("preset parameter record needs a value")
+    return float(value)
+
+
+def preset_crc32(data: bytes) -> int:
+    """§26: plain zlib CRC32; "123456789" gives ``0xCBF43926``."""
+    return zlib.crc32(bytes(data)) & 0xFFFFFFFF
 
 
 # ---- Convenience -----------------------------------------------------------
