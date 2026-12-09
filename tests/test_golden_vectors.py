@@ -63,6 +63,9 @@ DECODERS = {
     "ACK": proto_v1.decode_ack,
     "LOG": proto_v1.decode_log,
     "EVENT": proto_v1.decode_event,
+    "PRESET_LIST": proto_v1.decode_preset_list,
+    "PRESET_DATA": proto_v1.decode_preset_data,
+    "PRESET_TRANSFER": proto_v1.decode_preset_transfer,
 }
 
 
@@ -140,6 +143,54 @@ def _encode_volume_owner(fields):
     return proto_v1.encode_volume_owner(int(fields["owner"]))
 
 
+def _encode_preset_begin(fields):
+    return proto_v1.encode_preset_begin(
+        _hex(fields["preset_id"]),
+        int(fields["total_size"]),
+        int(fields["crc32"]),
+        fields["name"],
+        int(fields.get("format_version", proto_v1.PRESET_FORMAT_VERSION)),
+    )
+
+
+def _encode_preset_apply(fields):
+    """§26: the optional EXPECTED_REVISION tail is a TLV, so it is always built."""
+    return proto_v1.encode_preset_apply(
+        _hex(fields["preset_id"]), fields.get("expected_revision")
+    )
+
+
+def _check_preset_content(tc: unittest.TestCase, vector: dict, where: str) -> None:
+    """PRESET_CONTENT is content, not a message: decode, compare, re-encode.
+
+    The canonical content vectors must round-trip byte for byte; a non-canonical
+    one (an unknown record type) must still decode to the fields it lists, but
+    its re-encoding drops the unknown record, so the bytes are not expected to
+    match.
+    """
+    payload = _hex(vector["payload"])
+    if not vector.get("valid", False):
+        with tc.assertRaises(proto_v1.ProtoDecodeError, msg=f"{where}: must be rejected"):
+            proto_v1.decode_preset_content(payload)
+        return
+
+    frame = proto_v1.decode_preset_content(payload)
+    expected = vector.get("fields", {}).get("records", [])
+    tc.assertEqual(len(frame.records), len(expected), f"{where}: records length")
+    checker = _Checker(tc)
+    for index, (rec, want) in enumerate(zip(frame.records, expected)):
+        # The vectors call the Coordinator flag "on" for a block record too (§26).
+        aliases = {"on": "on", "name": "name", "value": "value", "type": "type"}
+        checker.record(rec, want, aliases, f"{where}.records[{index}]")
+
+    if vector.get("canonical", False):
+        rebuilt = proto_v1.encode_preset_content(frame)
+        tc.assertEqual(
+            rebuilt.hex(), vector["payload"].lower().replace(" ", ""),
+            f"{where}: content round-trip",
+        )
+
+
 #: Request encoders of this module (§1.2-§1.4, §6-§11, §16-§19, §21, §22).
 ENCODERS = {
     "PING": lambda fields: proto_v1.encode_ping(),
@@ -162,6 +213,19 @@ ENCODERS = {
     "SESSION_OPEN": _encode_session_open,
     "SESSION_CLOSE": lambda fields: proto_v1.encode_session_close(),
     "VOLUME_OWNER": _encode_volume_owner,
+    "PRESET_BEGIN": _encode_preset_begin,
+    "PRESET_CHUNK": lambda f: proto_v1.encode_preset_chunk(
+        int(f["transfer_id"]), int(f["offset"]), _hex(f["data"])
+    ),
+    "PRESET_COMMIT": lambda f: proto_v1.encode_preset_commit(
+        int(f["transfer_id"]), int(f["crc32"])
+    ),
+    "PRESET_LIST_GET": _encode_paged(proto_v1.encode_get_preset_list),
+    "PRESET_GET": lambda f: proto_v1.encode_get_preset(
+        _hex(f["preset_id"]), int(f.get("offset", 0))
+    ),
+    "PRESET_APPLY": _encode_preset_apply,
+    "PRESET_DELETE": lambda f: proto_v1.encode_preset_delete(_hex(f["preset_id"])),
 }
 
 #: Vector field name -> dataclass attribute, per message. The vectors keep the
@@ -179,6 +243,7 @@ RECORD_LISTS: dict[str, dict[str, tuple[str, dict]]] = {
     "DESC": {"params": ("records", {"id": "param_id", "def": "default"})},
     "LOAD": {"slots": ("slots", {})},
     "METERS": {"effective": ("effective", {}), "block": ("block", {})},
+    "PRESET_LIST": {"presets": ("presets", {"preset_id": "preset_id"})},
 }
 
 #: DESC carries its identity TLVs as a nested object (§8).
@@ -361,6 +426,20 @@ ENCODER_ARG_CHECKS = {
     ),
     # §27: owner is 0..2; anything else is BAD_ARG.
     ("control", "owner_3"): lambda: proto_v1.encode_volume_owner(3),
+    # §26: another format_version, an empty or over-long name, an empty chunk and
+    # a preset_id that is not 16 bytes are all BAD_ARG on the module; the host
+    # must refuse to build such a frame instead.
+    ("presets", "preset_begin_format_2"): lambda: proto_v1.encode_preset_begin(
+        bytes(16), 1, 0, "a", format_version=2
+    ),
+    ("presets", "preset_begin_no_name"): lambda: proto_v1.encode_preset_begin(
+        bytes(16), 1, 0, ""
+    ),
+    ("presets", "preset_begin_long_name"): lambda: proto_v1.encode_preset_begin(
+        bytes(16), 1, 0, "n" * 32
+    ),
+    ("presets", "preset_chunk_empty"): lambda: proto_v1.encode_preset_chunk(0, 0, b""),
+    ("presets", "preset_get_short"): lambda: proto_v1.encode_get_preset(bytes(15)),
 }
 
 
@@ -380,7 +459,12 @@ class TestGoldenVectors(unittest.TestCase):
 
             if message == "PRESET_CONTENT":
                 # Not a message: the payload is raw preset content, the frame
-                # type is a placeholder. Excluded from the frame check only.
+                # type is a placeholder. No frame check, but the content itself
+                # is decoded and re-encoded (§26).
+                with self.subTest(vector=where, part="content"):
+                    _check_preset_content(self, vector, where)
+                stats["checked"] += 1
+                stats["passed"] += 1
                 continue
 
             with self.subTest(vector=where, part="frame"):
@@ -428,11 +512,12 @@ class TestGoldenVectors(unittest.TestCase):
     def test_no_vector_is_dropped_silently(self):
         """Every vector lands in exactly one bucket: checked, not covered, or n/a."""
         vectors = _load_vectors()
-        covered = not_covered = not_applicable = preset_content = 0
+        covered = not_covered = not_applicable = 0
         for file_stem, vector in vectors:
             message = vector["message"]
             if message == "PRESET_CONTENT":
-                preset_content += 1
+                # Content, not a message: counted as covered by its own check.
+                covered += 1
             elif message in DECODERS:
                 covered += 1
             elif message in ENCODERS and vector.get("canonical", False):
@@ -444,9 +529,7 @@ class TestGoldenVectors(unittest.TestCase):
                     not_applicable += 1
             else:
                 not_covered += 1
-        self.assertEqual(
-            covered + not_covered + not_applicable + preset_content, len(vectors)
-        )
+        self.assertEqual(covered + not_covered + not_applicable, len(vectors))
         self.assertGreater(covered, 0)
 
 
