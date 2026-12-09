@@ -14,9 +14,9 @@ Initial desktop shell target: Python + pyserial + pywebview. The frontend can us
 ## Documentation
 
 - Protocol DFE v1.0 — canon: [Witaliy76/DFE_proto](https://github.com/Witaliy76/DFE_proto),
-  tag [`v1.0.0-rc1`](https://github.com/Witaliy76/DFE_proto/tree/v1.0.0-rc1)
-  ([PROTOCOL.md](https://github.com/Witaliy76/DFE_proto/blob/v1.0.0-rc1/docs/PROTOCOL.md),
-  [PROTOCOL.en.md](https://github.com/Witaliy76/DFE_proto/blob/main/docs/PROTOCOL.en.md)).
+  tag [`v1.0.0-rc2`](https://github.com/Witaliy76/DFE_proto/tree/v1.0.0-rc2)
+  ([PROTOCOL.md](https://github.com/Witaliy76/DFE_proto/blob/v1.0.0-rc2/docs/PROTOCOL.md),
+  [PROTOCOL.en.md](https://github.com/Witaliy76/DFE_proto/blob/v1.0.0-rc2/docs/PROTOCOL.en.md)).
   `docs/PROTOCOL.md` in this repository is a pointer only — the text is not copied here.
 
 ## Requirements
