@@ -15,7 +15,9 @@ from serial.tools import list_ports
 
 import codec
 import connection_session as conn
+import meters as meters_registry
 import model_session as ms
+import proto_v1
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +30,9 @@ REOPEN_INTERVAL_S = 0.50
 SUBSCRIBE_BACKOFF_CAP_S = 1.00
 METERS_WATCHDOG_S = 2.00
 VOLUME_MIN_INTERVAL_S = 1.0 / 25.0  # at most 25 SET_VOLUME frames/s
+# §19: one paged METER_DESC read per session; a page is one short frame.
+METER_LIST_TIMEOUT_S = 0.50
+METER_LIST_RETRIES = 3
 
 
 class SerialLike(Protocol):
@@ -77,6 +82,8 @@ class TransportCallbacks:
     # DFE v1.0 handshake result (§1.1). When set, the transport runs the
     # connection session before the model read; when None, nothing changes.
     on_link: Optional[Callable[[object], None]] = None
+    # §19: the meter list arrived (count, meters_fp, missing published ids).
+    on_meter_list: Optional[Callable[[dict], None]] = None
 
 
 class PultTransport:
@@ -112,8 +119,12 @@ class PultTransport:
         self._connected = False
         self._need_reconnect = False
 
-        # Desired subscription (re-applied after reconnect / BOOTED)
-        self._sub_mask = codec.STREAM_LEVELS
+        # Desired subscription (re-applied after reconnect / BOOTED).
+        # §18/§19.1: block meters carry AGC2, multiband, limiter and LUFS, so
+        # they are wanted by default. Until the module declares its meter list the
+        # bit is dropped again (_subscribe_payload), so a v0 module sees exactly
+        # the levels subscription it always did.
+        self._sub_mask = codec.STREAM_LEVELS | proto_v1.STREAM_BLOCK_METERS
         self._sub_hz = 20
         self._sub_waiting_ack = False
         self._sub_seq = 0
@@ -127,6 +138,18 @@ class PultTransport:
         # One-shot TX of current mask/hz from the serial thread (incl. unsubscribe 0,0).
         self._sub_send_once = False
         self._ping_requested = False
+
+        # §19/§19.1: the meter list and the id resolution it enables. The book is
+        # filled by one paged METER_DESC read per session, and BLOCK_METERS readings
+        # are named through it.
+        self._meter_book = meters_registry.MeterBook()
+        self._meter_reader = meters_registry.MeterListReader(self._on_meter_list)
+        self._meter_list_started = False
+        self._meter_read_wanted = False
+        self._meter_read_deadline = 0.0
+        self._meter_read_attempts = 0
+        self._meter_read_pages = 0
+        self._meter_read_seq: Optional[int] = None
 
         # Last-value-wins pending volume (never auto-sent by transport).
         # ``gen`` is a bridge intent generation; ACK callbacks echo it so a
@@ -237,6 +260,7 @@ class PultTransport:
                 self._start_connection_session()
             else:
                 self._start_model_session()
+            self._start_meter_list_read()
             self._safe_cb("on_connection", True, target)
             return True
         except (serial.SerialException, OSError, TypeError, ValueError):
@@ -254,6 +278,7 @@ class PultTransport:
         self._opened_port = None
         self._discard_volume()
         self._reset_subscription_state()
+        self._stop_meter_list_read()
         self._stop_model_session()
         if notify and was:
             self._safe_cb("on_connection", False, self._port_pref or "")
@@ -346,6 +371,95 @@ class PultTransport:
     def _on_model_ready(self, model: object) -> None:
         self._safe_cb("on_model", model)
 
+
+    # ---- meter list (§19) and named readings (§19.1, §20) ----------------
+
+    def _start_meter_list_read(self) -> None:
+        """Arm one paged METER_DESC read for this session (§19). Serial thread only."""
+        if self._meter_list_started:
+            return
+        self._meter_list_started = True
+        self._meter_read_wanted = True
+        self._meter_read_attempts = 0
+        self._meter_read_pages = 0
+        self._meter_read_seq = None
+        self._meter_read_deadline = 0.0
+
+    def _stop_meter_list_read(self) -> None:
+        self._meter_list_started = False
+        self._meter_read_wanted = False
+        self._meter_reader.stop()
+        self._meter_book.clear()
+
+    def _on_meter_list(self, records, meters_fp) -> None:
+        """The list is complete: install it and re-issue the subscription (§18)."""
+        self._meter_book.load(records, meters_fp)
+        self._meter_read_wanted = False
+        missing = self._meter_book.missing_from(
+            [m.meter_id for m in meters_registry.PUBLISHED_METERS]
+        )
+        self._safe_cb("on_meter_list", {
+            "count": len(records),
+            "meters_fp": int(meters_fp),
+            "missing": missing,
+        })
+        # §18: the mask tail needs the numbers, so the subscription is re-sent now.
+        if self._want_subscription():
+            self._sub_send_once = True
+            self._reset_subscription_state()
+
+    def _tick_meter_list(self, now: float) -> None:
+        """Drive the paged read: send the next page, retry a lost one, give up."""
+        if not self._meter_read_wanted:
+            return
+        if self._meter_reader.phase == meters_registry.MeterListReader.FAILED:
+            # The list did not arrive: keep levels working, warn once.
+            self._meter_read_wanted = False
+            self._meter_list_started = False
+            self._safe_cb("on_error", {"kind": "meter_list", "detail": "read failed"})
+            return
+        pages = self._meter_reader.page_count
+        if pages != self._meter_read_pages:
+            # A page arrived: the retry budget covers one lost frame, so it
+            # starts over for the next one. Without this a long list would
+            # spend the budget on earlier pages and give up mid-read.
+            self._meter_read_pages = pages
+            self._meter_read_attempts = 0
+            self._meter_read_deadline = 0.0
+        if self._meter_reader.phase == meters_registry.MeterListReader.IDLE:
+            payload = self._meter_reader.start()
+        else:
+            payload = self._meter_reader.wants_page()
+            if payload is None:
+                self._meter_read_wanted = False
+                return
+        if self._meter_read_deadline and now < self._meter_read_deadline:
+            return
+        if self._meter_read_deadline:
+            self._meter_read_attempts += 1
+            if self._meter_read_attempts >= METER_LIST_RETRIES:
+                self._meter_read_wanted = False
+                self._meter_reader.stop()
+                self._safe_cb("on_error", {"kind": "meter_list", "detail": "timeout"})
+                return
+        self._meter_read_seq = self._send_frame(
+            proto_v1.MSG_GET_METER_DESC, payload, codec.FLAG_WANT_ACK
+        )
+        self._meter_read_deadline = now + METER_LIST_TIMEOUT_S
+
+    def _named_meters(self, frame: proto_v1.MetersFrame):
+        """Turn one METERS frame into the dict the bridge and UI consume (§19.1)."""
+        readings = self._meter_book.decode(frame)
+        if not readings:
+            return None
+        return {
+            "mask": frame.streams_mask,
+            # Flattened: these reach the bridge state, which is JSON-serialized
+            # for js_api, so no dataclass may survive into it.
+            "block": meters_registry.plain_readings(readings),
+            "clips_total": self._meter_book.clips_total,
+        }
+
     def _discard_volume(self) -> None:
         """Clear all volume TX state under the lock and bump the epoch.
 
@@ -409,7 +523,7 @@ class PultTransport:
             mask, hz = self._sub_mask, self._sub_hz
         seq = self._send_frame(
             codec.MSG_DSP_SUBSCRIBE,
-            codec.pack_subscribe(mask, hz),
+            self._subscribe_payload(mask, hz),
             codec.FLAG_WANT_ACK,
         )
         if seq is not None:
@@ -422,6 +536,28 @@ class PultTransport:
             # Back off toward ~1 s between tries; never give up permanently.
             delay = min(SUBSCRIBE_BACKOFF_CAP_S, 0.2 * (2 ** max(0, self._sub_tries - 1)))
             self._sub_next_at = now + delay
+
+    def _subscribe_payload(self, mask: int, hz: int) -> bytes:
+        """§18: the SUBSCRIBE payload, with the mask tail when BLOCK_METERS is in.
+
+        v1.0 wants ``meters_fp | mask_len | mask`` as soon as bit 6 is set, and the
+        mask is a bitmap over meter **numbers** — so it can only be built after the
+        module has declared its list (§19). Until then the bit is left out: sending
+        it without a tail is BAD_ARG, and sending a guessed tail is STALE_LAYOUT.
+        """
+        wants_block = bool(mask & proto_v1.STREAM_BLOCK_METERS)
+        book = self._meter_book
+        if not wants_block or book is None or book.meters_fp is None:
+            if wants_block:
+                # Not ready yet: fall back to levels only, and the list read will
+                # re-issue the subscription once the ids are known.
+                mask &= ~proto_v1.STREAM_BLOCK_METERS
+            return proto_v1.encode_subscribe(mask, hz)
+        selected = [rec.meter_id for _i, rec in book.items()
+                    if rec.meter_id in meters_registry.BY_ID]
+        return proto_v1.encode_subscribe(
+            mask, hz, book.meters_fp, meters_registry.mask_for(selected, book)
+        )
 
     def _send_unsubscribe(self) -> None:
         self._send_frame(
@@ -490,6 +626,7 @@ class PultTransport:
             self._send_frame(codec.MSG_PING)
         self._tick_volume(now)
         self._tick_subscription(now)
+        self._tick_meter_list(now)
         if self._conn is not None:
             self._conn.tick(now)
             self._conn_fallback_if_needed()
@@ -713,9 +850,11 @@ class PultTransport:
             self._sub_acked = False
             self._sub_waiting_ack = False
             self._last_meters_at = now
-            m = codec.unpack_meters(f.payload)
+            m = self._decode_meters(f.payload)
             if m:
                 self._safe_cb("on_meters", m)
+        elif f.type == proto_v1.MSG_METER_DESC:
+            self._meter_reader.on_frame(f)
         elif f.type == codec.MSG_EVENT:
             ev = codec.unpack_event(f.payload)
             if ev:
@@ -726,6 +865,36 @@ class PultTransport:
             lg = codec.unpack_log(f.payload)
             if lg:
                 self._safe_cb("on_log", lg)
+
+
+    def _decode_meters(self, payload: bytes) -> Optional[dict]:
+        """Decode METERS into the dict the bridge consumes, v1.0 aware.
+
+        Bit 0 is the same ``i16 x4`` in v0 and v1.0, so the levels path is shared.
+        Bits 5 and 6 only exist in v1.0 and only decode once the meter list is
+        known (19), which is why the block part is named through the book.
+        """
+        try:
+            frame = proto_v1.decode_meters(payload)
+        except proto_v1.ProtoDecodeError:
+            # A v0 module may send a shape v1.0 rejects; keep the v0 reader for it.
+            return codec.unpack_meters(payload)
+
+        out = {"mask": frame.streams_mask}
+        if frame.peak_l is not None:
+            out["out_peak_db"] = [
+                None if frame.peak_l <= proto_v1.SILENCE_CDB else frame.peak_l / 100.0,
+                None if frame.peak_r <= proto_v1.SILENCE_CDB else frame.peak_r / 100.0,
+            ]
+            out["out_rms_db"] = [
+                None if frame.rms_l <= proto_v1.SILENCE_CDB else frame.rms_l / 100.0,
+                None if frame.rms_r <= proto_v1.SILENCE_CDB else frame.rms_r / 100.0,
+            ]
+        if frame.block:
+            named = self._named_meters(frame)
+            if named:
+                out.update(named)
+        return out
 
     def _report_pong(self, f: codec.Frame) -> None:
         """One PONG, reported exactly as the non-handshake path reports it."""
@@ -740,7 +909,13 @@ class PultTransport:
         # Module restarted this connection: drop any queued volume and resubscribe.
         self._discard_volume()
         self._reset_subscription_state()
+        # §19: meter numbers are per-session, so a reboot invalidates the list
+        # the same way it invalidates parameter numbering (D-103). Clearing it
+        # before the subscribe below is what keeps the next SUBSCRIBE from
+        # carrying numbers that no longer mean anything.
+        self._stop_meter_list_read()
         now = self._clock()
+        self._start_meter_list_read()
         if self._want_subscription():
             self._send_subscribe(now)
         # BOOTED discards the whole v0.1 model: its numbering is gone (§3.2, D-103).
@@ -761,6 +936,16 @@ class PultTransport:
             return
         for_seq, result = ack
 
+        if self._meter_read_seq is not None and for_seq == self._meter_read_seq \
+                and result in (codec.ACK_UNSUPPORTED, codec.ACK_FAILED,
+                               codec.ACK_BAD_ARG):
+            # §19: a build without METER_DESC answers the unknown type this way.
+            # There is no list to read, so the read stops without a warning and
+            # the levels subscription stays as it was.
+            self._meter_read_seq = None
+            self._meter_read_wanted = False
+            self._meter_reader.stop()
+            return
         if self._sub_waiting_ack and for_seq == self._sub_seq:
             self._sub_waiting_ack = False
             if result == codec.ACK_OK:

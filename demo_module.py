@@ -20,6 +20,7 @@ from typing import Callable, List, Optional
 
 import codec
 import demo_chain
+import meters as meters_registry
 import proto_v1
 from volume_ui import clamp_balance_core, clamp_volume_cdb_core
 
@@ -39,6 +40,37 @@ DEMO_PROTO_V01 = 1
 DEMO_FEATURES_V01 = codec.FEAT_STATE | codec.FEAT_ENUM_ITEMS | codec.FEAT_METERS
 
 SILENCE_CDB = codec.SILENCE_CDB
+
+#: §19.1: the slot a published meter belongs to, by the id's own prefix. The demo
+#: declares meters in this order, which is what a real module's numbering looks
+#: like: numbers are per-session, so the order itself carries no meaning.
+_METER_SLOTS = {"tone": 0, "agc2": 1, "multiband": 2, "limiter": 3, "out": 4}
+
+
+def _f32_bits(value: float) -> int:
+    """The 4 bytes of a meter reading as an int, NaN included (§20)."""
+    return struct.unpack("<I", struct.pack("<f", float(value)))[0]
+
+
+def _build_meter_records():
+    """The §19.1 table as ``METER_DESC`` records, numbered 0..N-1."""
+    records = []
+    for index, published in enumerate(meters_registry.PUBLISHED_METERS):
+        slot = _METER_SLOTS.get(published.meter_id.split(".", 1)[0], 0)
+        records.append(
+            proto_v1.MeterRecord(
+                index=index,
+                slot=slot,
+                kind=published.kind,
+                value_type=published.value_type,
+                min=published.min,
+                max=published.max,
+                meter_id=published.meter_id,
+                unit=published.unit,
+                extra_tlvs=(),
+            )
+        )
+    return tuple(records)
 
 
 class FakeModule:
@@ -111,6 +143,18 @@ class FakeModule:
         self._session_open = False
         # Faults a test can set from the outside, same style as the v0.1 ones.
         self.refuse_session: Optional[int] = None
+
+        # ---- meter registry (§19, §19.1, §20) ---------------------------
+        # The published ids of §19.1 are what a real module declares; the demo
+        # uses the same table so the widget path is exercised with the real names.
+        self._meter_records = _build_meter_records()
+        self._meters_fp = proto_v1.meters_fingerprint(
+            [rec.meter_id for rec in self._meter_records]
+        )
+        # A monotonically growing clip counter, like the firmware's (§19.1).
+        self._clips_total = 0
+        self._meter_frames = 0
+        self._meter_phase = 0.0
 
     @property
     def layout_fp(self) -> int:
@@ -209,7 +253,8 @@ class FakeModule:
                 return
             if self._meters_stopped:
                 return
-            if (self._streams & codec.STREAM_LEVELS) == 0 or self._meter_hz == 0:
+            if (self._streams & (codec.STREAM_LEVELS | proto_v1.STREAM_BLOCK_METERS)) == 0 \
+                    or self._meter_hz == 0:
                 return
             if now < self._next_meters_at:
                 return
@@ -224,8 +269,88 @@ class FakeModule:
                 pr = max(-4800, min(0, lvl - 80))
                 rl = max(-4800, min(0, lvl - 400))
                 rr = max(-4800, min(0, lvl - 480))
-            payload = struct.pack("<Hhhhh", codec.STREAM_LEVELS, pl, pr, rl, rr)
+            mask = self._streams & (proto_v1.STREAM_LEVELS | proto_v1.STREAM_BLOCK_METERS)
+            if mask & proto_v1.STREAM_BLOCK_METERS:
+                payload = proto_v1.encode_meters(
+                    mask,
+                    peak_l=pl, peak_r=pr, rms_l=rl, rms_r=rr,
+                    meters_fp=self._meters_fp,
+                    block=self._block_pairs(),
+                )
+            else:
+                payload = struct.pack("<Hhhhh", proto_v1.STREAM_LEVELS, pl, pr, rl, rr)
             self._queue_frame(codec.MSG_DSP_METERS, payload)
+
+    def _block_pairs(self):
+        """§20 BLOCK_METERS pairs for the current demo state, in number order."""
+        self._meter_phase += 0.12
+        # A clip every fourth block-meters frame, so the widget has something to
+        # count and the differencing path is exercised (§19.1/§20).
+        self._meter_frames += 1
+        if self._meter_frames % 4 == 0:
+            self._clips_total += 1
+        phase = self._meter_phase
+        silence = self._silence
+
+        def level(base: float, spread: float) -> float:
+            if silence:
+                return float("nan")
+            return base + spread * math.sin(phase)
+
+        values = {}
+        if silence:
+            for meter_id in meters_registry.agc_ids():
+                values[meter_id] = float("nan")
+        else:
+            values["agc2.gain_low_db"] = level(1.5, 3.0)
+            values["agc2.gain_high_db"] = level(1.0, 2.5)
+            values["agc2.gain_s_low_db"] = level(0.5, 1.5)
+            values["agc2.gain_s_high_db"] = level(0.4, 1.2)
+
+        bands = int(self._values_tuned_bands())
+        for band in range(1, meters_registry.MULTIBAND_BANDS + 1):
+            if band > bands:
+                # §19.1: past the active count the values are neutral.
+                values[f"multiband.in_{band}_db"] = meters_registry.NEUTRAL_LEVEL_DB
+                values[f"multiband.out_{band}_db"] = meters_registry.NEUTRAL_LEVEL_DB
+                values[f"multiband.gr_{band}_db"] = meters_registry.NEUTRAL_REDUCTION_DB
+            else:
+                offset = 3.0 * (band - 1)
+                values[f"multiband.in_{band}_db"] = level(-12.0 - offset, 2.0)
+                values[f"multiband.out_{band}_db"] = level(-14.0 - offset, 2.0)
+                values[f"multiband.gr_{band}_db"] = -abs(level(1.5, 1.0))
+
+        values["limiter.gr_db"] = -abs(level(0.8, 0.6))
+        values["limiter.safety_clips"] = float(self._clips_total)
+        values["out.lufs_m"] = level(-18.0, 1.5)
+        values["out.lufs_s"] = level(-17.0, 1.0)
+        values["out.lufs_station"] = level(-16.0, 0.5)
+        values["out.station_valid"] = 0.0 if silence else 1.0
+
+        pairs = []
+        for rec in self._meter_records:
+            value = values.get(rec.meter_id)
+            if rec.meter_id == meters_registry.CLIP_COUNTER_ID:
+                pairs.append(
+                    proto_v1.MeterPair(index=rec.index, bits=self._clips_total & 0xFFFFFFFF)
+                )
+                continue
+            if value is None:
+                continue
+            pairs.append(proto_v1.MeterPair(index=rec.index, bits=_f32_bits(value)))
+        return tuple(pairs)
+
+    def _values_tuned_bands(self) -> int:
+        """Active bands from the ``quality`` parameter (§19.1: eco 3, normal 4, hq 6)."""
+        by_id = {rec.param_id: rec for rec in self._params}
+        rec = by_id.get("multiband.quality")
+        if rec is None or rec.index >= len(self._values):
+            return meters_registry.MULTIBAND_BANDS
+        names = ("eco", "normal", "hq")
+        idx = int(round(self._values[rec.index]))
+        if 0 <= idx < len(names):
+            return meters_registry.bands_for_quality(names[idx])
+        return meters_registry.MULTIBAND_BANDS
 
     def pop_to_host(self, size: int = 256) -> bytes:
         with self._lock:
@@ -410,6 +535,44 @@ class FakeModule:
             self._queue_ack(f.seq, codec.ACK_OK)
         self._queue_frame(codec.MSG_DSP_CAPS, payload)
 
+    def _handle_get_meter_desc(self, f: codec.Frame) -> None:
+        """§19: paged METER_DESC, one page per request.
+
+        The whole list is 29 records and does not fit one 520-byte frame, so this
+        pages exactly like a real module: as many whole records as fit, never
+        cutting one, and ``meters_left`` says what remains.
+        """
+        if len(f.payload) < 4:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        first, max_count = struct.unpack_from("<HH", f.payload, 0)
+        if first > len(self._meter_records):
+            # §19: first_index past the meter count is BAD_ARG with no answer.
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+
+        room = codec.MAX_PAYLOAD - proto_v1.METER_DESC_HEADER
+        page = []
+        used = 0
+        for rec in self._meter_records[first:]:
+            if max_count and len(page) >= max_count:
+                break
+            size = len(proto_v1.encode_meter_record(rec))
+            if used + size > room:
+                break
+            page.append(rec)
+            used += size
+
+        left = len(self._meter_records) - (first + len(page))
+        payload = proto_v1.encode_meter_desc(
+            first, left, self._meters_fp, page
+        )
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_OK)
+        self._queue_frame(proto_v1.MSG_METER_DESC, payload)
+
     def _read_page_request(self, f: codec.Frame) -> Optional[tuple]:
         """Parse ``u16 first_index, u16 max_count``; ACK BAD_ARG when malformed."""
         if len(f.payload) < 4:
@@ -584,6 +747,11 @@ class FakeModule:
             codec.MSG_DSP_GET_STATE,
         ):
             self._handle_model_request(f)
+        elif self.model_version >= 1 and f.type == proto_v1.MSG_GET_METER_DESC:
+            # §19 is a v1.0 message: a v0 build does not know it and answers
+            # UNSUPPORTED through the default branch below, exactly like the
+            # firmware this demo emulates with --demo-v0.
+            self._handle_get_meter_desc(f)
         elif f.type == codec.MSG_DSP_SET_VOLUME:
             if len(f.payload) < 4:
                 if f.flags & codec.FLAG_WANT_ACK:
@@ -610,7 +778,24 @@ class FakeModule:
                 return
             mask, hz = struct.unpack_from("<HB", f.payload, 0)
             hz = min(30, int(hz))
-            supported = mask & codec.STREAM_LEVELS
+            supported = mask & (proto_v1.STREAM_LEVELS | proto_v1.STREAM_BLOCK_METERS)
+            if supported & proto_v1.STREAM_BLOCK_METERS:
+                # §18: BLOCK_METERS requires the tail meters_fp | mask_len | mask.
+                if len(f.payload) < 9:
+                    if f.flags & codec.FLAG_WANT_ACK:
+                        self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+                    return
+                fp, mask_len = struct.unpack_from("<IB", f.payload, 3)
+                if not 1 <= mask_len <= proto_v1.SUBSCRIBE_MASK_MAX_LEN \
+                        or len(f.payload) < 8 + mask_len:
+                    if f.flags & codec.FLAG_WANT_ACK:
+                        self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+                    return
+                if fp != self._meters_fp:
+                    # §18: another meters_fp is STALE_LAYOUT: the list moved.
+                    if f.flags & codec.FLAG_WANT_ACK:
+                        self._queue_ack(f.seq, codec.ACK_FAILED)
+                    return
             if supported == 0 or hz == 0:
                 self._streams = 0
                 self._meter_hz = 0

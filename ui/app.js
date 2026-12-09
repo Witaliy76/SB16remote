@@ -27,6 +27,15 @@
     peakR: document.getElementById("peakR"),
     rmsL: document.getElementById("rmsL"),
     rmsR: document.getElementById("rmsR"),
+  agcMeters: document.getElementById("agcMeters"),
+  mbMeters: document.getElementById("mbMeters"),
+  limReadout: document.getElementById("limReadout"),
+  limBar: document.getElementById("limBar"),
+  clipBox: document.getElementById("clipBox"),
+  lufsBox: document.getElementById("lufsBox"),
+  lufsM: document.getElementById("lufsM"),
+  lufsS: document.getElementById("lufsS"),
+  lufsStation: document.getElementById("lufsStation"),
     volReadout: document.getElementById("volReadout"),
     volHint: document.getElementById("volHint"),
     volBlock: document.getElementById("volBlock"),
@@ -505,12 +514,174 @@
   function applyMeters(m) {
     if (!m || !m.out_peak_db) {
       blankMeters();
+      applyWidgetMeters(m ? m.widgets : null);
       return;
     }
     setBar(els.peakL, m.out_peak_db[0]);
     setBar(els.peakR, m.out_peak_db[1]);
     setBar(els.rmsL, m.out_rms_db ? m.out_rms_db[0] : null);
     setBar(els.rmsR, m.out_rms_db ? m.out_rms_db[1] : null);
+    applyWidgetMeters(m.widgets);
+  }
+
+
+  // ---- §19.1 widget readings (BLOCK_METERS by published id) --------------
+  //
+  // AGC2, multiband, limiter and LUFS have no stream of their own: they arrive in
+  // BLOCK_METERS, each under the id §19.1 fixes. The bridge already resolved the
+  // numbers, so everything here is presentation. A null value is §20 "no data"
+  // (NaN): block off, bypass, nothing measured — drawn as "—", never as zero.
+
+  var MB_GR_MAX_DB = 24;   // §19.1: multiband reduction min..max is -24..0
+  var LIM_GR_MAX_DB = 12;  // the limiter scale drawn in index.html
+
+  function dbText(v, digits) {
+    if (v === null || v === undefined || !isFinite(v)) return "—";
+    var d = (digits === undefined) ? 1 : digits;
+    return (v > 0 ? "+" : "") + v.toFixed(d);
+  }
+
+  function setBarDb(el, db, zero, span) {
+    // Growth is downward from 0 at the top: a reduction of -24 dB fills the bar.
+    if (!el) return;
+    if (db === null || db === undefined || !isFinite(db)) {
+      el.style.setProperty("--fill", "0%");
+      return;
+    }
+    var pct = ((zero - db) / span) * 100;
+    if (!isFinite(pct)) pct = 0;
+    el.style.setProperty("--fill", Math.max(0, Math.min(100, pct)) + "%");
+  }
+
+  function setBidir(el, db, span) {
+    // AGC2 gain is signed: positive grows up from the middle, negative down.
+    if (!el) return;
+    var up = 0;
+    var down = 0;
+    if (db !== null && db !== undefined && isFinite(db)) {
+      var pct = (Math.abs(db) / span) * 50;
+      pct = Math.max(0, Math.min(50, pct));
+      if (db >= 0) up = pct; else down = pct;
+    }
+    el.style.setProperty("--up", up + "%");
+    el.style.setProperty("--down", down + "%");
+  }
+
+  function applyAgc(w) {
+    if (!els.agcMeters) return;
+    var cols = els.agcMeters.querySelectorAll(".agc-col");
+    if (!cols.length) return;
+    var pairs = [
+      [w.gain_low_db, w.gain_s_low_db],
+      [w.gain_high_db, w.gain_s_high_db]
+    ];
+    for (var i = 0; i < cols.length && i < pairs.length; i++) {
+      var read = cols[i].querySelector(".m-read");
+      var bar = cols[i].querySelector(".bidir-bar");
+      var lr = pairs[i][0];
+      var ms = pairs[i][1];
+      // The column shows the L/R reading; M/S goes to the tooltip, since the
+      // mockup has one number per column.
+      if (read) {
+        read.textContent = dbText(lr) + " dB";
+        read.classList.toggle("live", lr !== null && lr !== undefined);
+        read.title = "L/R " + dbText(lr) + " dB · M/S " + dbText(ms) + " dB";
+      }
+      if (bar) {
+        setBidir(bar, lr, 6);
+        bar.title = "M/S " + dbText(ms) + " dB";
+      }
+    }
+  }
+
+  function renderMultibandBands(n) {
+    if (!els.mbMeters) return;
+    var have = els.mbMeters.querySelectorAll(".gr-col").length;
+    for (var i = have; i < n; i++) {
+      var col = document.createElement("div");
+      col.className = "gr-col";
+      col.innerHTML =
+        '<div class="m-read">—</div>' +
+        '<div class="gr-body">' +
+          '<div class="m-scale abs">' +
+            '<span style="top:0%">0</span>' +
+            '<span style="top:50%">−12</span>' +
+            '<span style="top:100%">−24</span>' +
+          '</div>' +
+          '<div class="seg-bar empty"></div>' +
+        '</div>' +
+        '<div class="m-lab">' + (i + 1) + '</div>';
+      els.mbMeters.appendChild(col);
+    }
+    while (els.mbMeters.querySelectorAll(".gr-col").length > n) {
+      els.mbMeters.removeChild(els.mbMeters.lastElementChild);
+    }
+  }
+
+  function applyMultiband(w) {
+    if (!els.mbMeters || !w.bands) return;
+    // §19.1: the list is always six; the tail past the active count is neutral.
+    renderMultibandBands(w.bands.length);
+    var cols = els.mbMeters.querySelectorAll(".gr-col");
+    for (var i = 0; i < cols.length && i < w.bands.length; i++) {
+      var band = w.bands[i];
+      var active = i < w.active_bands && !band.neutral;
+      var read = cols[i].querySelector(".m-read");
+      var bar = cols[i].querySelector(".seg-bar");
+      if (read) {
+        read.textContent = active ? dbText(band.gr_db) : "—";
+        read.title = active
+          ? ("вход " + dbText(band.in_db) + " / выход " + dbText(band.out_db) + " dBFS")
+          : "полоса выключена (§19.1)";
+      }
+      cols[i].classList.toggle("neutral", !active);
+      if (bar) {
+        bar.classList.toggle("empty", !active);
+        setBarDb(bar, active ? band.gr_db : null, 0, MB_GR_MAX_DB);
+      }
+    }
+  }
+
+  function applyLimiter(w) {
+    if (els.limReadout) {
+      els.limReadout.textContent = dbText(w.gr_db) + " dB";
+      els.limReadout.classList.toggle("live", w.gr_db !== null && w.gr_db !== undefined);
+    }
+    setBarDb(els.limBar, w.gr_db, 0, LIM_GR_MAX_DB);
+    if (els.clipBox) {
+      // §19.1: the widget counts with clips_total (u32), never safety_clips.
+      var n = w.clips_total;
+      els.clipBox.textContent = "Клип: " + (n === null || n === undefined ? "—" : n);
+      els.clipBox.classList.toggle("live", n !== null && n !== undefined);
+      els.clipBox.title = "clips_total (§19.1), с момента подключения";
+    }
+  }
+
+  function applyLufs(w) {
+    if (els.lufsM) els.lufsM.textContent = dbText(w.m, 1);
+    if (els.lufsS) els.lufsS.textContent = "S " + dbText(w.s, 1);
+    if (els.lufsStation) {
+      // §19.1: the station estimate is not integrated loudness, and the widget
+      // says so by never labelling it "I".
+      els.lufsStation.textContent = "Ст " + dbText(w.station, 1);
+      els.lufsStation.title = w.station_valid
+        ? "оценка станции достоверна"
+        : "оценка станции ещё не достоверна";
+    }
+    if (els.lufsBox) els.lufsBox.classList.toggle("invalid", !w.station_valid);
+  }
+
+  function applyWidgetMeters(w) {
+    if (!w) {
+      applyAgc({ gain_low_db: null, gain_high_db: null, gain_s_low_db: null, gain_s_high_db: null });
+      applyLimiter({ gr_db: null, clips_total: null });
+      applyLufs({ m: null, s: null, station: null, station_valid: false });
+      return;
+    }
+    if (w.agc2) applyAgc(w.agc2);
+    if (w.multiband) applyMultiband(w.multiband);
+    if (w.limiter) applyLimiter(w.limiter);
+    if (w.lufs) applyLufs(w.lufs);
   }
 
   function formatBadge(fmt) {

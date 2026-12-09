@@ -44,6 +44,7 @@ from codec import (  # noqa: F401  (re-exported for callers of this module)
     SlipDecoder,
     crc16,
     encode_frame,
+    encode_tlv,
 )
 
 __all__ = [
@@ -2773,6 +2774,101 @@ def _f32_value(value: Optional[float]):
 def preset_crc32(data: bytes) -> int:
     """§26: plain zlib CRC32; "123456789" gives ``0xCBF43926``."""
     return zlib.crc32(bytes(data)) & 0xFFFFFFFF
+
+
+# ---- Module-side encoders (§19, §20) ---------------------------------------
+#
+# The pult is the host, so it does not build these on the wire. They exist for the
+# demo module and for tests, which have to produce exactly what a module would —
+# and they are the mirror of the decoders above, so a mistake in either side shows
+# up as a round-trip mismatch rather than as a silently wrong reading.
+
+
+def encode_meter_record(rec: MeterRecord) -> bytes:
+    """One ``METER_DESC`` record (§19)."""
+    raw_id = rec.meter_id.encode("utf-8")
+    if not 1 <= len(raw_id) <= METER_ID_MAX:
+        raise ValueError(f"meter id is {len(raw_id)} bytes, must be 1..{METER_ID_MAX}")
+    raw_unit = rec.unit.encode("utf-8")
+    if len(raw_unit) > METER_UNIT_MAX:
+        raise ValueError(f"unit is {len(raw_unit)} bytes, limit is {METER_UNIT_MAX}")
+    if rec.value_type not in (METER_VALUE_F32, METER_VALUE_U32):
+        raise ValueError(f"value_type must be 0 or 1, got {rec.value_type}")
+    extra = b"".join(encode_tlv(tag, value) for tag, value in rec.extra_tlvs)
+
+    out = bytearray()
+    out += struct.pack("<HHBB", rec.index, rec.slot, rec.kind, rec.value_type)
+    out += struct.pack("<ff", float(rec.min), float(rec.max))
+    out.append(len(raw_id))
+    out += raw_id
+    out.append(len(raw_unit))
+    out += raw_unit
+    out.append(len(extra))
+    out += extra
+    return bytes(out)
+
+
+def encode_meter_desc(
+    first_index: int,
+    meters_left: int,
+    meters_fp: int,
+    records: Sequence[MeterRecord],
+) -> bytes:
+    """``METER_DESC`` 0xD7: ``u16 first_index | u16 count | u16 meters_left | u32 fp | records``."""
+    out = bytearray()
+    out += struct.pack("<HHH", _u16(first_index, "first_index"), len(records),
+                       _u16(meters_left, "meters_left"))
+    out += struct.pack("<I", _u32(meters_fp, "meters_fp"))
+    for rec in records:
+        out += encode_meter_record(rec)
+    return bytes(out)
+
+
+def encode_meters(
+    streams_mask: int,
+    *,
+    peak_l: Optional[int] = None,
+    peak_r: Optional[int] = None,
+    rms_l: Optional[int] = None,
+    rms_r: Optional[int] = None,
+    layout_fp: Optional[int] = None,
+    effective: Sequence[MeterPair] = (),
+    meters_fp: Optional[int] = None,
+    block: Sequence[MeterPair] = (),
+) -> bytes:
+    """``METERS`` 0xC6 in the mask order of §20 (ascending bit).
+
+    Only the streams named in the mask are written; a stream whose data is not
+    supplied and whose bit is set raises, because emitting a half-filled frame
+    would look to the host like a module defect.
+    """
+    mask = _u16(streams_mask, "streams_mask")
+    out = bytearray(struct.pack("<H", mask))
+
+    if mask & STREAM_LEVELS:
+        if None in (peak_l, peak_r, rms_l, rms_r):
+            raise ValueError("LEVELS bit is set but a level reading is missing")
+        out += struct.pack("<hhhh", peak_l, peak_r, rms_l, rms_r)
+    if mask & STREAM_EFFECTIVE:
+        if layout_fp is None:
+            raise ValueError("EFFECTIVE bit is set but layout_fp is missing")
+        out += _encode_meter_list(_u32(layout_fp, "layout_fp"), effective)
+    if mask & STREAM_BLOCK_METERS:
+        if meters_fp is None:
+            raise ValueError("BLOCK_METERS bit is set but meters_fp is missing")
+        out += _encode_meter_list(_u32(meters_fp, "meters_fp"), block)
+    return bytes(out)
+
+
+def _encode_meter_list(fp: int, pairs: Sequence[MeterPair]) -> bytes:
+    """``u32 fp | u8 count | count × (u16 index | 4 bytes)`` (§20)."""
+    if len(pairs) > 0xFF:
+        raise ValueError(f"{len(pairs)} pairs do not fit an u8 count")
+    out = bytearray(struct.pack("<I", fp))
+    out.append(len(pairs))
+    for pair in pairs:
+        out += struct.pack("<HI", _u16(pair.index, "index"), _u32(pair.bits, "bits"))
+    return bytes(out)
 
 
 # ---- Convenience -----------------------------------------------------------
