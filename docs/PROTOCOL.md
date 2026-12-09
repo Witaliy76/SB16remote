@@ -6,13 +6,13 @@
 `1.0.0-draft` с другой раскладкой битов метров).
 
 - **Репозиторий:** [Witaliy76/DFE_proto](https://github.com/Witaliy76/DFE_proto)
-- **Метка:** [`v1.0.0-rc1`](https://github.com/Witaliy76/DFE_proto/tree/v1.0.0-rc1)
-  (`codec/VERSION` = `1.0.0-rc1`; GitHub Release не публиковался, метка — это git-тег)
+- **Метка:** [`v1.0.0-rc2`](https://github.com/Witaliy76/DFE_proto/tree/v1.0.0-rc2)
+  (`codec/VERSION` = `1.0.0-rc2`; GitHub Release не публиковался, метка — это git-тег)
 - **Текст, русский (основной):**
-  [docs/PROTOCOL.md на метке v1.0.0-rc1](https://github.com/Witaliy76/DFE_proto/blob/v1.0.0-rc1/docs/PROTOCOL.md)
+  [docs/PROTOCOL.md на метке v1.0.0-rc2](https://github.com/Witaliy76/DFE_proto/blob/v1.0.0-rc2/docs/PROTOCOL.md)
 - **Текст, английский:**
-  [docs/PROTOCOL.en.md](https://github.com/Witaliy76/DFE_proto/blob/main/docs/PROTOCOL.en.md)
-  — перевод добавлен после метки rc1; при расхождении верен русский текст.
+  [docs/PROTOCOL.en.md на метке v1.0.0-rc2](https://github.com/Witaliy76/DFE_proto/blob/v1.0.0-rc2/docs/PROTOCOL.en.md)
+  — при расхождении верен русский текст.
 - **Кодек C99 и эталонные кадры:** `codec/`, `vectors/` в том же репозитории.
   Ветка прошивки копию не правит: любые изменения формата идут через новую метку.
 
