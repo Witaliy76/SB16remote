@@ -182,6 +182,15 @@ class PultTransport:
         #: and a module that is not DFE v1.0 still gets the v0/v0.1 read.
         self._conn_fell_back = False
 
+        # Readiness of this connection (serial thread writes, others only read).
+        # With the handshake enabled the module is spoken to in the order of §1.1:
+        # nothing but the handshake itself goes out until the link is agreed, and
+        # SUBSCRIBE / SET_VOLUME wait for the model read as well. Both flags drop
+        # on open, close and BOOTED, so a new epoch always starts from PING.
+        self._link_ready = False
+        self._model_ready = False
+        self._can_write = True
+
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
         ser = serial.Serial()
@@ -256,11 +265,14 @@ class PultTransport:
             self._need_reconnect = False
             self._discard_volume()
             self._reset_subscription_state()
+            self._reset_readiness()
             if self._conn_enabled:
+                # The meter list is read after the link and the model exist (§19),
+                # never before the handshake has said what the module is.
                 self._start_connection_session()
             else:
                 self._start_model_session()
-            self._start_meter_list_read()
+                self._start_meter_list_read()
             self._safe_cb("on_connection", True, target)
             return True
         except (serial.SerialException, OSError, TypeError, ValueError):
@@ -278,6 +290,7 @@ class PultTransport:
         self._opened_port = None
         self._discard_volume()
         self._reset_subscription_state()
+        self._reset_readiness()
         self._stop_meter_list_read()
         self._stop_model_session()
         if notify and was:
@@ -330,9 +343,52 @@ class PultTransport:
         return hashlib.sha256(seed).digest()[:16]
 
     def _on_link_ready(self, link: object) -> None:
+        self._link_ready = True
+        # §2.2: an Observer may read and receive meters, nothing else.
+        self._can_write = bool(getattr(link, "can_write", True))
         self._safe_cb("on_link", link)
         # §1.1 steps 5-7 (CAPS/DESC/STATE) come after the session is agreed.
         self._start_model_session()
+        if not self._model_enabled:
+            self._set_model_ready()
+
+    # ---- readiness gates (serial thread only) ----------------------------
+
+    def _reset_readiness(self) -> None:
+        self._link_ready = False
+        self._model_ready = False
+        self._can_write = True
+
+    def _set_model_ready(self) -> None:
+        """The model read is resolved (done, or known to be v0): traffic may start.
+
+        On a v1 link the meter list is read next (§19) and the subscription waits
+        for it, because a BLOCK_METERS tail needs the numbers it declares.
+        """
+        if self._model_ready:
+            return
+        self._model_ready = True
+        if self._link_ready:
+            self._start_meter_list_read()
+        self._reset_subscription_state()
+
+    def _poll_model_ready(self) -> None:
+        """A v0 / failed model read never calls ``on_model``; its phase says it is over."""
+        if not self._conn_enabled or self._model_ready or self._model is None:
+            return
+        if self._model.phase in (ms.READY, ms.V0, ms.FAILED):
+            self._set_model_ready()
+
+    def _traffic_ready(self) -> bool:
+        """SUBSCRIBE and SET_VOLUME may be sent. Without the handshake: always."""
+        return not self._conn_enabled or self._model_ready
+
+    def _subscription_ready(self) -> bool:
+        if not self._traffic_ready():
+            return False
+        # A v1 link subscribes after the meter list outcome is known (list read,
+        # refused, or given up), so the first SUBSCRIBE already has its tail.
+        return not (self._link_ready and self._meter_read_wanted)
 
     def _conn_fallback_if_needed(self) -> None:
         """A module that is not DFE v1.0 must still get the v0/v0.1 read.
@@ -348,6 +404,8 @@ class PultTransport:
         self._conn_fell_back = True
         log.info("connection session gave up; falling back to the v0.1 model read")
         self._start_model_session()
+        if not self._model_enabled:
+            self._set_model_ready()
 
     def _stop_model_session(self) -> None:
         if self._model is not None:
@@ -370,6 +428,8 @@ class PultTransport:
 
     def _on_model_ready(self, model: object) -> None:
         self._safe_cb("on_model", model)
+        if self._conn_enabled:
+            self._set_model_ready()
 
 
     # ---- meter list (§19) and named readings (§19.1, §20) ----------------
@@ -572,13 +632,14 @@ class PultTransport:
                 if not self._open_port():
                     self._stop.wait(REOPEN_INTERVAL_S)
                     continue
-                now = self._clock()
                 if not self._conn_enabled:
                     # The handshake session sends its own PING as §1.1 step 1;
-                    # a second one here would just be a duplicate.
+                    # a second one here would just be a duplicate. Without it the
+                    # old behaviour stays: PING, then the subscription at once.
+                    now = self._clock()
                     self._send_frame(codec.MSG_PING)
-                if self._want_subscription():
-                    self._send_subscribe(now)
+                    if self._want_subscription():
+                        self._send_subscribe(now)
 
             if self._need_reconnect:
                 self._close_port(notify=True)
@@ -606,7 +667,9 @@ class PultTransport:
             self._tick_timers(self._clock())
 
         # stop(): only the serial thread may write — unsubscribe before close.
-        if self._ser is not None and self._connected:
+        # A subscription that was never sent (handshake still running) has
+        # nothing to undo, and the module is not ready to be spoken to yet.
+        if self._ser is not None and self._connected and self._traffic_ready():
             try:
                 self._send_unsubscribe()
             except Exception:
@@ -618,20 +681,26 @@ class PultTransport:
             return bool(self._sub_mask and self._sub_hz)
 
     def _tick_timers(self, now: float) -> None:
-        with self._lock:
-            want_ping = self._ping_requested
-            if want_ping:
-                self._ping_requested = False
-        if want_ping:
-            self._send_frame(codec.MSG_PING)
-        self._tick_volume(now)
-        self._tick_subscription(now)
-        self._tick_meter_list(now)
+        # The sessions tick first: they own the order of §1.1, and what the
+        # timers below may send depends on how far they have got.
         if self._conn is not None:
             self._conn.tick(now)
             self._conn_fallback_if_needed()
         if self._model is not None:
             self._model.tick(now)
+        self._poll_model_ready()
+
+        with self._lock:
+            want_ping = self._ping_requested
+            if want_ping and self._ping_allowed():
+                self._ping_requested = False
+            else:
+                want_ping = False
+        if want_ping:
+            self._send_frame(codec.MSG_PING)
+        self._tick_volume(now)
+        self._tick_subscription(now)
+        self._tick_meter_list(now)
         if now - self._last_stats_at >= 1.0:
             self._last_stats_at = now
             self._safe_cb("on_stats", {
@@ -643,7 +712,25 @@ class PultTransport:
                 "tx_dropped": self._tx_dropped,
             })
 
+    def _ping_allowed(self) -> bool:
+        """A caller's PING must not interleave with the handshake's own requests."""
+        if not self._conn_enabled or self._conn is None:
+            return True
+        return self._conn.phase in (conn.DONE, conn.FAILED, conn.IDLE)
+
     def _tick_volume(self, now: float) -> None:
+        if not self._traffic_ready():
+            # Handshake or model read still running: a value queued meanwhile
+            # stays pending (last-value-wins) and goes out once, after ready.
+            return
+        if not self._can_write:
+            # §2.2: an Observer session has no write rights, so a queued value is
+            # dropped here rather than held for a role that may never change.
+            with self._lock:
+                queued = self._pending_vol is not None
+            if queued:
+                self._discard_volume()
+            return
         if self._vol_waiting_ack and (now - self._vol_sent_at >= ACK_TIMEOUT_S):
             with self._lock:
                 newest = self._pending_vol
@@ -762,6 +849,8 @@ class PultTransport:
         return True
 
     def _tick_subscription(self, now: float) -> None:
+        if not self._subscription_ready():
+            return
         with self._lock:
             send_once = self._sub_send_once
             if send_once:
@@ -906,28 +995,31 @@ class PultTransport:
         self._safe_cb("on_pong", {"proto": p[0], "fw": f"{p[1]}.{p[2]}.{p[3]}"})
 
     def _on_booted(self) -> None:
-        # Module restarted this connection: drop any queued volume and resubscribe.
+        # Module restarted this connection: drop any queued volume and start over.
         self._discard_volume()
         self._reset_subscription_state()
         # §19: meter numbers are per-session, so a reboot invalidates the list
-        # the same way it invalidates parameter numbering (D-103). Clearing it
-        # before the subscribe below is what keeps the next SUBSCRIBE from
-        # carrying numbers that no longer mean anything.
+        # the same way it invalidates parameter numbering (D-103).
         self._stop_meter_list_read()
         now = self._clock()
-        self._start_meter_list_read()
-        if self._want_subscription():
-            self._send_subscribe(now)
         # BOOTED discards the whole v0.1 model: its numbering is gone (§3.2, D-103).
         if self._conn_enabled and self._conn is not None:
-            # The v1.0 path re-arms the model read from the new link, so the old
-            # model is only discarded here — starting a pass now would be a
-            # second one, with the numbering of the connection that just ended.
+            # The v1.0 path starts again from PING (§1.1, §2.1: BOOTED may even
+            # arrive before the first handshake finishes). Nothing is sent from
+            # here: the meter list and the subscription come back through the
+            # readiness gates once the new link and model exist, and the old
+            # model is only discarded — a second pass would carry the numbering
+            # of the connection that just ended.
+            self._reset_readiness()
             if self._model is not None:
                 self._model.stop()
             self._conn_fell_back = False
             self._conn.reset(now, "EVENT BOOTED")
-        elif self._model is not None:
+            return
+        self._start_meter_list_read()
+        if self._want_subscription():
+            self._send_subscribe(now)
+        if self._model is not None:
             self._model.reset(now, "EVENT BOOTED")
 
     def _handle_ack(self, f: codec.Frame) -> None:

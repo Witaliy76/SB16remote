@@ -523,6 +523,10 @@ class MeterListReader:
         self.phase = self.IDLE
         self.records = []
         self.meters_fp = None
+        # A stale page count would make the next read look like "a page just
+        # arrived" to the transport and repeat the first request at once.
+        self._next = 0
+        self._pages = 0
 
     def wants_page(self):
         """The payload for the next page, or None when the read is finished."""
