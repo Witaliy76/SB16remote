@@ -137,6 +137,8 @@ class ModelSession:
         # Everything below is per pass; _reset_pass() clears it.
         self._epoch = 0
         self._caps: Optional[codec.Caps] = None
+        #: Last ``DSP_CAPS`` of the current pass, even when the module stays on v0.
+        self._advertised_caps: Optional[codec.Caps] = None
         self._params: List[codec.ParamDesc] = []
         self._values: List[float] = []
         self._next_index = 0
@@ -182,6 +184,7 @@ class ModelSession:
         """Port closed: forget the model, do not send anything."""
         self._epoch += 1
         self._caps = None
+        self._advertised_caps = None
         self._params = []
         self._values = []
         self._waiting_seq = None
@@ -321,7 +324,13 @@ class ModelSession:
         self._restart(now, f"{self.phase} answered {codec.ACK_NAMES.get(result, result)}")
         return True
 
+    @property
+    def advertised_caps(self) -> Optional[codec.Caps]:
+        """``DSP_CAPS`` seen this pass (§6.1), including a v0-layout decision."""
+        return self._advertised_caps
+
     def _on_caps(self, caps: codec.Caps, now: float) -> None:
+        self._advertised_caps = caps
         if not caps.is_v01:
             # §3.2.2: the gate is feature_bits, not dsp_proto_version. A module
             # without them keeps working exactly as in v0.
@@ -467,6 +476,7 @@ class ModelSession:
     def _begin_pass(self, now: float) -> None:
         self.stats.passes_started += 1
         self._caps = None
+        self._advertised_caps = None
         self._params = []
         self._values = []
         self._next_index = 0
@@ -530,6 +540,7 @@ class ModelSession:
             return
         self._epoch += 1
         self._caps = None
+        self._advertised_caps = None
         self._params = []
         self._values = []
         self._next_index = 0

@@ -33,6 +33,8 @@ VOLUME_MIN_INTERVAL_S = 1.0 / 25.0  # at most 25 SET_VOLUME frames/s
 # §19: one paged METER_DESC read per session; a page is one short frame.
 METER_LIST_TIMEOUT_S = 0.50
 METER_LIST_RETRIES = 3
+DEVICE_READ_TIMEOUT_S = ACK_TIMEOUT_S
+DEVICE_READ_RETRIES = ACK_MAX_RETRIES
 
 
 class SerialLike(Protocol):
@@ -84,6 +86,8 @@ class TransportCallbacks:
     on_link: Optional[Callable[[object], None]] = None
     # §19: the meter list arrived (count, meters_fp, missing published ids).
     on_meter_list: Optional[Callable[[dict], None]] = None
+    # §16 bypass truth after a read or a device push (JSON-safe dict).
+    on_bypass: Optional[Callable[[dict], None]] = None
 
 
 class PultTransport:
@@ -150,6 +154,18 @@ class PultTransport:
         self._meter_read_attempts = 0
         self._meter_read_pages = 0
         self._meter_read_seq: Optional[int] = None
+
+        # §6.1 / §16 / §17: caps decision and device-state reads on a v1 link.
+        self._dsp_caps: Optional[codec.Caps] = None
+        self._device_state_armed = False
+        self._device_state_done = True
+        self._device_read_queue: List[str] = []
+        self._device_read_active = False
+        self._device_read_kind: Optional[str] = None
+        self._device_read_seq: Optional[int] = None
+        self._device_read_deadline = 0.0
+        self._device_read_attempts = 0
+        self._bypass_unavailable_sent = False
 
         # Last-value-wins pending volume (never auto-sent by transport).
         # ``gen`` is a bridge intent generation; ACK callbacks echo it so a
@@ -267,6 +283,7 @@ class PultTransport:
             self._reset_subscription_state()
             self._reset_readiness()
             if self._conn_enabled:
+                self._device_state_done = False
                 # The meter list is read after the link and the model exist (§19),
                 # never before the handshake has said what the module is.
                 self._start_connection_session()
@@ -292,6 +309,7 @@ class PultTransport:
         self._reset_subscription_state()
         self._reset_readiness()
         self._stop_meter_list_read()
+        self._reset_device_state()
         self._stop_model_session()
         if notify and was:
             self._safe_cb("on_connection", False, self._port_pref or "")
@@ -368,8 +386,14 @@ class PultTransport:
         if self._model_ready:
             return
         self._model_ready = True
-        if self._link_ready:
+        self._capture_dsp_caps()
+        if self._link_ready and self._meter_desc_advertised():
             self._start_meter_list_read()
+        elif self._link_ready:
+            self._schedule_device_state_reads()
+        elif self._conn_enabled:
+            # Handshake gave up (v0 / silent module): no v1 device-state pass.
+            self._device_state_done = True
         self._reset_subscription_state()
 
     def _poll_model_ready(self) -> None:
@@ -381,14 +405,35 @@ class PultTransport:
 
     def _traffic_ready(self) -> bool:
         """SUBSCRIBE and SET_VOLUME may be sent. Without the handshake: always."""
-        return not self._conn_enabled or self._model_ready
+        if not self._conn_enabled:
+            return True
+        if not self._model_ready:
+            return False
+        if self._link_ready and not self._device_state_done:
+            return False
+        return True
+
+    def _accept_device_state_push(self) -> bool:
+        """Deliver unsolicited BYPASS_STATE / DSP_VOLUME only in steady state.
+
+        On the v1 path anything that is not an in-flight device-state read is
+        dropped until the initial read pass finishes, so a late reply from the
+        previous session cannot repopulate state mid-rehandshake.
+        """
+        if not self._conn_enabled:
+            return True
+        return self._device_state_done
 
     def _subscription_ready(self) -> bool:
         if not self._traffic_ready():
             return False
         # A v1 link subscribes after the meter list outcome is known (list read,
         # refused, or given up), so the first SUBSCRIBE already has its tail.
-        return not (self._link_ready and self._meter_read_wanted)
+        if self._link_ready and self._meter_read_wanted:
+            return False
+        if self._link_ready and not self._device_state_done:
+            return False
+        return True
 
     def _conn_fallback_if_needed(self) -> None:
         """A module that is not DFE v1.0 must still get the v0/v0.1 read.
@@ -431,6 +476,146 @@ class PultTransport:
         if self._conn_enabled:
             self._set_model_ready()
 
+    # ---- caps gate (§6.1) and device state reads (§16, §17) --------------
+
+    def _capture_dsp_caps(self) -> None:
+        caps: Optional[codec.Caps] = None
+        if self._model is not None:
+            if self._model.model is not None:
+                caps = self._model.model.caps
+            else:
+                caps = self._model.advertised_caps
+        self._dsp_caps = caps
+
+    def _meter_desc_advertised(self) -> bool:
+        if self._dsp_caps is None:
+            return False
+        return self._dsp_caps.has(proto_v1.FEAT_METER_DESC)
+
+    def _reset_device_state(self) -> None:
+        self._dsp_caps = None
+        self._device_state_armed = False
+        self._device_state_done = True
+        self._device_read_queue = []
+        self._device_read_active = False
+        self._device_read_kind = None
+        self._device_read_seq = None
+        self._device_read_deadline = 0.0
+        self._device_read_attempts = 0
+        self._bypass_unavailable_sent = False
+
+    def _schedule_device_state_reads(self) -> None:
+        if self._device_state_armed or not self._link_ready:
+            return
+        if self._meter_read_wanted:
+            return
+        self._device_state_armed = True
+        queue: List[str] = []
+        if self._dsp_caps is not None and self._dsp_caps.has(proto_v1.FEAT_BYPASS_RW):
+            queue.append("bypass")
+        else:
+            self._report_bypass_unavailable()
+        queue.append("volume")
+        self._device_read_queue = queue
+        if not queue:
+            self._device_state_done = True
+
+    def _meter_list_phase_done(self) -> None:
+        self._schedule_device_state_reads()
+
+    def _report_bypass_unavailable(self) -> None:
+        if self._bypass_unavailable_sent:
+            return
+        self._bypass_unavailable_sent = True
+        self._safe_cb("on_bypass", {"available": False})
+
+    def _emit_bypass_state(self, payload: bytes) -> None:
+        try:
+            st = proto_v1.decode_bypass_state(payload)
+        except proto_v1.ProtoDecodeError:
+            return
+        self._bypass_unavailable_sent = True
+        self._safe_cb("on_bypass", {
+            "available": True,
+            "on": int(st.on),
+            "transitioning": int(st.transitioning),
+            "state_revision": int(st.state_revision),
+            "origin_session_id": int(st.origin_session_id),
+        })
+
+    def _finish_device_read(self, *, failed: bool = False) -> None:
+        kind = self._device_read_kind
+        if failed:
+            if kind == "bypass":
+                self._safe_cb("on_error", {"kind": "bypass_read", "detail": "failed"})
+                self._report_bypass_unavailable()
+            elif kind == "volume":
+                self._safe_cb("on_error", {"kind": "volume_read", "detail": "failed"})
+        self._device_read_active = False
+        self._device_read_kind = None
+        self._device_read_seq = None
+        self._device_read_deadline = 0.0
+        self._device_read_attempts = 0
+
+    def _send_device_read(self, kind: str) -> None:
+        if kind == "bypass":
+            msg_type = proto_v1.MSG_BYPASS
+            payload = proto_v1.encode_bypass_read()
+        else:
+            msg_type = proto_v1.MSG_VOLUME
+            payload = proto_v1.encode_volume_read()
+        self._device_read_seq = self._send_frame(
+            msg_type, payload, codec.FLAG_WANT_ACK,
+        )
+
+    def _tick_device_state_reads(self, now: float) -> None:
+        if self._device_state_done or not self._device_state_armed:
+            return
+        if self._meter_read_wanted:
+            return
+        if not self._device_read_queue and not self._device_read_active:
+            self._device_state_done = True
+            self._reset_subscription_state()
+            return
+        if self._device_read_active:
+            if self._device_read_deadline and now < self._device_read_deadline:
+                return
+            if self._device_read_deadline:
+                self._device_read_attempts += 1
+                if self._device_read_attempts >= DEVICE_READ_RETRIES:
+                    self._finish_device_read(failed=True)
+                    if not self._device_read_queue:
+                        self._device_state_done = True
+                        self._reset_subscription_state()
+                    return
+            self._send_device_read(self._device_read_kind or "volume")
+            self._device_read_deadline = now + DEVICE_READ_TIMEOUT_S
+            return
+        kind = self._device_read_queue.pop(0)
+        self._device_read_active = True
+        self._device_read_kind = kind
+        self._device_read_attempts = 0
+        self._device_read_deadline = 0.0
+        self._send_device_read(kind)
+        self._device_read_deadline = now + DEVICE_READ_TIMEOUT_S
+
+    def _unpack_volume_payload(self, payload: bytes) -> Optional[dict]:
+        if len(payload) >= proto_v1.VOLUME_STATE_SIZE:
+            try:
+                st = proto_v1.decode_volume_state(payload)
+            except proto_v1.ProtoDecodeError:
+                pass
+            else:
+                return {
+                    "volume_cdb": int(st.volume_cdb),
+                    "mute": 1 if st.mute else 0,
+                    "balance_db": int(st.balance_db),
+                    "owner": int(st.owner),
+                    "state_revision": int(st.state_revision),
+                    "origin_session_id": int(st.origin_session_id),
+                }
+        return codec.unpack_volume(payload)
+
 
     # ---- meter list (§19) and named readings (§19.1, §20) ----------------
 
@@ -463,6 +648,7 @@ class PultTransport:
             "meters_fp": int(meters_fp),
             "missing": missing,
         })
+        self._meter_list_phase_done()
         # §18: the mask tail needs the numbers, so the subscription is re-sent now.
         if self._want_subscription():
             self._sub_send_once = True
@@ -477,6 +663,7 @@ class PultTransport:
             self._meter_read_wanted = False
             self._meter_list_started = False
             self._safe_cb("on_error", {"kind": "meter_list", "detail": "read failed"})
+            self._meter_list_phase_done()
             return
         pages = self._meter_reader.page_count
         if pages != self._meter_read_pages:
@@ -501,6 +688,7 @@ class PultTransport:
                 self._meter_read_wanted = False
                 self._meter_reader.stop()
                 self._safe_cb("on_error", {"kind": "meter_list", "detail": "timeout"})
+                self._meter_list_phase_done()
                 return
         self._meter_read_seq = self._send_frame(
             proto_v1.MSG_GET_METER_DESC, payload, codec.FLAG_WANT_ACK
@@ -701,6 +889,7 @@ class PultTransport:
         self._tick_volume(now)
         self._tick_subscription(now)
         self._tick_meter_list(now)
+        self._tick_device_state_reads(now)
         if now - self._last_stats_at >= 1.0:
             self._last_stats_at = now
             self._safe_cb("on_stats", {
@@ -929,10 +1118,20 @@ class PultTransport:
 
         if f.type == codec.MSG_PONG:
             self._report_pong(f)
+        elif f.type == proto_v1.MSG_BYPASS_STATE:
+            if self._device_read_active and self._device_read_kind == "bypass":
+                self._emit_bypass_state(f.payload)
+                self._finish_device_read()
+            elif self._accept_device_state_push():
+                self._emit_bypass_state(f.payload)
         elif f.type == codec.MSG_DSP_VOLUME:
-            v = codec.unpack_volume(f.payload)
+            v = self._unpack_volume_payload(f.payload)
             if v:
-                self._safe_cb("on_volume", v)
+                if self._device_read_active and self._device_read_kind == "volume":
+                    self._safe_cb("on_volume", v)
+                    self._finish_device_read()
+                elif self._accept_device_state_push():
+                    self._safe_cb("on_volume", v)
         elif f.type == codec.MSG_DSP_METERS:
             now = self._clock()
             self._sub_confirmed = True
@@ -1001,6 +1200,7 @@ class PultTransport:
         # §19: meter numbers are per-session, so a reboot invalidates the list
         # the same way it invalidates parameter numbering (D-103).
         self._stop_meter_list_read()
+        self._reset_device_state()
         now = self._clock()
         # BOOTED discards the whole v0.1 model: its numbering is gone (§3.2, D-103).
         if self._conn_enabled and self._conn is not None:
@@ -1011,6 +1211,7 @@ class PultTransport:
             # model is only discarded — a second pass would carry the numbering
             # of the connection that just ended.
             self._reset_readiness()
+            self._device_state_done = False
             if self._model is not None:
                 self._model.stop()
             self._conn_fell_back = False
@@ -1037,6 +1238,27 @@ class PultTransport:
             self._meter_read_seq = None
             self._meter_read_wanted = False
             self._meter_reader.stop()
+            self._meter_list_phase_done()
+            return
+        if self._device_read_seq is not None and for_seq == self._device_read_seq:
+            self._device_read_seq = None
+            if result != codec.ACK_OK:
+                if (
+                    self._device_read_kind == "bypass"
+                    and result == codec.ACK_UNSUPPORTED
+                ):
+                    self._report_bypass_unavailable()
+                elif self._device_read_kind == "volume":
+                    self._safe_cb("on_error", {
+                        "kind": "volume_read",
+                        "detail": codec.ACK_NAMES.get(result, str(result)),
+                    })
+                else:
+                    self._safe_cb("on_error", {
+                        "kind": f"{self._device_read_kind}_read",
+                        "detail": codec.ACK_NAMES.get(result, str(result)),
+                    })
+                self._finish_device_read(failed=True)
             return
         if self._sub_waiting_ack and for_seq == self._sub_seq:
             self._sub_waiting_ack = False

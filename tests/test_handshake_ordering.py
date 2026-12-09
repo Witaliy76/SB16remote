@@ -71,8 +71,12 @@ GET_CAPS = codec.MSG_DSP_GET_CAPS
 GET_DESC = codec.MSG_DSP_GET_DESC
 GET_STATE = codec.MSG_DSP_GET_STATE
 GET_METER_DESC = proto_v1.MSG_GET_METER_DESC
+GET_BYPASS = proto_v1.MSG_BYPASS
+GET_VOLUME_STATE = proto_v1.MSG_VOLUME
 SUBSCRIBE = codec.MSG_DSP_SUBSCRIBE
 SET_VOLUME = codec.MSG_DSP_SET_VOLUME
+
+DEVICE_STATE_TYPES = frozenset({GET_BYPASS, GET_VOLUME_STATE})
 
 MODEL_TYPES = frozenset({GET_CAPS, GET_DESC, GET_STATE})
 V1_ONLY_TYPES = frozenset({
@@ -88,6 +92,8 @@ _NAMES = {
     GET_DESC: "GET_DESC",
     GET_STATE: "GET_STATE",
     GET_METER_DESC: "GET_METER_DESC",
+    GET_BYPASS: "GET_BYPASS",
+    GET_VOLUME_STATE: "GET_VOLUME_READ",
     SUBSCRIBE: "SUBSCRIBE",
     SET_VOLUME: "SET_VOLUME",
     codec.MSG_ACK: "ACK",
@@ -119,6 +125,8 @@ def label(f: codec.Frame) -> str:
         mask, hz, tail = parse_subscribe(f.payload)
         extra = f"mask=0x{mask:04X},hz={hz}" + (",tail" if tail else "")
         return f"{name}[{extra}]"
+    if f.type == SET_VOLUME and len(f.payload) == 0:
+        return "GET_VOLUME_READ"
     if f.type == SET_VOLUME and len(f.payload) >= 4:
         return f"{name}[{struct.unpack_from('<h', f.payload, 0)[0]}]"
     return name
@@ -342,6 +350,34 @@ class Bench:
             time.sleep(0.003)
         raise AssertionError(f"never reached {mark!r}\n  outbound: {self.dump()}")
 
+    def _find_device_state_read(self, since: int = 0):
+        served = self._served_set()
+        for i, f in enumerate(self.frames()):
+            if i < since or i in served:
+                continue
+            if f.type == GET_BYPASS and len(f.payload) == 0:
+                return i, f
+            if f.type == GET_VOLUME_STATE and len(f.payload) == 0:
+                return i, f
+        return None
+
+    def serve_device_state_reads(self, since: int = 0) -> None:
+        """§16 / §17 reads that precede the first SUBSCRIBE on a v1 link."""
+        end = time.monotonic() + 3.0
+        while time.monotonic() < end:
+            if getattr(self.t, "_device_state_done", True):
+                return
+            hit = self._find_device_state_read(since)
+            if hit:
+                i, f = hit
+                self._served_set().add(i)
+                self.answer_with_module(f)
+                continue
+            time.sleep(0.003)
+        raise AssertionError(
+            f"device state reads did not finish\n  outbound: {self.dump()}"
+        )
+
     def serve_subscribe_with_tail(self, since: int = 0) -> int:
         """Answer the first BLOCK_METERS SUBSCRIBE; earlier plain ones stay unanswered."""
         box: list = []
@@ -380,6 +416,7 @@ class Bench:
         self.serve_handshake(session=session)
         self.serve_until("model", MODEL_TYPES)
         self.serve_until("meter_list", {GET_METER_DESC})
+        self.serve_device_state_reads()
         self.serve_subscribe_with_tail()
         self.pump_meters()
 
@@ -469,11 +506,13 @@ class BenchTestCase(unittest.TestCase):
             )
 
     def assertNoneOf(self, forbidden, since: int = 0, msg: str = "") -> None:
-        bad = [
-            f"#{since + i} {label(f)}"
-            for i, f in enumerate(self.b.frames()[since:])
-            if f.type in forbidden
-        ]
+        bad = []
+        for i, f in enumerate(self.b.frames()[since:], start=since):
+            if f.type not in forbidden:
+                continue
+            if f.type == SET_VOLUME and len(f.payload) == 0:
+                continue
+            bad.append(f"#{i} {label(f)}")
         if bad:
             self.fail(f"{msg}: forbidden frames {bad}\n  outbound: {self.b.dump()}")
 
@@ -557,6 +596,7 @@ class TestT03ModelBeforeSubscribe(BenchTestCase):
         b.serve_handshake()
         b.serve_until("model", MODEL_TYPES)
         b.serve_until("meter_list", {GET_METER_DESC})
+        b.serve_device_state_reads()
         b.serve_subscribe_with_tail()
         b.assert_ordered(self, b.epoch, b.module)
 
@@ -578,6 +618,7 @@ class TestT03ModelBeforeSubscribe(BenchTestCase):
                 )
         self.assertFalse(b.has_mark("meter_list"))
         b.serve_until("meter_list", {GET_METER_DESC})
+        b.serve_device_state_reads()
         i = b.serve_subscribe_with_tail()
         _mask, _hz, tail = parse_subscribe(b.frames()[i].payload)
         fp, _n, bits, ok = tail
@@ -656,6 +697,7 @@ class TestT04Booted(BenchTestCase):
         b.serve_handshake()
         b.serve_until("model", MODEL_TYPES)
         b.serve_until("meter_list", {GET_METER_DESC})
+        b.serve_device_state_reads(since=boot_idx)
         b.serve_subscribe_with_tail(since=boot_idx)
         b.quiet()
         b.clock.advance(0.3)
@@ -673,6 +715,7 @@ class TestT04Booted(BenchTestCase):
         b.serve_handshake()
         b.serve_until("model", MODEL_TYPES)
         b.serve_until("meter_list", {GET_METER_DESC})
+        b.serve_device_state_reads(since=boot_idx)
         i = b.serve_subscribe_with_tail(since=boot_idx)
         b.quiet()
         _mask, _hz, tail = parse_subscribe(b.frames()[i].payload)
@@ -711,6 +754,7 @@ class TestT04Booted(BenchTestCase):
         b.serve_handshake()
         b.serve_until("model", MODEL_TYPES)
         b.serve_until("meter_list", {GET_METER_DESC})
+        b.serve_device_state_reads(since=b._epoch_info[b.epoch][1])
         b.serve_subscribe_with_tail(since=b._epoch_info[b.epoch][1])
         b.assert_ordered(self, b.epoch, b.module)
 
@@ -726,6 +770,7 @@ class TestT04bEarlyBooted(BenchTestCase):
         b.serve_handshake()
         b.serve_until("model", MODEL_TYPES)
         b.serve_until("meter_list", {GET_METER_DESC})
+        b.serve_device_state_reads(since=boot_idx)
         b.serve_subscribe_with_tail(since=boot_idx)
         b.assert_ordered(self, b.epoch, fresh)
         b.pump_meters()
@@ -777,7 +822,10 @@ class TestT04bEarlyBooted(BenchTestCase):
 
 class TestT05PendingSet(BenchTestCase):
     def _volumes_after(self, since: int) -> List[int]:
-        return [volume_of(f) for f in self.b.frames()[since:] if f.type == SET_VOLUME]
+        return [
+            volume_of(f) for f in self.b.frames()[since:]
+            if f.type == SET_VOLUME and len(f.payload) >= 4
+        ]
 
     def test_set_queued_during_handshake_waits_and_keeps_last_value(self):
         b = self.b
@@ -827,6 +875,7 @@ class TestT05PendingSet(BenchTestCase):
         b.serve_handshake(role=proto_v1.ROLE_OBSERVER)
         b.serve_until("model", MODEL_TYPES)
         b.serve_until("meter_list", {GET_METER_DESC})
+        b.serve_device_state_reads()
         b.serve_subscribe_with_tail()
         b.t.set_volume(-800, 0, 0)
         b.clock.advance(0.3)
@@ -845,6 +894,8 @@ class TestT05PendingSet(BenchTestCase):
 
         b.serve_handshake()
         b.serve_until("model", MODEL_TYPES)
+        b.serve_until("meter_list", {GET_METER_DESC})
+        b.serve_device_state_reads(since=boot_idx)
         b.quiet()
         b.assert_ordered(self, b.epoch, b.module, only={SET_VOLUME})
         sent = self._volumes_after(boot_idx)
