@@ -127,6 +127,7 @@ class PultBridge:
             on_model=self._on_model,
             on_link=self._on_link if self.v1_handshake else None,
             on_meter_list=self._on_meter_list,
+            on_bypass=self._on_bypass,
         )
 
     def _fresh_state(self) -> Dict[str, Any]:
@@ -157,6 +158,8 @@ class PultBridge:
             "link_at": 0.0,
             # §19: the meter list of this session, as counts only.
             "meter_list": None,
+            # §16 bypass: None = unknown; dict with available/on/… after a v1 read.
+            "bypass": None,
             "logs": [],
             "stats": {},
             "errors": [],
@@ -265,6 +268,7 @@ class PultBridge:
         self._state["link"] = None
         self._state["link_at"] = 0.0
         self._state["meter_list"] = None
+        self._state["bypass"] = None
         # The model's numbering is valid for one session only (D-103).
         self._state["model"] = None
         self._state["model_at"] = 0.0
@@ -1084,6 +1088,17 @@ class PultBridge:
 
     # ---- meters (§19, §19.1, §20) -------------------------------------
 
+    def _on_bypass(self, info: dict) -> None:
+        with self._lock:
+            self._note_frame()
+            out: Dict[str, Any] = {"available": bool(info.get("available"))}
+            if out["available"]:
+                out["on"] = int(info.get("on", 0))
+                out["transitioning"] = int(info.get("transitioning", 0))
+                out["state_revision"] = int(info.get("state_revision", 0))
+                out["origin_session_id"] = int(info.get("origin_session_id", 0))
+            self._state["bypass"] = out
+
     def _on_meter_list(self, info: dict) -> None:
         """The module declared its meter list: keep the counters, warn on gaps."""
         missing = list(info.get("missing") or [])
@@ -1182,6 +1197,10 @@ class PultBridge:
                 self._state["format"] = None
                 self._state["meters"] = None
                 self._state["meters_at"] = 0.0
+                self._state["bypass"] = None
+                self._state["meter_list"] = None
+                self._state["link"] = None
+                self._state["link_at"] = 0.0
                 # BOOTED discards the whole v0.1 model: new numbering, new read.
                 self._state["model"] = None
                 self._state["model_at"] = 0.0

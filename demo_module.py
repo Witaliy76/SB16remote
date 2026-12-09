@@ -143,6 +143,10 @@ class FakeModule:
         self._session_open = False
         # Faults a test can set from the outside, same style as the v0.1 ones.
         self.refuse_session: Optional[int] = None
+        self._bypass_on = 0
+        self._bypass_transitioning = 0
+        # Optional override for tests (§6.1 feature_bits).
+        self.caps_feature_bits: Optional[int] = None
 
         # ---- meter registry (§19, §19.1, §20) ---------------------------
         # The published ids of §19.1 are what a real module declares; the demo
@@ -470,6 +474,16 @@ class FakeModule:
         )
         self._queue_frame(codec.MSG_DSP_VOLUME, payload)
 
+    def _queue_bypass_state(self) -> None:
+        payload = struct.pack(
+            "<BBII",
+            self._bypass_on,
+            self._bypass_transitioning,
+            self._revision,
+            self._host_session_id,
+        )
+        self._queue_frame(proto_v1.MSG_BYPASS_STATE, payload)
+
     # ---- v0.1 model requests (§3.2.1-3.2.4) ------------------------------
 
     def _identity_tlvs(self) -> bytes:
@@ -483,12 +497,22 @@ class FakeModule:
         )
 
     def _model_caps(self) -> codec.Caps:
+        if self.caps_feature_bits is not None:
+            feature_bits = int(self.caps_feature_bits)
+        elif self.v1_handshake:
+            feature_bits = (
+                DEMO_FEATURES_V01
+                | proto_v1.FEAT_METER_DESC
+                | proto_v1.FEAT_BYPASS_RW
+            )
+        else:
+            feature_bits = DEMO_FEATURES_V01
         return codec.Caps(
             dsp_proto_version=DEMO_PROTO_V01,
             layout_fp=self.layout_fp,
             param_count=len(self._params),
             slot_count=self._slot_count,
-            feature_bits=DEMO_FEATURES_V01,
+            feature_bits=feature_bits,
             max_rate_hz=demo_chain.MAX_RATE_HZ,
             slot_bits_mask=demo_chain.SLOT_BITS_MASK,
             name=demo_chain.DEVICE_NAME,
@@ -706,6 +730,26 @@ class FakeModule:
         self._session_open = False
         self._queue_ack(f.seq, codec.ACK_OK)
 
+    def _handle_bypass(self, f: codec.Frame) -> None:
+        """§16: empty payload reads bypass; a write is not emulated in the demo."""
+        if f.payload:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_OK)
+        self._queue_bypass_state()
+
+    def _handle_volume_cmd(self, f: codec.Frame) -> None:
+        """§17: empty payload reads; SET_VOLUME layout stays on codec.MSG_DSP_SET_VOLUME."""
+        if not f.payload:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_OK)
+            self._queue_volume()
+            return
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+
     def _handle_volume_owner(self, f: codec.Frame) -> None:
         """§27: empty payload reads, ``u8 owner`` (0..2) writes; answer is DSP_VOLUME."""
         if not f.payload:
@@ -741,6 +785,10 @@ class FakeModule:
             self._handle_session_close(f)
         elif self.v1_handshake and f.type == proto_v1.MSG_VOLUME_OWNER:
             self._handle_volume_owner(f)
+        elif self.v1_handshake and f.type == proto_v1.MSG_BYPASS:
+            self._handle_bypass(f)
+        elif self.v1_handshake and f.type == proto_v1.MSG_VOLUME:
+            self._handle_volume_cmd(f)
         elif self.model_version >= 1 and f.type in (
             codec.MSG_DSP_GET_CAPS,
             codec.MSG_DSP_GET_DESC,
