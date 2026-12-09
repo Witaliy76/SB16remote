@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Union
 
 import console_reader as cr
 import labels
+import meters as meters_registry
 import transport as tr
 import ui_model
 from demo_module import FakeModule, DemoConsoleReader, make_demo_transport_hooks
@@ -125,6 +126,7 @@ class PultBridge:
             on_volume_ack=self._on_volume_ack,
             on_model=self._on_model,
             on_link=self._on_link if self.v1_handshake else None,
+            on_meter_list=self._on_meter_list,
         )
 
     def _fresh_state(self) -> Dict[str, Any]:
@@ -153,6 +155,8 @@ class PultBridge:
             # A summary only: the dataclasses themselves never reach js_api.
             "link": None,
             "link_at": 0.0,
+            # §19: the meter list of this session, as counts only.
+            "meter_list": None,
             "logs": [],
             "stats": {},
             "errors": [],
@@ -260,6 +264,7 @@ class PultBridge:
         # old connection must not survive it.
         self._state["link"] = None
         self._state["link_at"] = 0.0
+        self._state["meter_list"] = None
         # The model's numbering is valid for one session only (D-103).
         self._state["model"] = None
         self._state["model_at"] = 0.0
@@ -547,6 +552,9 @@ class PultBridge:
                 "out_peak_db": peak,
                 "out_rms_db": list(rms) if rms is not None else None,
             }
+            widgets = self._meter_widgets_unlocked(meters)
+            if widgets is not None:
+                out["widgets"] = widgets
             self._last_meters_out = out
             self._peak_acc = None
             return dict(out)
@@ -1072,6 +1080,90 @@ class PultBridge:
             self._state["meters"] = m
             self._state["meters_at"] = now
             self._accumulate_peaks_unlocked(m)
+
+
+    # ---- meters (§19, §19.1, §20) -------------------------------------
+
+    def _on_meter_list(self, info: dict) -> None:
+        """The module declared its meter list: keep the counters, warn on gaps."""
+        missing = list(info.get("missing") or [])
+        with self._lock:
+            self._state["meter_list"] = {
+                "count": int(info.get("count") or 0),
+                "meters_fp": int(info.get("meters_fp") or 0),
+                "missing": missing,
+            }
+            if missing:
+                # §19.1: a published id the module does not declare leaves its
+                # widget blank; that is worth one line, not an error.
+                self._append_log(
+                    "WARN",
+                    f"индикаторов §19.1 не объявлено: {len(missing)} "
+                    + ", ".join(missing[:6])
+                    + (" …" if len(missing) > 6 else ""),
+                )
+
+    def _meter_widgets_unlocked(self, meters: dict) -> Optional[dict]:
+        """Widget-shaped readings by published id (§19.1), or None without them.
+
+        Everything here comes from BLOCK_METERS; a v0 module sends none of it, so
+        the widgets stay blank instead of showing invented numbers.
+        """
+        block = meters.get("block")
+        if not block:
+            return None
+        quality = self._quality_value_unlocked()
+        agc = meters_registry.AgcView.from_readings(block)
+        mb = meters_registry.MultibandView.from_readings(block, quality)
+        lufs = meters_registry.LufsView.from_readings(block)
+        limiter = meters_registry.LimiterView.from_readings(
+            block, int(meters.get("clips_total") or 0)
+        )
+        return {
+            "agc2": {
+                "gain_low_db": agc.gain_low_db,
+                "gain_high_db": agc.gain_high_db,
+                "gain_s_low_db": agc.gain_s_low_db,
+                "gain_s_high_db": agc.gain_s_high_db,
+            },
+            "multiband": {
+                "active_bands": mb.active_bands,
+                "bands": [
+                    {
+                        "in_db": band.in_db,
+                        "out_db": band.out_db,
+                        "gr_db": band.gr_db,
+                        "neutral": band.is_neutral,
+                    }
+                    for band in mb.bands
+                ],
+            },
+            "limiter": {
+                # §19.1: the clip widget counts with clips_total, never safety_clips.
+                "gr_db": limiter.gr_db,
+                "clips_total": limiter.clips_total,
+                "safety_clips_display": limiter.safety_clips_display,
+            },
+            "lufs": {
+                "m": lufs.momentary,
+                "s": lufs.short_term,
+                "station": lufs.station,
+                "station_valid": lufs.station_valid,
+            },
+        }
+
+    def _quality_value_unlocked(self) -> Optional[str]:
+        """The multiband ``quality`` setting, which decides the active band count."""
+        model = self._model
+        if model is None:
+            return None
+        for param, value in zip(model.params, model.values):
+            if param.param_id == "multiband.quality":
+                names = ("eco", "normal", "hq")
+                idx = int(round(float(value)))
+                if 0 <= idx < len(names):
+                    return names[idx]
+        return None
 
     def _on_event(self, ev: dict) -> None:
         need_discard = False

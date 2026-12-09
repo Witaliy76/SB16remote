@@ -119,8 +119,8 @@
           </span>
         </div>
 
-        <div class="agc-meters">
-          <div class="agc-col">
+        <div class="agc-meters" id="agcMeters">
+          <div class="agc-col" data-agc="low">
             <div class="m-read">—</div>
             <div class="agc-body">
               <div class="m-scale abs">
@@ -134,7 +134,7 @@
             </div>
             <div class="m-lab">НЧ</div>
           </div>
-          <div class="agc-col">
+          <div class="agc-col" data-agc="high">
             <div class="m-read">—</div>
             <div class="agc-body">
               <div class="m-scale abs">
@@ -175,44 +175,7 @@
           <span class="chip unknown">Eco · 3 пол.</span>
         </div>
 
-        <div class="mb-meters">
-          <div class="gr-col">
-            <div class="m-read">—</div>
-            <div class="gr-body">
-              <div class="m-scale abs">
-                <span style="top:0%">0</span>
-                <span style="top:50%">−6</span>
-                <span style="top:100%">−12</span>
-              </div>
-              <div class="seg-bar empty"></div>
-            </div>
-            <div class="m-lab">НЧ</div>
-          </div>
-          <div class="gr-col">
-            <div class="m-read">—</div>
-            <div class="gr-body">
-              <div class="m-scale abs">
-                <span style="top:0%">0</span>
-                <span style="top:50%">−6</span>
-                <span style="top:100%">−12</span>
-              </div>
-              <div class="seg-bar empty"></div>
-            </div>
-            <div class="m-lab">СЧ</div>
-          </div>
-          <div class="gr-col">
-            <div class="m-read">—</div>
-            <div class="gr-body">
-              <div class="m-scale abs">
-                <span style="top:0%">0</span>
-                <span style="top:50%">−6</span>
-                <span style="top:100%">−12</span>
-              </div>
-              <div class="seg-bar empty"></div>
-            </div>
-            <div class="m-lab">ВЧ</div>
-          </div>
-        </div>
+        <div class="mb-meters" id="mbMeters"></div>
 
         <label class="hslider"><span class="hl">Плотность</span>
           <input type="range" disabled />
@@ -235,7 +198,7 @@
         <div class="strip-sep"></div>
         <div class="need">нужен протокол v0.1</div>
 
-        <div class="lim-readout">— dB</div>
+        <div class="lim-readout" id="limReadout">— dB</div>
 
         <div class="lim-meter">
           <div class="m-scale abs lim-scale">
@@ -245,14 +208,14 @@
             <span style="top:75%">−9</span>
             <span style="top:100%">−12</span>
           </div>
-          <div class="seg-bar empty lim-bar"></div>
+          <div class="seg-bar empty lim-bar" id="limBar"></div>
         </div>
 
         <label class="hslider"><span class="hl">Потолок</span>
           <input type="range" disabled />
           <span class="hv">—</span>
         </label>
-        <div class="clip-box">Клип: —</div>
+        <div class="clip-box" id="clipBox">Клип: —</div>
       </section>
 
       <!-- Output -->
@@ -310,9 +273,11 @@
             <label class="sw"><input type="checkbox" disabled /><span></span> Тонкомпенсация</label>
             <label class="sw"><input type="checkbox" disabled /><span></span> Ночной режим</label>
           </div>
-          <div class="lufs-box" title="нужен протокол v0.1">
+          <div class="lufs-box" id="lufsBox" title="M / S и оценка станции; интеграл (§19.1) не передаётся">
             <span class="lufs-lab">LUFS</span>
-            <span class="lufs-val">—</span>
+            <span class="lufs-val" id="lufsM">—</span>
+            <span class="lufs-sub" id="lufsS">S —</span>
+            <span class="lufs-sub" id="lufsStation">Ст —</span>
           </div>
         </div>
       </section>

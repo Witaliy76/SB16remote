@@ -907,3 +907,36 @@ select, .btn, button {
   .prow .plab { font-size: 9px; }
   .prow .pval { font-size: 9px; }
 }
+
+/* ---------- §19.1 widget readings ---------- */
+/* The multiband and limiter bars are filled from BLOCK_METERS by id; the neutral
+   tail of an inactive band is drawn as an empty column, not as a level. */
+.lufs-sub {
+  font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* A reduction bar grows downward from 0 at the top (§19.1: 0..-24 dB), so the
+   fill is anchored at the top and its height is the reduction itself. */
+.seg-bar { position: relative; overflow: hidden; }
+.seg-bar::after {
+  content: ""; position: absolute; left: 1px; right: 1px; top: 1px;
+  height: var(--fill, 0%); border-radius: 2px; pointer-events: none;
+  background: linear-gradient(180deg, #f59e0b, #eab308);
+}
+/* AGC2 is bidirectional: the reading grows up for gain, down for attenuation,
+   from the zero line in the middle. */
+.bidir-bar { position: relative; overflow: hidden; }
+.bidir-bar::before, .bidir-bar::after {
+  content: ""; position: absolute; left: 1px; right: 1px; pointer-events: none;
+  border-radius: 2px; background: linear-gradient(180deg, #84cc16, #22c55e);
+}
+.bidir-bar::before { bottom: 50%; height: var(--up, 0%); }
+.bidir-bar::after { top: 50%; height: var(--down, 0%); }
+/* The zero line sits above both fills, so +3 and -3 read the same way. */
+.bidir-bar .zero-line { z-index: 3; }
+.lufs-box.invalid .lufs-sub:last-child { opacity: 0.45; }
+.gr-col.neutral .seg-bar { opacity: 0.35; }
+.gr-col.neutral .m-read { opacity: 0.5; }
+.agc-col .m-read.live { color: var(--fg, #d7dde7); }
+.lim-readout.live { color: var(--fg, #d7dde7); }
+.clip-box.live { color: var(--fg, #d7dde7); border-color: #3a4353; }
