@@ -431,3 +431,186 @@ def assemble_content(pieces: List[proto_v1.PresetDataFrame]) -> bytes:
     if missing:
         raise ValueError(f"preset content is missing {missing} of {total} bytes")
     return bytes(body)
+
+
+def preset_id_hex(preset_id: bytes) -> str:
+    """§26: 16-byte id as lowercase hex for JSON-safe bridge state."""
+    if len(preset_id) != proto_v1.PRESET_ID_SIZE:
+        raise ValueError(f"preset_id is {len(preset_id)} bytes, must be 16")
+    return bytes(preset_id).hex()
+
+
+def preset_id_from_hex(text: str) -> bytes:
+    """Parse a hex preset id from the UI; raises ``ValueError`` on bad input."""
+    if not isinstance(text, str):
+        raise ValueError("preset id must be a hex string")
+    cleaned = text.strip().lower()
+    try:
+        raw = bytes.fromhex(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"invalid preset id hex: {text!r}") from exc
+    if len(raw) != proto_v1.PRESET_ID_SIZE:
+        raise ValueError(f"preset id is {len(raw)} bytes, must be 16")
+    return raw
+
+
+def entry_to_dict(entry: proto_v1.PresetEntry) -> dict:
+    """One list row for js_api (no raw bytes)."""
+    return {"id": preset_id_hex(entry.preset_id), "name": entry.name}
+
+
+def summarize_content(content: proto_v1.PresetContentFrame) -> dict:
+    """Readable preview of decoded preset content (JSON-safe)."""
+    return {
+        "record_count": len(content.records),
+        "blocks": [
+            {"name": rec.name, "on": bool(rec.on)} for rec in content.blocks()
+        ],
+        "params": [
+            {"id": rec.name, "value": rec.value} for rec in content.params()
+        ],
+        "checks": [rec.name for rec in content.checks()],
+        "coordinator_on": content.coord_switch(),
+    }
+
+
+class PresetListReader:
+    """Collect the paged ``PRESET_LIST`` of one read (§26).
+
+    Same ownership model as :class:`meters.MeterListReader`: the serial owner
+    feeds frames and passes ``send``; this object only decides the next page.
+    """
+
+    IDLE = "idle"
+    READING = "reading"
+    DONE = "done"
+    FAILED = "failed"
+
+    def __init__(self, on_done, *, max_pages: int = 64) -> None:
+        self._on_done = on_done
+        self._max_pages = int(max_pages)
+        self.phase = self.IDLE
+        self._pages: List[proto_v1.PresetListFrame] = []
+        self._next = 0
+        self._page_count = 0
+
+    def start(self) -> bytes:
+        self.phase = self.READING
+        self._pages = []
+        self._next = 0
+        self._page_count = 0
+        return proto_v1.encode_get_preset_list(0, 0)
+
+    @property
+    def page_count(self) -> int:
+        return self._page_count
+
+    def stop(self) -> None:
+        self.phase = self.IDLE
+        self._pages = []
+        self._next = 0
+        self._page_count = 0
+
+    def wants_page(self) -> Optional[bytes]:
+        if self.phase != self.READING:
+            return None
+        if not self._pages:
+            return proto_v1.encode_get_preset_list(self._next, 0)
+        req = next_list_request(self._pages[-1])
+        return req
+
+    def on_frame(self, frame: proto_v1.Frame) -> bool:
+        if self.phase != self.READING:
+            return False
+        if frame.type != proto_v1.MSG_PRESET_LIST:
+            return False
+        try:
+            page = proto_v1.decode_preset_list(frame.payload)
+        except proto_v1.ProtoDecodeError:
+            self.phase = self.FAILED
+            return True
+        if page.first_index != self._next:
+            return True
+        self._pages.append(page)
+        self._next = page.first_index + page.count
+        self._page_count += 1
+        if page.count == 0 and page.left > 0:
+            self.phase = self.FAILED
+            return True
+        if page.left == 0:
+            self._finish()
+            return True
+        if self._page_count >= self._max_pages:
+            self.phase = self.FAILED
+            return True
+        return True
+
+    def _finish(self) -> None:
+        self.phase = self.DONE
+        merged = collect_list_pages(self._pages)
+        if self._on_done is not None:
+            self._on_done(merged)
+
+
+class PresetContentReader:
+    """Collect the paged ``GET_PRESET`` body of one stored preset (§26)."""
+
+    IDLE = "idle"
+    READING = "reading"
+    DONE = "done"
+    FAILED = "failed"
+
+    def __init__(self, preset_id: bytes, on_done) -> None:
+        self._preset_id = PresetTransfer._check_id(preset_id)
+        self._on_done = on_done
+        self.phase = self.IDLE
+        self._pieces: List[proto_v1.PresetDataFrame] = []
+
+    def start(self) -> bytes:
+        self.phase = self.READING
+        self._pieces = []
+        return proto_v1.encode_get_preset(self._preset_id, 0)
+
+    def wants_page(self) -> Optional[bytes]:
+        if self.phase != self.READING:
+            return None
+        if not self._pieces:
+            return proto_v1.encode_get_preset(self._preset_id, 0)
+        return next_read_request(self._pieces[-1])
+
+    def on_frame(self, frame: proto_v1.Frame) -> bool:
+        if self.phase != self.READING:
+            return False
+        if frame.type != proto_v1.MSG_PRESET_DATA:
+            return False
+        try:
+            piece = proto_v1.decode_preset_data(frame.payload)
+        except proto_v1.ProtoDecodeError:
+            self.phase = self.FAILED
+            return True
+        if piece.preset_id != self._preset_id:
+            return True
+        if self._pieces and piece.total_size != self._pieces[0].total_size:
+            self.phase = self.FAILED
+            return True
+        # Ignore duplicate offsets; accept new data.
+        for prev in self._pieces:
+            if prev.offset == piece.offset:
+                return True
+        self._pieces.append(piece)
+        end = piece.end_offset
+        if end >= piece.total_size:
+            self._finish()
+            return True
+        return True
+
+    def _finish(self) -> None:
+        self.phase = self.DONE
+        try:
+            body = assemble_content(self._pieces)
+            content = proto_v1.decode_preset_content(body)
+        except (ValueError, proto_v1.ProtoDecodeError):
+            self.phase = self.FAILED
+            return
+        if self._on_done is not None:
+            self._on_done(content, len(body))

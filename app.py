@@ -55,7 +55,15 @@ def parse_args(argv=None):
         help="Run the DFE v1.0 handshake (PING/PROTOCOL_INFO/DEVICE_INFO/SESSION_OPEN) "
              "before reading the parameter model",
     )
-    return p.parse_args(argv)
+    p.add_argument(
+        "--demo-admin",
+        action="store_true",
+        help="Demo only: request Admin at SESSION_OPEN (requires --demo and --v1)",
+    )
+    args = p.parse_args(argv)
+    if args.demo_admin and (not args.demo or not args.v1):
+        p.error("--demo-admin requires both --demo and --v1")
+    return args
 
 
 def _window_geometry():
@@ -99,6 +107,7 @@ def main(argv=None) -> int:
         volume_on_subscribe=args.volume_on_subscribe,
         demo_model_version=0 if args.demo_v0 else 1,
         v1_handshake=args.v1,
+        demo_admin=args.demo_admin,
     )
     geom = _window_geometry()
 

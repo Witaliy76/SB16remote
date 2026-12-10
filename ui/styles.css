@@ -95,6 +95,29 @@ select, .btn, button {
 }
 .presets { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; white-space: nowrap; }
 
+.device-presets {
+  display: none;
+  margin: 0 6px 4px; padding: 6px 8px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+  font-size: 11px;
+}
+.device-presets.is-active { display: block; }
+.device-presets.disabled-block { opacity: 0.55; pointer-events: none; }
+.device-presets-h {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 4px;
+}
+.device-presets-h h2 { margin: 0; font-size: 11px; font-weight: 600; }
+.device-presets-hint { flex: 1; color: var(--muted); font-size: 10px; }
+.device-presets-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; }
+.device-presets-label { display: flex; flex-direction: column; gap: 2px; min-width: 140px; }
+.device-presets-label select { max-width: 220px; }
+.device-presets-preview {
+  margin: 4px 0 0; padding: 4px 6px; max-height: 72px; overflow: auto;
+  background: #12151a; border: 1px solid var(--border); border-radius: 4px;
+  font-size: 10px; white-space: pre-wrap;
+}
+.device-presets-status { margin: 2px 0 0; color: var(--muted); font-size: 10px; min-height: 1.2em; }
+
 .conn {
   display: flex; align-items: center; gap: 5px; flex: 0 0 auto;
   padding: 2px 8px; border-radius: 999px; background: #1a2220;
