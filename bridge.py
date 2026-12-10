@@ -15,6 +15,8 @@ from typing import Any, Callable, Dict, List, Optional, Union
 import console_reader as cr
 import labels
 import meters as meters_registry
+import presets as device_presets
+import proto_v1
 import transport as tr
 import ui_model
 from demo_module import FakeModule, DemoConsoleReader, make_demo_transport_hooks
@@ -58,6 +60,7 @@ class PultBridge:
         volume_on_subscribe: bool = False,
         demo_model_version: int = 1,
         v1_handshake: bool = False,
+        demo_admin: bool = False,
         clock: Optional[Callable[[], float]] = None,
         transport_factory: Optional[Callable[..., tr.PultTransport]] = None,
         settings_path: Optional[Union[str, Path]] = None,
@@ -73,6 +76,7 @@ class PultBridge:
         # §1.1 handshake. Off by default: it sends four extra requests that a
         # module without PROTOCOL_INFO would only answer UNSUPPORTED.
         self.v1_handshake = bool(v1_handshake)
+        self.demo_admin = bool(demo_admin) and self.demo and self.v1_handshake
         self._lock = threading.Lock()
         self._transport: Optional[tr.PultTransport] = None
         self._demo_module: Optional[FakeModule] = None
@@ -128,6 +132,7 @@ class PultBridge:
             on_link=self._on_link if self.v1_handshake else None,
             on_meter_list=self._on_meter_list,
             on_bypass=self._on_bypass,
+            on_device_presets=self._on_device_presets,
         )
 
     def _fresh_state(self) -> Dict[str, Any]:
@@ -160,6 +165,7 @@ class PultBridge:
             "meter_list": None,
             # §16 bypass: None = unknown; dict with available/on/… after a v1 read.
             "bypass": None,
+            "device_presets": self._fresh_device_presets(),
             "logs": [],
             "stats": {},
             "errors": [],
@@ -176,6 +182,177 @@ class PultBridge:
                 "connected_port": "",
             },
         }
+
+    @staticmethod
+    def _fresh_device_presets() -> Dict[str, Any]:
+        return {
+            "status": "idle",
+            "error": None,
+            "items": [],
+            "max_presets": 0,
+            "max_size": 0,
+            "selected_id": "",
+            "preview": None,
+            "last_applied_id": "",
+            "apply_ack": False,
+            "apply_synced": False,
+        }
+
+    def _device_presets_gate_unlocked(self, st: Optional[dict] = None) -> tuple:
+        state = st if st is not None else self._state
+        if not self.v1_handshake:
+            return False, "нужен протокол v1"
+        link = state.get("link")
+        if not link:
+            return False, "сессия не готова"
+        model = state.get("model")
+        if not model:
+            return False, "модель не прочитана"
+        if not (int(model.get("feature_bits", 0)) & proto_v1.FEAT_PRESET_STORAGE):
+            return False, "хранилище пресетов недоступно"
+        if self._compute_link_status(state, self._clock()) != "online":
+            return False, "нет связи"
+        return True, ""
+
+    @staticmethod
+    def _device_preset_apply_allowed_unlocked(state: dict) -> tuple:
+        """§2.2: PRESET_APPLY needs granted Admin, not Controller write rights."""
+        link = state.get("link") or {}
+        role = int(link.get("role") or 0)
+        if role < proto_v1.ROLE_ADMIN:
+            return False, "недостаточно прав (нужен Admin)"
+        return True, ""
+
+    def get_device_presets(self) -> dict:
+        with self._lock:
+            st = dict(self._state)
+            dp = dict(st.get("device_presets") or self._fresh_device_presets())
+        ok, reason = self._device_presets_gate_unlocked(st)
+        can_apply, apply_reason = self._device_preset_apply_allowed_unlocked(st)
+        dp["available"] = ok
+        dp["gate_reason"] = reason if not ok else ""
+        dp["can_apply"] = ok and can_apply
+        dp["apply_denied_reason"] = apply_reason if ok and not can_apply else ""
+        return dp
+
+    def refresh_device_presets(self) -> dict:
+        ok, reason = False, ""
+        with self._lock:
+            ok, reason = self._device_presets_gate_unlocked()
+            if not ok:
+                return {"ok": False, "error": reason}
+            dp = self._state.setdefault("device_presets", self._fresh_device_presets())
+            if dp.get("status") not in ("idle", "error"):
+                return {"ok": False, "error": "операция уже выполняется"}
+            dp["status"] = "list"
+            dp["error"] = None
+            t = self._transport
+        if t is None or not t.request_device_preset_list():
+            with self._lock:
+                dp = self._state.setdefault("device_presets", self._fresh_device_presets())
+                dp["status"] = "error"
+                dp["error"] = "не удалось начать чтение списка"
+            return {"ok": False, "error": "не удалось начать чтение списка"}
+        return {"ok": True}
+
+    def read_device_preset(self, preset_id: Any) -> dict:
+        try:
+            pid = device_presets.preset_id_from_hex(str(preset_id or ""))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        with self._lock:
+            ok, reason = self._device_presets_gate_unlocked()
+            if not ok:
+                return {"ok": False, "error": reason}
+            dp = self._state.setdefault("device_presets", self._fresh_device_presets())
+            if dp.get("status") not in ("idle", "error"):
+                return {"ok": False, "error": "операция уже выполняется"}
+            dp["status"] = "preview"
+            dp["error"] = None
+            dp["selected_id"] = device_presets.preset_id_hex(pid)
+            dp["preview"] = None
+            t = self._transport
+        if t is None or not t.request_device_preset_read(pid):
+            with self._lock:
+                dp = self._state.setdefault("device_presets", self._fresh_device_presets())
+                dp["status"] = "error"
+                dp["error"] = "не удалось начать чтение пресета"
+            return {"ok": False, "error": "не удалось начать чтение пресета"}
+        return {"ok": True, "id": device_presets.preset_id_hex(pid)}
+
+    def apply_device_preset(self, preset_id: Any) -> dict:
+        try:
+            pid = device_presets.preset_id_from_hex(str(preset_id or ""))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        with self._lock:
+            ok, reason = self._device_presets_gate_unlocked()
+            if not ok:
+                return {"ok": False, "error": reason}
+            ok_role, role_err = self._device_preset_apply_allowed_unlocked(self._state)
+            if not ok_role:
+                return {"ok": False, "error": role_err}
+            dp = self._state.setdefault("device_presets", self._fresh_device_presets())
+            if dp.get("status") not in ("idle", "error"):
+                return {"ok": False, "error": "операция уже выполняется"}
+            dp["status"] = "applying"
+            dp["error"] = None
+            dp["apply_ack"] = False
+            dp["apply_synced"] = False
+            dp["selected_id"] = device_presets.preset_id_hex(pid)
+            t = self._transport
+        if t is None or not t.request_device_preset_apply(pid):
+            with self._lock:
+                dp = self._state.setdefault("device_presets", self._fresh_device_presets())
+                dp["status"] = "error"
+                dp["error"] = "не удалось отправить применение"
+            return {"ok": False, "error": "не удалось отправить применение"}
+        return {"ok": True, "id": device_presets.preset_id_hex(pid)}
+
+    def _on_device_presets(self, msg: dict) -> None:
+        kind = msg.get("kind")
+        with self._lock:
+            dp = self._state.setdefault("device_presets", self._fresh_device_presets())
+            if kind == "invalidated":
+                fresh = self._fresh_device_presets()
+                fresh["selected_id"] = dp.get("selected_id") or ""
+                self._state["device_presets"] = fresh
+                return
+            if kind == "list":
+                dp["status"] = "idle"
+                dp["items"] = list(msg.get("items") or [])
+                dp["max_presets"] = int(msg.get("max_presets") or 0)
+                dp["max_size"] = int(msg.get("max_size") or 0)
+                dp["error"] = None
+            elif kind == "preview":
+                dp["status"] = "idle"
+                dp["preview"] = {
+                    "id": msg.get("id", ""),
+                    "size": int(msg.get("size") or 0),
+                    "summary": dict(msg.get("summary") or {}),
+                }
+                dp["selected_id"] = msg.get("id") or dp.get("selected_id", "")
+                dp["error"] = None
+            elif kind == "apply_ack":
+                dp["apply_ack"] = True
+                dp["error"] = None
+            elif kind == "applied":
+                dp["status"] = "idle"
+                dp["apply_synced"] = True
+                dp["last_applied_id"] = msg.get("id") or ""
+                dp["apply_ack"] = True
+                dp["error"] = None
+                self._append_log(
+                    "LOG",
+                    f"пресет устройства применён: {msg.get('id', '')}",
+                )
+            elif kind == "error":
+                dp["status"] = "error"
+                dp["error"] = str(msg.get("detail") or "ошибка пресета")
+                self._append_log(
+                    "WARN",
+                    f"пресеты устройства ({msg.get('op', '?')}): {dp['error']}",
+                )
 
     # ---- lifecycle --------------------------------------------------------
 
@@ -238,6 +415,7 @@ class PultBridge:
                     volume_on_subscribe=self.volume_on_subscribe,
                     model_version=self.demo_model_version,
                     v1_handshake=self.v1_handshake,
+                    demo_admin=self.demo_admin,
                 )
             )
             self._demo_module = mod
@@ -245,6 +423,14 @@ class PultBridge:
             kwargs["find_port"] = find_port
         else:
             self._demo_module = None
+
+        if self.v1_handshake:
+            role = (
+                proto_v1.ROLE_ADMIN
+                if self.demo_admin
+                else proto_v1.ROLE_CONTROLLER
+            )
+            kwargs["requested_session_role"] = role
 
         if self._transport_factory is not None:
             self._transport = self._transport_factory(**kwargs)
@@ -1198,6 +1384,7 @@ class PultBridge:
                 self._state["meters"] = None
                 self._state["meters_at"] = 0.0
                 self._state["bypass"] = None
+                self._state["device_presets"] = self._fresh_device_presets()
                 self._state["meter_list"] = None
                 self._state["link"] = None
                 self._state["link_at"] = 0.0

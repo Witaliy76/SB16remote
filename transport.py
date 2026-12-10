@@ -17,6 +17,7 @@ import codec
 import connection_session as conn
 import meters as meters_registry
 import model_session as ms
+import presets as device_presets
 import proto_v1
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,9 @@ VOLUME_MIN_INTERVAL_S = 1.0 / 25.0  # at most 25 SET_VOLUME frames/s
 # §19: one paged METER_DESC read per session; a page is one short frame.
 METER_LIST_TIMEOUT_S = 0.50
 METER_LIST_RETRIES = 3
+PRESET_OP_TIMEOUT_S = 0.50
+PRESET_OP_RETRIES = 3
+PRESET_APPLY_EVENT_TIMEOUT_S = 5.0
 DEVICE_READ_TIMEOUT_S = ACK_TIMEOUT_S
 DEVICE_READ_RETRIES = ACK_MAX_RETRIES
 
@@ -88,6 +92,8 @@ class TransportCallbacks:
     on_meter_list: Optional[Callable[[dict], None]] = None
     # §16 bypass truth after a read or a device push (JSON-safe dict).
     on_bypass: Optional[Callable[[dict], None]] = None
+    # §26 device-side presets: list / preview / apply outcomes (JSON-safe).
+    on_device_presets: Optional[Callable[[dict], None]] = None
 
 
 class PultTransport:
@@ -103,6 +109,7 @@ class PultTransport:
         clock: Optional[Callable[[], float]] = None,
         serial_factory: Optional[Callable[..., SerialLike]] = None,
         find_port: Optional[Callable[[], Optional[str]]] = None,
+        requested_session_role: int = proto_v1.ROLE_CONTROLLER,
     ) -> None:
         self._cb = callbacks
         self._clock = clock or time.monotonic
@@ -167,6 +174,22 @@ class PultTransport:
         self._device_read_attempts = 0
         self._bypass_unavailable_sent = False
 
+        # §26: one user preset operation at a time (list, read, apply).
+        self._preset_list_reader = device_presets.PresetListReader(
+            self._on_preset_list_done
+        )
+        self._preset_content_reader: Optional[device_presets.PresetContentReader] = None
+        self._preset_job: Optional[str] = None
+        self._preset_read_seq: Optional[int] = None
+        self._preset_deadline = 0.0
+        self._preset_attempts = 0
+        self._preset_pages = 0
+        self._preset_apply_id: Optional[bytes] = None
+        self._preset_apply_ack = False
+        self._preset_apply_saw_event = False
+        self._preset_apply_saw_resync = False
+        self._preset_apply_deadline = 0.0
+
         # Last-value-wins pending volume (never auto-sent by transport).
         # ``gen`` is a bridge intent generation; ACK callbacks echo it so a
         # stale ACK cannot drop a newer intent (A→B→A safe).
@@ -206,6 +229,8 @@ class PultTransport:
         self._link_ready = False
         self._model_ready = False
         self._can_write = True
+        self._granted_role = proto_v1.ROLE_CONTROLLER
+        self._requested_session_role = int(requested_session_role)
 
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
@@ -263,6 +288,39 @@ class PultTransport:
         with self._lock:
             self._ping_requested = True
 
+    def request_device_preset_list(self) -> bool:
+        """Queue a §26 preset list read (serial thread). One op at a time."""
+        with self._lock:
+            if self._preset_job is not None:
+                return False
+            if not self._preset_storage_advertised():
+                return False
+            self._preset_job = "list"
+            return True
+
+    def request_device_preset_read(self, preset_id: bytes) -> bool:
+        with self._lock:
+            if self._preset_job is not None:
+                return False
+            if not self._preset_storage_advertised():
+                return False
+            self._preset_job = "read"
+            self._preset_apply_id = bytes(preset_id)
+            return True
+
+    def request_device_preset_apply(self, preset_id: bytes) -> bool:
+        with self._lock:
+            if self._preset_job is not None:
+                return False
+            # §2.2 / §26: PRESET_APPLY requires granted Admin, not write alone.
+            if self._granted_role < proto_v1.ROLE_ADMIN:
+                return False
+            if not self._preset_storage_advertised():
+                return False
+            self._preset_job = "apply"
+            self._preset_apply_id = bytes(preset_id)
+            return True
+
     def _resolve_target_port(self) -> Optional[str]:
         if self._port_pref is not None:
             return self._port_pref
@@ -310,6 +368,7 @@ class PultTransport:
         self._reset_readiness()
         self._stop_meter_list_read()
         self._reset_device_state()
+        self._reset_preset_ops()
         self._stop_model_session()
         if notify and was:
             self._safe_cb("on_connection", False, self._port_pref or "")
@@ -347,6 +406,7 @@ class PultTransport:
                 self._send_model_frame,
                 clock=self._clock,
                 client_id=self._client_id(),
+                requested_role=self._requested_session_role,
                 on_link=self._on_link_ready,
             )
         self._conn.start(self._clock())
@@ -363,6 +423,9 @@ class PultTransport:
     def _on_link_ready(self, link: object) -> None:
         self._link_ready = True
         # §2.2: an Observer may read and receive meters, nothing else.
+        self._granted_role = int(
+            getattr(link, "granted_role", proto_v1.ROLE_CONTROLLER)
+        )
         self._can_write = bool(getattr(link, "can_write", True))
         self._safe_cb("on_link", link)
         # §1.1 steps 5-7 (CAPS/DESC/STATE) come after the session is agreed.
@@ -376,6 +439,7 @@ class PultTransport:
         self._link_ready = False
         self._model_ready = False
         self._can_write = True
+        self._granted_role = proto_v1.ROLE_CONTROLLER
 
     def _set_model_ready(self) -> None:
         """The model read is resolved (done, or known to be v0): traffic may start.
@@ -491,6 +555,13 @@ class PultTransport:
         if self._dsp_caps is None:
             return False
         return self._dsp_caps.has(proto_v1.FEAT_METER_DESC)
+
+    def _preset_storage_advertised(self) -> bool:
+        if not self._link_ready or not self._model_ready:
+            return False
+        if self._dsp_caps is None:
+            return False
+        return self._dsp_caps.has(proto_v1.FEAT_PRESET_STORAGE)
 
     def _reset_device_state(self) -> None:
         self._dsp_caps = None
@@ -695,6 +766,196 @@ class PultTransport:
         )
         self._meter_read_deadline = now + METER_LIST_TIMEOUT_S
 
+    # ---- device presets (§26; user-initiated, one op at a time) ----------
+
+    def _clear_preset_job(self) -> None:
+        self._preset_job = None
+        self._preset_read_seq = None
+        self._preset_deadline = 0.0
+        self._preset_attempts = 0
+        self._preset_pages = 0
+        self._preset_apply_id = None
+        self._preset_apply_ack = False
+        self._preset_apply_saw_event = False
+        self._preset_apply_saw_resync = False
+        self._preset_apply_deadline = 0.0
+        self._preset_list_reader.stop()
+        self._preset_content_reader = None
+
+    def _reset_preset_ops(self) -> None:
+        self._clear_preset_job()
+        self._safe_cb("on_device_presets", {"kind": "invalidated"})
+
+    def _preset_op_ready(self) -> bool:
+        if not self._preset_storage_advertised():
+            return False
+        if not self._traffic_ready():
+            return False
+        return True
+
+    def _fail_preset_job(self, detail: str) -> None:
+        kind = self._preset_job or "unknown"
+        self._clear_preset_job()
+        self._safe_cb("on_device_presets", {"kind": "error", "op": kind, "detail": detail})
+
+    def _finish_preset_list(self, merged: device_presets.PresetListPage) -> None:
+        items = [device_presets.entry_to_dict(e) for e in merged.presets]
+        self._clear_preset_job()
+        self._safe_cb("on_device_presets", {
+            "kind": "list",
+            "items": items,
+            "max_presets": merged.max_presets,
+            "max_size": merged.max_size,
+        })
+
+    def _on_preset_list_done(self, merged: device_presets.PresetListPage) -> None:
+        self._finish_preset_list(merged)
+
+    def _on_preset_content_done(self, content, size: int) -> None:
+        pid = self._preset_apply_id
+        summary = device_presets.summarize_content(content)
+        self._clear_preset_job()
+        self._safe_cb("on_device_presets", {
+            "kind": "preview",
+            "id": device_presets.preset_id_hex(pid) if pid else "",
+            "size": int(size),
+            "summary": summary,
+        })
+
+    def _refresh_after_preset_apply(self, now: float) -> None:
+        if self._model is not None and self._model.phase in (ms.READY, ms.V0):
+            self._model.reset(now, "preset applied")
+            self._model.start(now)
+        self._device_state_armed = False
+        self._device_state_done = False
+        self._device_read_queue = []
+        self._device_read_active = False
+        self._schedule_device_state_reads()
+
+    def _maybe_finish_preset_apply(self, now: float) -> None:
+        if self._preset_job != "apply":
+            return
+        if not self._preset_apply_ack:
+            return
+        if not (self._preset_apply_saw_event and self._preset_apply_saw_resync):
+            if self._preset_apply_deadline and now < self._preset_apply_deadline:
+                return
+            self._fail_preset_job("preset apply: events timeout")
+            return
+        pid = self._preset_apply_id
+        self._clear_preset_job()
+        self._refresh_after_preset_apply(now)
+        self._safe_cb("on_device_presets", {
+            "kind": "applied",
+            "id": device_presets.preset_id_hex(pid) if pid else "",
+        })
+
+    def _note_preset_event(self, ev: dict, now: float) -> None:
+        if self._preset_job != "apply" or not self._preset_apply_ack:
+            return
+        code = ev.get("code")
+        if code == proto_v1.EVT_PRESET_APPLIED:
+            pid = ev.get("preset_id")
+            if isinstance(pid, str):
+                try:
+                    pid = device_presets.preset_id_from_hex(pid)
+                except ValueError:
+                    pid = None
+            if pid == self._preset_apply_id:
+                self._preset_apply_saw_event = True
+        elif code == proto_v1.EVT_STATE_RESYNC:
+            reason = ev.get("resync_reason")
+            if reason == proto_v1.RESYNC_REASON_PRESET:
+                self._preset_apply_saw_resync = True
+        self._maybe_finish_preset_apply(now)
+
+    def _tick_preset_ops(self, now: float) -> None:
+        self._maybe_finish_preset_apply(now)
+        with self._lock:
+            job = self._preset_job
+        if job is None:
+            return
+        if not self._preset_op_ready():
+            return
+
+        if job == "apply" and self._preset_apply_ack:
+            return
+
+        reader = None
+        msg_type = 0
+        payload = b""
+        want_ack = codec.FLAG_WANT_ACK
+
+        if job == "list":
+            reader = self._preset_list_reader
+            if reader.phase == device_presets.PresetListReader.FAILED:
+                self._fail_preset_job("preset list read failed")
+                return
+            pages = reader.page_count
+            if pages != self._preset_pages:
+                self._preset_pages = pages
+                self._preset_attempts = 0
+                self._preset_deadline = 0.0
+            if reader.phase == device_presets.PresetListReader.IDLE:
+                payload = reader.start()
+            else:
+                payload = reader.wants_page()
+                if payload is None:
+                    return
+            msg_type = proto_v1.MSG_GET_PRESET_LIST
+        elif job in ("read",):
+            if self._preset_content_reader is None and self._preset_apply_id is not None:
+                self._preset_content_reader = device_presets.PresetContentReader(
+                    self._preset_apply_id, self._on_preset_content_done
+                )
+            reader = self._preset_content_reader
+            if reader is None:
+                return
+            if reader.phase == device_presets.PresetContentReader.FAILED:
+                self._fail_preset_job("preset read failed")
+                return
+            if reader.phase == device_presets.PresetContentReader.IDLE:
+                payload = reader.start()
+            else:
+                payload = reader.wants_page()
+                if payload is None:
+                    if reader.phase == device_presets.PresetContentReader.DONE:
+                        return
+                    return
+            msg_type = proto_v1.MSG_GET_PRESET
+        elif job == "apply":
+            if self._preset_apply_id is None:
+                self._fail_preset_job("apply without id")
+                return
+            if self._preset_deadline and now < self._preset_deadline:
+                return
+            if self._preset_deadline:
+                self._preset_attempts += 1
+                if self._preset_attempts >= PRESET_OP_RETRIES:
+                    self._fail_preset_job("preset apply unanswered")
+                    return
+            revision = None
+            if self._conn is not None and self._conn.link is not None:
+                revision = getattr(self._conn.link.info, "state_revision", None)
+            payload = proto_v1.encode_preset_apply(self._preset_apply_id, revision)
+            msg_type = proto_v1.MSG_PRESET_APPLY
+            self._preset_read_seq = self._send_frame(msg_type, payload, want_ack)
+            self._preset_deadline = now + PRESET_OP_TIMEOUT_S
+            return
+        else:
+            self._fail_preset_job(f"unknown preset job {job!r}")
+            return
+
+        if self._preset_deadline and now < self._preset_deadline:
+            return
+        if self._preset_deadline:
+            self._preset_attempts += 1
+            if self._preset_attempts >= PRESET_OP_RETRIES:
+                self._fail_preset_job(f"{job} timeout")
+                return
+        self._preset_read_seq = self._send_frame(msg_type, payload, want_ack)
+        self._preset_deadline = now + PRESET_OP_TIMEOUT_S
+
     def _named_meters(self, frame: proto_v1.MetersFrame):
         """Turn one METERS frame into the dict the bridge and UI consume (§19.1)."""
         readings = self._meter_book.decode(frame)
@@ -890,6 +1151,7 @@ class PultTransport:
         self._tick_subscription(now)
         self._tick_meter_list(now)
         self._tick_device_state_reads(now)
+        self._tick_preset_ops(now)
         if now - self._last_stats_at >= 1.0:
             self._last_stats_at = now
             self._safe_cb("on_stats", {
@@ -1143,9 +1405,16 @@ class PultTransport:
                 self._safe_cb("on_meters", m)
         elif f.type == proto_v1.MSG_METER_DESC:
             self._meter_reader.on_frame(f)
+        elif f.type == proto_v1.MSG_PRESET_LIST:
+            self._preset_list_reader.on_frame(f)
+        elif f.type == proto_v1.MSG_PRESET_DATA:
+            if self._preset_content_reader is not None:
+                self._preset_content_reader.on_frame(f)
         elif f.type == codec.MSG_EVENT:
-            ev = codec.unpack_event(f.payload)
+            ev = self._unpack_event_dict(f.payload)
             if ev:
+                now = self._clock()
+                self._note_preset_event(ev, now)
                 self._safe_cb("on_event", ev)
                 if ev.get("code") == codec.EVT_BOOTED:
                     self._on_booted()
@@ -1154,6 +1423,28 @@ class PultTransport:
             if lg:
                 self._safe_cb("on_log", lg)
 
+
+    def _unpack_event_dict(self, payload: bytes) -> Optional[dict]:
+        if self._link_ready:
+            try:
+                ev = proto_v1.decode_event(payload)
+            except proto_v1.ProtoDecodeError:
+                return codec.unpack_event(payload)
+            out: dict = {"code": ev.code, "name": ev.name}
+            if ev.rate_hz is not None:
+                out["rate_hz"] = ev.rate_hz
+            if ev.slot_bits is not None:
+                out["slot_bits"] = ev.slot_bits
+            if ev.state_revision is not None:
+                out["state_revision"] = ev.state_revision
+            if ev.resync_reason is not None:
+                out["resync_reason"] = ev.resync_reason
+            if ev.preset_id is not None:
+                out["preset_id"] = device_presets.preset_id_hex(ev.preset_id)
+            if ev.skipped is not None:
+                out["skipped"] = ev.skipped
+            return out
+        return codec.unpack_event(payload)
 
     def _decode_meters(self, payload: bytes) -> Optional[dict]:
         """Decode METERS into the dict the bridge consumes, v1.0 aware.
@@ -1201,6 +1492,7 @@ class PultTransport:
         # the same way it invalidates parameter numbering (D-103).
         self._stop_meter_list_read()
         self._reset_device_state()
+        self._reset_preset_ops()
         now = self._clock()
         # BOOTED discards the whole v0.1 model: its numbering is gone (§3.2, D-103).
         if self._conn_enabled and self._conn is not None:
@@ -1229,6 +1521,26 @@ class PultTransport:
             return
         for_seq, result = ack
 
+        if self._preset_read_seq is not None and for_seq == self._preset_read_seq:
+            self._preset_read_seq = None
+            if result != codec.ACK_OK:
+                self._fail_preset_job(
+                    codec.ACK_NAMES.get(result, f"ack {result}")
+                )
+                return
+            if self._preset_job == "apply":
+                now = self._clock()
+                self._preset_apply_ack = True
+                self._preset_deadline = 0.0
+                self._preset_attempts = 0
+                self._preset_apply_deadline = now + PRESET_APPLY_EVENT_TIMEOUT_S
+                self._safe_cb("on_device_presets", {
+                    "kind": "apply_ack",
+                    "id": device_presets.preset_id_hex(self._preset_apply_id)
+                    if self._preset_apply_id else "",
+                })
+                self._maybe_finish_preset_apply(now)
+            return
         if self._meter_read_seq is not None and for_seq == self._meter_read_seq \
                 and result in (codec.ACK_UNSUPPORTED, codec.ACK_FAILED,
                                codec.ACK_BAD_ARG):

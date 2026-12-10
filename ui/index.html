@@ -297,6 +297,24 @@
       </div>
     </aside>
 
+    <section class="device-presets" id="devicePresetsPanel" aria-label="Пресеты устройства">
+      <header class="device-presets-h">
+        <h2>Пресеты устройства</h2>
+        <span class="device-presets-hint" id="devicePresetsGate">—</span>
+        <button type="button" class="btn ghost" id="btnDevicePresetRefresh" disabled title="Обновить список">↻</button>
+      </header>
+      <div class="device-presets-row">
+        <label class="device-presets-label">Список
+          <select id="devicePresetSelect" disabled>
+            <option value="">—</option>
+          </select>
+        </label>
+        <button type="button" class="btn" id="btnDevicePresetApply" disabled>Применить…</button>
+      </div>
+      <pre class="device-presets-preview" id="devicePresetPreview">Просмотр: выберите пресет</pre>
+      <p class="device-presets-status" id="devicePresetStatus"></p>
+    </section>
+
     <footer class="log-drawer collapsed" id="logDrawer" style="--log-h: 220px">
       <div class="log-resize" id="logResize" title="Потяните, чтобы изменить высоту"></div>
       <div class="log-bar" id="logBar">
@@ -342,6 +360,16 @@
   </div>
 
   <!-- Read-only console connect confirmation (owner decision, step 4b). -->
+  <div class="modal-overlay hidden" id="presetApplyModal" role="dialog" aria-modal="true"
+       aria-labelledby="presetApplyModalText">
+    <div class="modal-box">
+      <p class="modal-text" id="presetApplyModalText">Применить пресет на устройстве?</p>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="presetApplyModalOk">Применить</button>
+        <button type="button" class="btn ghost" id="presetApplyModalCancel">Отмена</button>
+      </div>
+    </div>
+  </div>
   <div class="modal-overlay hidden" id="consoleModal" role="dialog" aria-modal="true"
        aria-labelledby="consoleModalText">
     <div class="modal-box">

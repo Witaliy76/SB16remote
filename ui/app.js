@@ -7,6 +7,7 @@
   const METER_MARKS_DB = [0, -3, -6, -9, -12, -15, -18, -24, -30, -36, -42, -48];
   const STATE_MS = 250;
   const METERS_MS = 40; // ~25 Hz
+  const DEVICE_PRESETS_MS = 1000;
   const LOG_DOM_KEEP = 2000;
   const LOG_H_MIN = 100;
   const LOG_MAIN_RESERVE = 360; // strips + volume usable at ~700px window
@@ -68,6 +69,17 @@
     consoleModalOk: document.getElementById("consoleModalOk"),
     consoleModalCancel: document.getElementById("consoleModalCancel"),
     strips: document.getElementById("strips"),
+    devicePresetsPanel: document.getElementById("devicePresetsPanel"),
+    devicePresetsGate: document.getElementById("devicePresetsGate"),
+    btnDevicePresetRefresh: document.getElementById("btnDevicePresetRefresh"),
+    devicePresetSelect: document.getElementById("devicePresetSelect"),
+    btnDevicePresetApply: document.getElementById("btnDevicePresetApply"),
+    devicePresetPreview: document.getElementById("devicePresetPreview"),
+    devicePresetStatus: document.getElementById("devicePresetStatus"),
+    presetApplyModal: document.getElementById("presetApplyModal"),
+    presetApplyModalText: document.getElementById("presetApplyModalText"),
+    presetApplyModalOk: document.getElementById("presetApplyModalOk"),
+    presetApplyModalCancel: document.getElementById("presetApplyModalCancel"),
   };
 
   let lastState = null;
@@ -1938,6 +1950,89 @@
     setTimeout(pollMeters, METERS_MS);
   }
 
+  function scheduleDevicePresets() {
+    setTimeout(pollDevicePresets, DEVICE_PRESETS_MS);
+  }
+
+  function presetStatusText(dp) {
+    if (!dp) return "";
+    if (dp.status === "list") return "Загрузка списка…";
+    if (dp.status === "preview") return "Чтение пресета…";
+    if (dp.status === "applying") {
+      if (dp.apply_ack && !dp.apply_synced) return "ACK получен, ожидание синхронизации…";
+      return "Применение…";
+    }
+    if (dp.status === "error" && dp.error) return String(dp.error);
+    if (dp.last_applied_id) return "Применён: " + dp.last_applied_id;
+    return "";
+  }
+
+  function formatPresetPreview(dp) {
+    const p = dp && dp.preview;
+    if (!p || !p.summary) return "Просмотр: выберите пресет";
+  try {
+    return JSON.stringify(p.summary, null, 2);
+  } catch (e) {
+    return "Просмотр недоступен";
+  }
+  }
+
+  function applyDevicePresets(dp) {
+    if (!els.devicePresetsPanel) return;
+    const avail = !!(dp && dp.available);
+    els.devicePresetsPanel.classList.toggle("is-active", avail);
+    els.devicePresetsPanel.classList.toggle("disabled-block", !avail);
+    if (els.devicePresetsGate) {
+      els.devicePresetsGate.textContent = avail
+        ? (dp.items && dp.items.length ? dp.items.length + " пресет(ов)" : "список пуст")
+        : (dp && dp.gate_reason) || "недоступно";
+    }
+    const busy = dp && ["list", "preview", "applying"].indexOf(dp.status) >= 0;
+    if (els.btnDevicePresetRefresh) {
+      els.btnDevicePresetRefresh.disabled = !avail || busy;
+    }
+    if (els.devicePresetSelect) {
+      const prev = els.devicePresetSelect.value;
+      els.devicePresetSelect.disabled = !avail || busy;
+      const items = (dp && dp.items) || [];
+      let html = '<option value="">—</option>';
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const id = it.id || "";
+        const name = it.name || id.slice(0, 8);
+        html += '<option value="' + id + '">' + name + "</option>";
+      }
+      els.devicePresetSelect.innerHTML = html;
+      if (prev && items.some(function (x) { return x.id === prev; })) {
+        els.devicePresetSelect.value = prev;
+      } else if (dp && dp.selected_id) {
+        els.devicePresetSelect.value = dp.selected_id;
+      }
+    }
+    const canApply = !!(dp && dp.can_apply);
+    if (els.btnDevicePresetApply) {
+      const sel = els.devicePresetSelect && els.devicePresetSelect.value;
+      els.btnDevicePresetApply.disabled = !avail || !canApply || busy || !sel;
+      const deny = (dp && dp.apply_denied_reason) || "нужен Admin";
+      els.btnDevicePresetApply.title =
+        avail && !canApply ? deny : "Применить выбранный пресет на устройстве";
+    }
+    if (els.devicePresetPreview) {
+      els.devicePresetPreview.textContent = formatPresetPreview(dp);
+    }
+    if (els.devicePresetStatus) {
+      els.devicePresetStatus.textContent = presetStatusText(dp);
+    }
+  }
+
+  async function pollDevicePresets() {
+    try {
+      const dp = await call("get_device_presets");
+      if (dp) applyDevicePresets(dp);
+    } catch (e) { /* survive */ }
+    scheduleDevicePresets();
+  }
+
   async function pollState() {
     const seq = actionSeq;
     try {
@@ -2430,10 +2525,69 @@
   }
   bindDemo();
 
+  function bindDevicePresets() {
+    if (els.btnDevicePresetRefresh) {
+      els.btnDevicePresetRefresh.addEventListener("click", async function () {
+        try { await call("refresh_device_presets"); } catch (e) { /* ignore */ }
+        try {
+          const dp = await call("get_device_presets");
+          if (dp) applyDevicePresets(dp);
+        } catch (e2) { /* ignore */ }
+      });
+    }
+    if (els.devicePresetSelect) {
+      els.devicePresetSelect.addEventListener("change", async function () {
+        const id = els.devicePresetSelect.value;
+        if (!id) return;
+        try { await call("read_device_preset", id); } catch (e) { /* ignore */ }
+      });
+    }
+  let presetApplyId = "";
+    function closePresetModal(ok) {
+      if (els.presetApplyModal) els.presetApplyModal.classList.add("hidden");
+      const id = presetApplyId;
+      presetApplyId = "";
+      if (ok && id) {
+        call("apply_device_preset", id).then(function () {
+          return call("get_device_presets");
+        }).then(function (dp) {
+          if (dp) applyDevicePresets(dp);
+        }).catch(function () { /* ignore */ });
+      }
+    }
+    if (els.btnDevicePresetApply) {
+      els.btnDevicePresetApply.addEventListener("click", function () {
+        const id = els.devicePresetSelect && els.devicePresetSelect.value;
+        if (!id) return;
+        presetApplyId = id;
+        const opt = els.devicePresetSelect.selectedOptions[0];
+        const label = opt ? opt.textContent : id;
+        if (els.presetApplyModalText) {
+          els.presetApplyModalText.textContent =
+            "Применить пресет «" + label + "» на устройстве?";
+        }
+        if (els.presetApplyModal) els.presetApplyModal.classList.remove("hidden");
+      });
+    }
+    if (els.presetApplyModalOk) {
+      els.presetApplyModalOk.addEventListener("click", function () { closePresetModal(true); });
+    }
+    if (els.presetApplyModalCancel) {
+      els.presetApplyModalCancel.addEventListener("click", function () { closePresetModal(false); });
+    }
+    if (els.presetApplyModal) {
+      els.presetApplyModal.addEventListener("click", function (ev) {
+        if (ev.target === els.presetApplyModal) closePresetModal(false);
+      });
+    }
+  }
+  bindDevicePresets();
+
   window.addEventListener("pywebviewready", function () {
     // Start polling immediately; settings load must not delay log/meters.
     pollState();
     pollMeters();
+    pollDevicePresets();
     loadUiSettings();
   });
 
