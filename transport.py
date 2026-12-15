@@ -289,6 +289,12 @@ class PultTransport:
         self._block_read_at = 0.0
         self._block_read_tries = 0
 
+        #: After an exhausted param/block readback, re-read STATE (and BLOCK_DESC)
+        #: before any new SET_PARAM / SET_BLOCK leaves the host.
+        self._write_recovery = False
+        self._write_recovery_need_state = False
+        self._write_recovery_need_blocks = False
+
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
         ser = serial.Serial()
@@ -586,6 +592,8 @@ class PultTransport:
         """
         if not self._connected or not self._link_ready:
             return "offline"
+        if self._write_recovery and not self._write_recovery_ready():
+            return "defer"
         if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
             return "unauthorized"
         if (
@@ -735,9 +743,12 @@ class PultTransport:
 
     def _tick_params(self, now: float) -> None:
         self._tick_param_readback(now)
+        self._maybe_finish_write_recovery()
         if not self._connected or not self._link_ready:
             if self._param_queue or self._params.pending:
                 self.drop_param_writes()
+            return
+        if self._write_recovery and not self._write_recovery_ready():
             return
         if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
             if self._param_queue or self._params.pending:
@@ -789,6 +800,51 @@ class PultTransport:
         with self._lock:
             self._param_queue.clear()
         self._clear_param_readback()
+        self._arm_write_recovery(self._clock())
+
+    def _arm_write_recovery(self, now: float) -> None:
+        """Invalidate write readiness and start a bounded authoritative re-read."""
+        self._write_recovery = True
+        self._write_recovery_need_state = True
+        self._write_recovery_need_blocks = self._block_desc_advertised()
+        self._refresh_after_uncertain_write(now)
+
+    def _refresh_after_uncertain_write(self, now: float) -> None:
+        """Re-read STATE and BLOCK_DESC only; bypass/volume stay valid."""
+        self._params.reset()
+        self._param_tx = None
+        self._clear_param_readback()
+        self._clear_block_readback()
+        self._block_tx = None
+        with self._lock:
+            self._param_queue.clear()
+            self._block_queue.clear()
+        self._blocks.reset()
+        if self._model is not None and self._model.phase in (ms.READY, ms.V0):
+            self._model.reset(now, "uncertain write")
+            self._model.start(now)
+            if self._block_desc_advertised():
+                self._start_block_desc_read()
+
+    def _write_recovery_ready(self) -> bool:
+        if not self._write_recovery:
+            return True
+        if self._write_recovery_need_state:
+            return False
+        if self._write_recovery_need_blocks:
+            return False
+        return True
+
+    def _maybe_finish_write_recovery(self) -> None:
+        if not self._write_recovery:
+            return
+        if self._write_recovery_need_state and self._model is not None:
+            if self._model.phase in (ms.READY, ms.V0) and not self._model.request_outstanding:
+                self._write_recovery_need_state = False
+        if self._write_recovery_need_blocks and self._block_catalog is not None:
+            self._write_recovery_need_blocks = False
+        if self._write_recovery_ready():
+            self._write_recovery = False
 
     def _accept_param_readback(self, payload: bytes) -> None:
         index = self._param_read_index
@@ -801,7 +857,6 @@ class PultTransport:
         live = self._live_model()
         if live is not None and int(frame.layout_fp) != int(live.layout_fp):
             self._abort_param_readback("stale_layout")
-            self._refresh_authoritative_state(self._clock())
             return
         if not frame.first_index <= int(index) < frame.first_index + frame.count:
             return
@@ -909,6 +964,8 @@ class PultTransport:
                 "flags": int(rec.flags),
                 "name": rec.name,
                 "type_id": rec.type_id,
+                "is_block": bool(rec.is_block),
+                "present": bool(rec.is_present),
                 "enabled": bool(rec.is_enabled),
                 "can_disable": bool(rec.can_disable),
                 "persisted": bool(rec.persisted),
@@ -916,6 +973,7 @@ class PultTransport:
             }
             for rec in cat.records
         ]
+        self._maybe_finish_write_recovery()
         self._safe_cb("on_blocks", {
             "layout_fp": int(cat.layout_fp),
             "state_revision": int(cat.state_revision),
@@ -929,6 +987,8 @@ class PultTransport:
             self._block_read_attempts += 1
             if self._block_read_attempts >= METER_LIST_RETRIES:
                 self._stop_block_desc_read()
+                self._write_recovery_need_blocks = False
+                self._maybe_finish_write_recovery()
                 self._safe_cb("on_blocks", None)
                 return
             self._block_read_deadline = now + METER_LIST_TIMEOUT_S
@@ -976,8 +1036,18 @@ class PultTransport:
             intent["known"] = context["enabled"].get(slot)
         return intent
 
+    def _set_block_advertised(self) -> bool:
+        return (
+            self._dsp_caps is not None
+            and self._dsp_caps.has(proto_v1.FEAT_SET_BLOCK)
+        )
+
     def _admit_block(self, intent: dict) -> Optional[str]:
+        if not self._connected or not self._link_ready:
+            return "offline"
         if not self._traffic_ready():
+            return "defer"
+        if self._write_recovery and not self._write_recovery_ready():
             return "defer"
         if (
             self._preset_job is not None
@@ -987,47 +1057,69 @@ class PultTransport:
             return "defer"
         if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
             return "unauthorized"
+        if not self._set_block_advertised():
+            return "unsupported"
         if not self._blocks.has_inflight and self._outstanding_requests() >= self._max_inflight():
             return "defer"
         live = self._live_model()
+        if live is None:
+            return "defer"
         cat = self._block_catalog
-        slot = int(intent.get("slot") or -1)
-        slot_name = str(intent.get("slot_name") or "")
-        can_disable = bool(intent.get("can_disable", True))
-        if cat is not None and 0 <= slot:
-            rec = next((r for r in cat.records if int(r.slot) == slot), None)
-            if rec is None:
-                return "unknown"
-            can_disable = bool(rec.can_disable)
-            slot_name = str(rec.name)
-            if int(intent.get("layout_fp") or 0) != int(cat.layout_fp):
-                return "stale_layout"
-        elif live is not None:
-            if int(intent.get("layout_fp") or 0) != int(live.layout_fp):
-                return "stale_layout"
-            if int(intent.get("epoch") or 0) != int(live.epoch):
-                return "stale_epoch"
-        reason = block_write.rejection(
-            can_disable=can_disable,
+        if cat is None:
+            return "defer"
+        if int(intent.get("layout_fp") or 0) != int(cat.layout_fp):
+            return "stale_layout"
+        if int(intent.get("layout_fp") or 0) != int(live.layout_fp):
+            return "stale_layout"
+        if int(intent.get("epoch") or 0) != int(live.epoch):
+            return "stale_epoch"
+        link = self._link
+        if link is not None:
+            if int(intent.get("session_id") or 0) != int(link.session_id):
+                return "stale_session"
+            if int(intent.get("boot_id") or 0) != int(link.device.boot_id):
+                return "stale_boot"
+        slot = block_write.intent_slot(intent)
+        if slot < 0:
+            return "unknown"
+        rec = next((r for r in cat.records if int(r.slot) == slot), None)
+        if rec is None:
+            return "unknown"
+        intent_name = str(intent.get("slot_name") or "")
+        if block_write.intent_enabled(intent) is None:
+            return "bad_arg"
+        reason = block_write.rejection_for_record(
+            rec,
             role=self._granted_role,
             can_write=self._can_write,
-            slot_name=slot_name,
+            intent_name=intent_name,
         )
         if reason is None and not self._blocks.has_inflight:
-            intent["can_disable"] = can_disable
-            intent["slot_name"] = slot_name
+            intent["can_disable"] = bool(rec.can_disable)
+            intent["slot_name"] = str(rec.name)
         return reason
 
     def _send_set_block(self, intent: dict) -> Optional[int]:
         gate = self._admit_block(intent)
         if gate:
             return None
+        enabled = block_write.intent_enabled(intent)
+        if enabled is None:
+            return None
         rev = intent.get("state_revision")
+        expected: Optional[int] = None
+        if (
+            self._conn is not None
+            and self._conn.link is not None
+            and self._conn.link.info.has(proto_v1.PROTO_FEAT_EXPECTED_REVISION)
+            and rev is not None
+        ):
+            expected = int(rev) & 0xFFFFFFFF
         payload = proto_v1.encode_set_block(
-            int(intent["slot"]),
-            int(intent["enabled"]),
+            block_write.intent_slot(intent),
+            int(enabled),
             int(intent["layout_fp"]),
-            int(rev) if rev is not None else None,
+            expected,
         )
         seq = self._send_frame(proto_v1.MSG_SET_BLOCK, payload, codec.FLAG_WANT_ACK)
         if seq is None:
@@ -1100,6 +1192,7 @@ class PultTransport:
         with self._lock:
             self._block_queue.clear()
         self._clear_block_readback()
+        self._arm_write_recovery(self._clock())
 
     def _accept_block_readback(self, payload: bytes) -> None:
         slot = self._block_read_slot
@@ -1112,7 +1205,6 @@ class PultTransport:
         live = self._live_model()
         if live is not None and int(frame.layout_fp) != int(live.layout_fp):
             self._abort_block_readback("stale_layout")
-            self._refresh_authoritative_state(self._clock())
             return
         match = None
         for rec in frame.records:
@@ -1128,7 +1220,7 @@ class PultTransport:
         self._safe_cb("on_block", {
             "slot": int(slot),
             "enabled": int(enabled),
-            "flags": int(rec.flags),
+            "flags": int(match.flags),
             "layout_fp": int(frame.layout_fp),
             "state_revision": int(frame.state_revision),
             "origin_session_id": 0 if self._link is None else int(self._link.session_id),
@@ -1181,9 +1273,12 @@ class PultTransport:
     def _tick_blocks(self, now: float) -> None:
         self._tick_block_readback(now)
         self._tick_block_desc(now)
+        self._maybe_finish_write_recovery()
         if not self._connected or not self._link_ready:
             if self._block_queue or self._blocks.pending:
                 self.drop_block_writes()
+            return
+        if self._write_recovery and not self._write_recovery_ready():
             return
         if self._block_catalog is None and self._block_reader.active:
             return
@@ -1300,6 +1395,9 @@ class PultTransport:
         self._can_write = True
         self._granted_role = proto_v1.ROLE_CONTROLLER
         self._link = None
+        self._write_recovery = False
+        self._write_recovery_need_state = False
+        self._write_recovery_need_blocks = False
         self._reset_load_poll()
 
     def _set_model_ready(self) -> None:
@@ -1399,6 +1497,9 @@ class PultTransport:
         )
 
     def _on_model_ready(self, model: object) -> None:
+        if self._write_recovery:
+            self._write_recovery_need_state = False
+            self._maybe_finish_write_recovery()
         self._safe_cb("on_model", model)
         if self._conn_enabled:
             self._set_model_ready()

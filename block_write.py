@@ -38,6 +38,26 @@ _ACK_REASON = {
 }
 
 
+def intent_slot(intent: dict) -> int:
+    """Resolve slot index; slot 0 must not be treated as missing."""
+    if "slot" not in intent:
+        return -1
+    try:
+        return int(intent["slot"])
+    except (TypeError, ValueError):
+        return -1
+
+
+def intent_enabled(intent: dict) -> Optional[int]:
+    """Return 0/1 when enabled is valid; reject bool and other coercions."""
+    if "enabled" not in intent:
+        return None
+    en = intent["enabled"]
+    if en in (0, 1) and not isinstance(en, bool):
+        return int(en)
+    return None
+
+
 def rejection(
     *,
     can_disable: bool,
@@ -50,6 +70,29 @@ def rejection(
     if not can_disable or slot_name in param_write.PROTECTED_SLOTS:
         return "protected"
     return None
+
+
+def rejection_for_record(
+    rec: object,
+    *,
+    role: int,
+    can_write: bool,
+    intent_name: str = "",
+) -> Optional[str]:
+    """§11: admission from the catalog record, not queued intent fields."""
+    name = str(getattr(rec, "name", "") or "")
+    if intent_name and intent_name != name:
+        return "stale_epoch"
+    if not bool(getattr(rec, "is_block", False)):
+        return "not_block"
+    if not bool(getattr(rec, "is_present", False)):
+        return "not_present"
+    return rejection(
+        can_disable=bool(getattr(rec, "can_disable", False)),
+        role=role,
+        can_write=can_write,
+        slot_name=name,
+    )
 
 
 def _status(**fields) -> dict:
@@ -101,8 +144,12 @@ class BlockCoalescer:
         self._last_send = None
 
     def offer(self, intent: dict) -> None:
-        slot = int(intent["slot"])
-        enabled = 1 if int(intent.get("enabled") or 0) else 0
+        slot = intent_slot(intent)
+        if slot < 0:
+            return
+        enabled = intent_enabled(intent)
+        if enabled is None:
+            return
         prev = self._desired.get(slot)
         fresh = prev is None and (
             self._inflight is None or int(self._inflight.get("slot") or -1) != slot

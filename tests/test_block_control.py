@@ -171,7 +171,7 @@ class TestSetBlockHost(unittest.TestCase):
         }
         out = bridge.set_block("out", 0)
         self.assertFalse(out["ok"])
-        self.assertEqual(out["reason"], "protected")
+        self.assertEqual(out["reason"], "not_block")
 
     def test_booted_drops_queued_block_write(self) -> None:
         self._ready()

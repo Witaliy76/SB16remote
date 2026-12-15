@@ -827,6 +827,17 @@ class PultBridge:
             )
             if rec is None:
                 return {"ok": False, "reason": "unknown", "name": name}
+            flags = int(rec.get("flags") or 0)
+            is_block = bool(rec.get("is_block")) if "is_block" in rec else bool(
+                flags & proto_v1.SLOT_FLAG_IS_BLOCK
+            )
+            present = bool(rec.get("present")) if "present" in rec else bool(
+                flags & proto_v1.SLOT_FLAG_PRESENT
+            )
+            if not is_block:
+                return {"ok": False, "reason": "not_block", "name": name}
+            if not present:
+                return {"ok": False, "reason": "not_present", "name": name}
             reason = bw.rejection(
                 can_disable=bool(rec.get("can_disable")),
                 role=role,
@@ -893,10 +904,31 @@ class PultBridge:
         for rec in cat.get("records") or []:
             name = str(rec.get("name") or "")
             extra = self._block_write.get(name) or {}
+            flags = int(rec.get("flags") or 0)
+            is_block = bool(rec.get("is_block")) if "is_block" in rec else bool(
+                flags & proto_v1.SLOT_FLAG_IS_BLOCK
+            )
+            present = bool(rec.get("present")) if "present" in rec else bool(
+                flags & proto_v1.SLOT_FLAG_PRESENT
+            )
+            enabled = bool(rec.get("enabled"))
+            auto_off = bool(rec.get("auto_off")) if "auto_off" in rec else bool(
+                flags & proto_v1.SLOT_FLAG_AUTO_OFF
+            )
+            persisted = bool(rec.get("persisted")) if "persisted" in rec else bool(
+                flags & proto_v1.SLOT_FLAG_PERSISTED
+            )
+            can_disable = bool(rec.get("can_disable"))
+            effective = present and enabled and not auto_off
             by_name[name] = {
                 "slot": int(rec.get("slot") or 0),
-                "enabled": bool(rec.get("enabled")),
-                "can_disable": bool(rec.get("can_disable")),
+                "is_block": is_block,
+                "present": present,
+                "enabled": enabled,
+                "can_disable": can_disable,
+                "auto_off": auto_off,
+                "persisted": persisted,
+                "effective": effective,
                 "pending": extra.get("pending"),
                 "status": extra.get("status") or "live",
                 "error": extra.get("error") or "",
