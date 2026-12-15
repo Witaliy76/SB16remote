@@ -723,8 +723,7 @@ class PultTransport:
         if self._param_read_seq is not None and (now - self._param_read_at) < param_write.ACK_TIMEOUT_S:
             return
         if self._param_read_tries >= 3:
-            self._params.fail_readback("unconfirmed")
-            self._clear_param_readback()
+            self._abort_param_readback("unconfirmed")
             return
         seq = self._send_frame(
             codec.MSG_DSP_GET_STATE,
@@ -743,6 +742,14 @@ class PultTransport:
         self._param_read_at = 0.0
         self._param_read_tries = 0
 
+    def _abort_param_readback(self, reason: str) -> None:
+        """End an uncertain write: drop the queue and tell the bridge."""
+        self._params.fail_readback(reason)
+        self._param_tx = None
+        with self._lock:
+            self._param_queue.clear()
+        self._clear_param_readback()
+
     def _accept_param_readback(self, payload: bytes) -> None:
         index = self._param_read_index
         if index is None:
@@ -753,8 +760,7 @@ class PultTransport:
             return
         live = self._live_model()
         if live is not None and int(frame.layout_fp) != int(live.layout_fp):
-            self._params.fail_readback("stale_layout")
-            self._clear_param_readback()
+            self._abort_param_readback("stale_layout")
             self._refresh_authoritative_state(self._clock())
             return
         if not frame.first_index <= int(index) < frame.first_index + frame.count:
@@ -1990,8 +1996,7 @@ class PultTransport:
             if result != codec.ACK_OK:
                 self._param_read_seq = None
                 if self._param_read_tries >= 3:
-                    self._params.fail_readback("unconfirmed")
-                    self._clear_param_readback()
+                    self._abort_param_readback("unconfirmed")
             return
 
         if self._preset_read_seq is not None and for_seq == self._preset_read_seq:

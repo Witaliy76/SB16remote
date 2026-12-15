@@ -314,6 +314,12 @@ class ParamCoalescer:
             ok=False, kind="unconfirmed", status="unconfirmed", intent=intent,
             value=None, reason=reason or "unconfirmed", result=None, pending=None,
         ))
+        self._desired.clear()
+        self._order.clear()
+        self._inflight = None
+        self._awaiting = None
+        self._busy.clear()
+        self._last_send = None
 
     def tick(self, now: float, *, allow: bool, context: Optional[dict] = None) -> None:
         if not allow:

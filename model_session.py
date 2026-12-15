@@ -36,6 +36,15 @@ import proto_v1
 log = logging.getLogger(__name__)
 
 
+def _rev_newer(revision: int, than: int) -> bool:
+    """True when ``revision`` is strictly newer than ``than`` (u32, §3.2)."""
+    rev = int(revision) & 0xFFFFFFFF
+    base = int(than) & 0xFFFFFFFF
+    if rev == base:
+        return False
+    return ((rev - base) & 0xFFFFFFFF) < 0x80000000
+
+
 def _caps_from_v1(caps: proto_v1.Caps) -> codec.Caps:
     return codec.Caps(
         dsp_proto_version=caps.dsp_proto_version,
@@ -733,9 +742,9 @@ class ModelSession:
         rev = int(revision) & 0xFFFFFFFF
         if prev is not None:
             prev_value, prev_rev, prev_source = prev
-            if source == "page" and prev_source == "param" and rev <= int(prev_rev):
+            if source == "page" and prev_source == "param" and not _rev_newer(rev, int(prev_rev)):
                 return float(prev_value)
-            if source == "param" and rev < int(prev_rev):
+            if source == "param" and not _rev_newer(rev, int(prev_rev)):
                 return float(prev_value)
         self._live[int(index)] = (float(value), rev, source)
         self._note_revision(rev)
@@ -744,5 +753,5 @@ class ModelSession:
     def _note_revision(self, revision: int) -> None:
         """The device owns the counter. The host keeps the newest one it has seen."""
         rev = int(revision) & 0xFFFFFFFF
-        if self._state_revision is None or rev >= int(self._state_revision):
+        if self._state_revision is None or _rev_newer(rev, int(self._state_revision)):
             self._state_revision = rev

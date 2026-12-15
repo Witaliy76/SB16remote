@@ -763,6 +763,15 @@ class TestSessionBoundaries(unittest.TestCase):
         self.assertEqual(h.session.phase, ms.STATE)
 
 
+class TestRevisionWrap(unittest.TestCase):
+    """§3.2: state_revision is a u32 counter that may wrap."""
+
+    def test_rev_newer_uses_sequence_space(self) -> None:
+        self.assertTrue(ms._rev_newer(0, 0xFFFFFFFF))
+        self.assertFalse(ms._rev_newer(0xFFFFFFFF, 0))
+        self.assertFalse(ms._rev_newer(4, 4))
+
+
 class TestV1StateRevisionCoherence(unittest.TestCase):
     """§3.2: pages stay valid when state_revision changes between them."""
 

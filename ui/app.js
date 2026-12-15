@@ -1286,7 +1286,9 @@
       if (!item) continue;
       const control = row.querySelector("input, select");
       const editing = control && paramGesture === control;
-      const shown = item.pending != null ? item.pending : item.value;
+      const showPending = item.status === "pending" || item.status === "readback"
+        || item.status === "ambiguous";
+      const shown = showPending && item.pending != null ? item.pending : item.value;
       if (!editing && control && control.type === "range" && shown != null) {
         control.value = String(shown);
       }

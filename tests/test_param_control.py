@@ -163,6 +163,18 @@ class TestCoalesce(unittest.TestCase):
         writer.tick(clock(), allow=True, context=_CTX)
         self.assertEqual(wire.sent[-1], (2, 3, -6.0))
 
+    def test_fail_readback_clears_the_queue(self) -> None:
+        clock = FakeClock(0.0)
+        wire, writer = self._writer()
+        writer.offer(_intent(-1.0))
+        writer.offer(_intent(-2.0, index=4))
+        writer.fail_readback("unconfirmed")
+        self.assertEqual(writer.pending, 0)
+        self.assertTrue(any(s.get("reason") == "unconfirmed" for s in wire.status))
+        clock.advance(1.0)
+        writer.tick(clock(), allow=True, context=_CTX)
+        self.assertEqual(wire.sent, [])
+
 
 class TestSetParamHost(unittest.TestCase):
     def setUp(self) -> None:

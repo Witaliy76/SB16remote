@@ -1383,6 +1383,10 @@ class PultBridge:
                 entry["pending"] = info.get("value")
                 entry["error"] = "ambiguous"
                 entry["error_text"] = _PARAM_ERROR_TEXT["ambiguous"]
+            elif kind == "unconfirmed":
+                entry["pending"] = None
+                entry["error"] = reason or "unconfirmed"
+                entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
             elif kind == "pending":
                 entry["pending"] = info.get("pending", info.get("value"))
                 entry["status"] = "pending"
