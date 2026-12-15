@@ -44,6 +44,28 @@ METERS_STALE_S = 2.0
 LOAD_STALE_AFTER_S = lp.LOAD_STALE_AFTER_S
 NO_REPLY_S = 3.0
 LOG_KEEP = 2000
+_PARAM_ERROR_TEXT = {
+    "busy": "модуль занят",
+    "bad_arg": "отклонено",
+    "unauthorized": "нет права",
+    "conflict": "конфликт",
+    "rate_limited": "слишком часто",
+    "stale_layout": "модель устарела",
+    "stale_epoch": "модель устарела",
+    "stale_session": "сессия устарела",
+    "stale_boot": "модуль перезагрузился",
+    "read_only": "только чтение",
+    "hidden": "скрытый параметр",
+    "service": "служебный параметр",
+    "timeout": "нет ответа",
+    "unconfirmed": "нет подтверждения",
+    "ambiguous": "уточнение",
+    "not_sent": "не отправлено",
+    "unknown": "нет в модели",
+    "offline": "нет связи",
+    "failed": "ошибка модуля",
+    "unsupported": "не поддерживается",
+}
 # Source tag for engineering-console lines (read-only UART, step 4b).
 CONSOLE_SRC = "UART"
 # Demo console pseudo-port (never a real COM: nothing is opened in demo).
@@ -122,6 +144,8 @@ class PultBridge:
         self._vol_link_was_no_reply = False
         # Monotonic counter for UI stale-result rejection (js_api thread races).
         self._user_seq = 0
+        # Per-id write confirmation: confirmed value, pending target, error text.
+        self._param_write: Dict[str, dict] = {}
 
         self._cbs = tr.TransportCallbacks(
             on_connection=self._on_connection,
@@ -141,6 +165,7 @@ class PultBridge:
             on_load=self._on_load,
             on_load_diag=self._on_load_diag,
             on_param=self._on_param,
+            on_param_ack=self._on_param_ack,
         )
 
     def _fresh_state(self) -> Dict[str, Any]:
@@ -486,6 +511,7 @@ class PultBridge:
         self._model = None
         self._model_epoch = -1
         self._model_columns = None
+        self._param_write = {}
         self._peak_acc = None
         self._last_meters_out = None
         self._lock_volume_unlocked()
@@ -743,15 +769,30 @@ class PultBridge:
             )
             if reason:
                 return {"ok": False, "reason": reason, "id": pid}
-            number = param_write.clamp_value(number, param.min, param.max)
-            if int(param.type) == 2:
-                number = 1.0 if number >= 0.5 else 0.0
+            number = param_write.normalize_value(
+                number, type_code=int(param.type), low=float(param.min), high=float(param.max),
+            )
+            if number is None:
+                return {"ok": False, "reason": "bad_arg"}
             index = int(param.index)
             layout = int(model.layout_fp)
+            epoch = int(model.epoch)
+            known = model.value(index)
+            session_id = int(link.get("session_id") or 0)
+            boot_id = int(link.get("boot_id") or 0)
         transport = self._transport
         if transport is None:
             return {"ok": False, "reason": "offline"}
-        transport.queue_set_param(index, number, layout)
+        transport.queue_set_param({
+            "param_id": pid,
+            "index": index,
+            "value": number,
+            "layout_fp": layout,
+            "epoch": epoch,
+            "session_id": session_id,
+            "boot_id": boot_id,
+            "known": None if known is None else float(known),
+        })
         return {"ok": True, "id": pid, "index": index, "value": number}
 
     def _param_live_unlocked(self) -> Optional[dict]:
@@ -761,9 +802,14 @@ class PultBridge:
         by_id = {}
         for param in model.params:
             value = model.value(param.index)
+            extra = self._param_write.get(param.param_id) or {}
             by_id[param.param_id] = {
                 "value": None if value is None else float(value),
                 "text": ui_model.format_value(param, value),
+                "pending": extra.get("pending"),
+                "status": extra.get("status") or "live",
+                "error": extra.get("error") or "",
+                "error_text": extra.get("error_text") or "",
             }
         rev = getattr(model, "state_revision", None)
         return {
@@ -1285,6 +1331,7 @@ class PultBridge:
             self._model = model
             self._model_epoch = int(model.epoch)
             self._model_columns = columns
+            self._param_write = {}
             self._state["model"] = summary
             self._state["model_at"] = self._clock()
             # The line the step asks for, in the log drawer rather than only in
@@ -1302,6 +1349,48 @@ class PultBridge:
                     + ", ".join(missing[:6])
                     + (" …" if len(missing) > 6 else ""),
                 )
+
+    def _on_param_ack(self, info: dict) -> None:
+        """SET_PARAM progressed: pending, confirmed, or a terminal error.
+
+        ACK OK by itself is not a number. Confirmation arrives as PARAM, as a
+        same-value ACK, or as a bounded STATE readback.
+        """
+        with self._lock:
+            pid = info.get("param_id")
+            if not pid and info.get("index") is not None and self._model is not None:
+                found = next(
+                    (p.param_id for p in self._model.params if int(p.index) == int(info["index"])),
+                    None,
+                )
+                pid = found
+            if not pid:
+                return
+            kind = str(info.get("kind") or "")
+            reason = str(info.get("reason") or "")
+            entry = {
+                "status": str(info.get("status") or kind or "rejected"),
+                "pending": info.get("pending"),
+                "error": "",
+                "error_text": "",
+            }
+            if kind == "confirmed" or (info.get("ok") and kind not in ("pending", "readback")):
+                entry["pending"] = None
+                entry["status"] = str(info.get("status") or "confirmed")
+                if info.get("value") is not None:
+                    entry["confirmed"] = float(info["value"])
+            elif kind == "readback":
+                entry["pending"] = info.get("value")
+                entry["error"] = "ambiguous"
+                entry["error_text"] = _PARAM_ERROR_TEXT["ambiguous"]
+            elif kind == "pending":
+                entry["pending"] = info.get("pending", info.get("value"))
+                entry["status"] = "pending"
+            else:
+                entry["pending"] = None
+                entry["error"] = reason or kind or "failed"
+                entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
+            self._param_write[str(pid)] = entry
 
     def _on_param(self, ev: dict) -> None:
         """Authoritative DSP_PARAM. External origin and our own echo both land here."""
@@ -1542,6 +1631,7 @@ class PultBridge:
                 # BOOTED discards the whole v0.1 model: new numbering, new read.
                 self._state["model"] = None
                 self._state["model_at"] = 0.0
+                self._param_write = {}
                 self._model = None
                 self._model_epoch = -1
                 self._model_columns = None

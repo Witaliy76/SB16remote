@@ -34,11 +34,16 @@ MAX_DECIMALS = 2
 def _decimals(param: codec.ParamDesc) -> int:
     """Decimals that make `step` visible without noise.
 
-    Derived from `step` when the block declares one (§3.2.3: "шаг 0 — не задан").
+    A DESC PRECISION field (§8) wins when the module sent one.
+
+    Otherwise derived from `step` when the block declares one (§3.2.3: "шаг 0 — не задан").
     A step of 1 is an integer control and gets no decimals; a step of 0.5 needs
     one, 0.1 needs one, 0.01 needs two. With no step at all, the range decides, so
     a 10…500 Hz control does not print eight digits.
     """
+    precision = getattr(param, "precision", None)
+    if precision is not None:
+        return max(0, min(6, int(precision)))
     step = param.step
     if step > 0.0:
         if abs(step - round(step)) < 1e-9:
@@ -88,6 +93,14 @@ def _param_entry(
 ) -> Dict[str, object]:
     label = labels.label_for(param.param_id)
     unit = labels.unit_for(param.param_id)
+    desc_label = str(getattr(param, "label", "") or "")
+    desc_unit = str(getattr(param, "unit", "") or "")
+    if not label and desc_label:
+        label = desc_label
+    if not unit and desc_unit:
+        unit = desc_unit
+    widget = getattr(param, "ui_widget", None)
+    precision = getattr(param, "precision", None)
     return {
         "index": int(param.index),
         "id": param.param_id,
@@ -96,6 +109,12 @@ def _param_entry(
         "name": label if label else param.param_id,
         "has_label": bool(label),
         "unit": unit,
+        "desc_label": desc_label,
+        "desc_unit": desc_unit,
+        "widget": None if widget is None else int(widget),
+        "ui_flags": int(getattr(param, "ui_flags", 0) or 0),
+        "precision": None if precision is None else int(precision),
+        "requires_restart": bool(int(param.flags) & proto_v1.PARAM_FLAG_REQUIRES_RESTART),
         "type": param.type,
         "type_name": param.type_name,
         "scale": param.scale,

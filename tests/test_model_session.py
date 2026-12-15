@@ -764,7 +764,7 @@ class TestSessionBoundaries(unittest.TestCase):
 
 
 class TestV1StateRevisionCoherence(unittest.TestCase):
-    """PULT-1.FIX2: §9 state_revision must be stable across every STATE page."""
+    """§3.2: pages stay valid when state_revision changes between them."""
 
     def test_a_multipage_same_revision_publishes(self):
         h = Harness()
@@ -778,15 +778,17 @@ class TestV1StateRevisionCoherence(unittest.TestCase):
         self.assertEqual(h.models[0].state_revision, rev)
         self.assertEqual(h.models[0].values, (1.0, 2.0))
 
-    def test_b_mixed_revision_restarts_without_publish(self):
+    def test_b_changing_revision_still_publishes(self):
         h = Harness()
         _enter_v1_state_phase(h, count=2)
         h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(0, [1.0], total=2, state_revision=100)))
         h.tick()
         h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(1, [2.0], total=2, state_revision=101)))
-        self.assertGreaterEqual(h.session.stats.restarts, 1)
-        self.assertEqual(h.models, [])
-        self.assertEqual(h.session.phase, ms.CAPS)
+        self.assertEqual(h.session.stats.restarts, 0)
+        self.assertEqual(h.session.phase, ms.READY)
+        self.assertEqual(len(h.models), 1)
+        self.assertEqual(h.models[0].values, (1.0, 2.0))
+        self.assertEqual(h.models[0].state_revision, 101)
 
     def test_c_revision_zero_is_valid(self):
         h = Harness()
@@ -876,6 +878,144 @@ class TestV0Fallback(unittest.TestCase):
         h.feed(frame(codec.MSG_DSP_CAPS, caps_payload(count=0, version=0, features=0)))
         self.assertEqual(h.session.phase, ms.V0)
         self.assertIsNone(h.session.model)
+
+
+class TestAcquisitionKeepsEvents(unittest.TestCase):
+    """§3.2: PARAM during a paged read is applied in receive order and kept."""
+
+    def test_external_param_during_pages_survives(self):
+        h = Harness()
+        _enter_v1_state_phase(h, count=2)
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(0, [1.0], total=2, state_revision=5)))
+        h.feed(frame(
+            proto_v1.MSG_PARAM,
+            proto_v1.encode_param(0, 7.5, LAYOUT_FP, 6, 0),
+        ))
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(1, [2.0], total=2, state_revision=6)))
+        self.assertEqual(h.session.stats.restarts, 0)
+        self.assertEqual(h.session.phase, ms.READY)
+        self.assertEqual(h.models[0].values, (7.5, 2.0))
+        self.assertEqual(h.models[0].state_revision, 6)
+
+    def test_an_older_page_does_not_cover_a_newer_param(self):
+        h = Harness()
+        _enter_v1_state_phase(h, count=2)
+        h.feed(frame(
+            proto_v1.MSG_PARAM,
+            proto_v1.encode_param(0, 9.0, LAYOUT_FP, 8, 0),
+        ))
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(0, [1.0], total=2, state_revision=7)))
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(1, [2.0], total=2, state_revision=7)))
+        self.assertEqual(h.session.stats.restarts, 0)
+        self.assertEqual(h.models[0].values, (9.0, 2.0))
+
+    def test_four_revisions_do_not_restart_the_read(self):
+        h = Harness()
+        _enter_v1_state_phase(h, count=4)
+        for index in range(4):
+            h.feed(frame(
+                codec.MSG_DSP_STATE,
+                v1_state_payload(index, [float(index) + 0.25], total=4, state_revision=10 + index),
+            ))
+            h.tick()
+        self.assertEqual(h.session.stats.restarts, 0)
+        self.assertEqual(h.session.phase, ms.READY)
+        self.assertEqual(h.models[0].values, (0.25, 1.25, 2.25, 3.25))
+        self.assertEqual(h.models[0].state_revision, 13)
+
+    def test_state_resync_during_acquisition_drops_the_partial_read(self):
+        h = Harness()
+        _enter_v1_state_phase(h, count=2)
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(0, [1.0], total=2, state_revision=3)))
+        self.assertEqual(len(h.session._values), 1)
+        self.assertTrue(h.session.note_resync(h.now))
+        self.assertEqual(h.session.phase, ms.CAPS)
+        self.assertEqual(h.session._values, [])
+        self.assertIsNone(h.session.model)
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(1, [9.0], total=2, state_revision=4)))
+        self.assertNotEqual(h.session.phase, ms.READY)
+
+
+def _canonical_desc_payload() -> bytes:
+    """One §8 record written as bytes, not via the host encoder."""
+    record = bytearray()
+    record += struct.pack("<HH", 0, 2)
+    record += bytes((0, 0, proto_v1.PARAM_FLAG_REQUIRES_RESTART, 4))
+    record += struct.pack("<fffff", 0.0, 10.0, 1.0, 0.5, 20.0)
+    ident = b"tone.gain"
+    record.append(len(ident))
+    record += ident
+    tlv = b"".join((
+        bytes((proto_v1.TLV_LABEL, 4)) + b"Gain",
+        bytes((proto_v1.TLV_UNIT, 2)) + b"dB",
+        bytes((proto_v1.TLV_UI_HINT, 2, 1, 0)),
+        bytes((proto_v1.TLV_PRECISION, 1, 1)),
+    ))
+    record.append(len(tlv))
+    record += tlv
+    payload = bytearray(struct.pack("<HHHI", 0, 1, 0, LAYOUT_FP))
+    payload += record
+    payload += codec.encode_tlv(proto_v1.TLV_NAME, b"DEMO")
+    payload += codec.encode_tlv(proto_v1.TLV_CORE_VERSION, b"0.0.0")
+    payload += codec.encode_tlv(proto_v1.TLV_FW_VERSION, b"0.1.1")
+    return bytes(payload)
+
+
+class TestCanonicalParamFixtures(unittest.TestCase):
+    """DESC, STATE and PARAM fixtures that do not share the host's encoder."""
+
+    def test_hand_built_desc_state_and_param_round_trip_into_the_model(self):
+        desc = proto_v1.decode_desc(_canonical_desc_payload())
+        self.assertEqual(desc.records[0].label, "Gain")
+        self.assertEqual(desc.records[0].unit, "dB")
+        self.assertEqual(desc.records[0].ui_widget, 1)
+        self.assertEqual(desc.records[0].precision, 1)
+        self.assertTrue(desc.records[0].requires_restart)
+
+        state_raw = struct.pack("<HHHII", 0, 1, 0, LAYOUT_FP, 4) + struct.pack("<f", 1.5)
+        state = proto_v1.decode_state(state_raw)
+        self.assertEqual(state.values, (1.5,))
+        self.assertEqual(state.state_revision, 4)
+
+        param_raw = struct.pack("<H", 0) + struct.pack("<f", 3.25) + struct.pack("<III", LAYOUT_FP, 5, 0)
+        param = proto_v1.decode_param(param_raw)
+        self.assertEqual(param.index, 0)
+        self.assertAlmostEqual(param.value, 3.25)
+        self.assertEqual(param.origin_session_id, 0)
+
+        h = Harness()
+        h.session.start(h.now)
+        h.tick()
+        h.feed(frame(
+            codec.MSG_DSP_CAPS,
+            caps_payload(count=1, slots=3, version=proto_v1.DSP_PROTO_VERSION_V1),
+        ))
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_DESC, _canonical_desc_payload()))
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_STATE, state_raw))
+        self.assertEqual(h.session.phase, ms.READY)
+        got = h.models[0].params[0]
+        self.assertEqual(got.label, "Gain")
+        self.assertEqual(got.unit, "dB")
+        self.assertEqual(got.ui_widget, 1)
+        self.assertEqual(got.ui_flags, 0)
+        self.assertEqual(got.precision, 1)
+        self.assertTrue(got.flags & proto_v1.PARAM_FLAG_REQUIRES_RESTART)
+        self.assertAlmostEqual(h.models[0].values[0], 1.5)
+
+        import ui_model
+        columns = ui_model.build_columns(h.models[0], can_write=True)
+        entry = columns[0]["params"][0]
+        self.assertEqual(entry["desc_label"], "Gain")
+        self.assertEqual(entry["desc_unit"], "dB")
+        self.assertEqual(entry["widget"], 1)
+        self.assertEqual(entry["precision"], 1)
+        self.assertTrue(entry["requires_restart"])
+        self.assertEqual(entry["name"], "Gain")
 
 
 if __name__ == "__main__":

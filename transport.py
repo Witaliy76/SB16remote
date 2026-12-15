@@ -254,8 +254,17 @@ class PultTransport:
         self._param_queue: List[tuple] = []
         self._params = param_write.ParamCoalescer(
             self._send_set_param,
-            self._reject_param,
+            self._retransmit_set_param,
+            self._on_param_status,
+            self._admit_param,
         )
+        self._link: Optional[object] = None
+        # Last SET_PARAM actually written: (seq, payload). Retries resend this pair.
+        self._param_tx: Optional[tuple] = None
+        self._param_read_index: Optional[int] = None
+        self._param_read_seq: Optional[int] = None
+        self._param_read_at = 0.0
+        self._param_read_tries = 0
 
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
@@ -299,18 +308,32 @@ class PultTransport:
         """Drop pending / in-flight volume (lock events: disconnect, BOOTED, no-reply)."""
         self._discard_volume()
 
-    def queue_set_param(self, index: int, value: float, layout_fp: int) -> None:
-        """Remember one parameter gesture. The serial thread coalesces and sends it."""
+    def queue_set_param(self, index, value=None, layout_fp=None, **extra) -> None:
+        """Remember one parameter gesture. The serial thread coalesces and sends it.
+
+        A dict already carrying epoch / session / boot is stored as given, so a
+        gesture from an older model is still rejected when the layout happens
+        to match. A bare ``(index, value, layout_fp)`` is stamped when it is sent.
+        """
+        if isinstance(index, dict):
+            intent = dict(index)
+        else:
+            intent = {
+                "index": int(index),
+                "value": float(value),
+                "layout_fp": int(layout_fp) & 0xFFFFFFFF,
+            }
+            intent.update(extra)
         with self._lock:
-            self._param_queue.append(
-                (int(index), float(value), int(layout_fp) & 0xFFFFFFFF)
-            )
+            self._param_queue.append(intent)
 
     def drop_param_writes(self) -> None:
         """Forget every gesture. Used on disconnect, boot and STATE_RESYNC."""
         with self._lock:
             self._param_queue.clear()
         self._params.reset()
+        self._param_tx = None
+        self._clear_param_readback()
 
     def set_subscription(self, mask: int, hz: int) -> None:
         with self._lock:
@@ -455,59 +478,305 @@ class PultTransport:
 
     # ---- §10 SET_PARAM (serial thread sends; UI only queues) ---------------
 
-    def _live_layout_fp(self) -> Optional[int]:
+    def _live_model(self):
         model = self._model
         if model is None or model.model is None or model.phase != ms.READY:
             return None
-        return int(model.model.layout_fp)
+        return model.model
 
-    def _param_allowed(self) -> bool:
-        """A write may leave only on a settled v1 link that can change sound."""
-        if not self._connected or not self._link_ready or not self._can_write:
-            return False
-        if self._granted_role < proto_v1.ROLE_CONTROLLER:
-            return False
-        if not self._traffic_ready():
-            return False
-        return self._live_layout_fp() is not None
-
-    def _send_set_param(self, index: int, value: float, layout_fp: int) -> Optional[int]:
-        live = self._live_layout_fp()
-        if live is None or int(live) != int(layout_fp):
+    def _param_context(self) -> Optional[dict]:
+        live = self._live_model()
+        if live is None:
             return None
-        return self._send_frame(
-            proto_v1.MSG_SET_PARAM,
-            proto_v1.encode_set_param_index(int(index), int(layout_fp), float(value)),
-            codec.FLAG_WANT_ACK,
+        link = self._link
+        ids = {}
+        values = {}
+        for param in live.params:
+            ids[int(param.index)] = param.param_id
+            value = live.value(param.index)
+            if value is not None:
+                values[int(param.index)] = float(value)
+        return {
+            "epoch": int(live.epoch),
+            "layout_fp": int(live.layout_fp),
+            "session_id": 0 if link is None else int(link.session_id),
+            "boot_id": 0 if link is None else int(link.device.boot_id),
+            "ids": ids,
+            "values": values,
+        }
+
+    def _max_inflight(self) -> int:
+        link = self._link
+        if link is None:
+            return 2
+        session = getattr(link, "session", None)
+        if session is not None:
+            return max(1, int(session.max_inflight))
+        info = getattr(link, "info", None)
+        if info is None:
+            return 2
+        return max(1, int(info.max_inflight))
+
+    def _outstanding_requests(self) -> int:
+        """Unanswered requests other than the SET_PARAM already in flight.
+
+        A retransmission is the same request, so it must not count itself.
+        """
+        count = 0
+        model = self._model
+        if model is not None and model.request_outstanding:
+            count += 1
+        if self._preset_read_seq is not None:
+            count += 1
+        if self._meter_read_wanted and self._meter_read_seq is not None:
+            count += 1
+        if self._device_read_seq is not None:
+            count += 1
+        if self._sub_waiting_ack:
+            count += 1
+        if self._vol_waiting_ack:
+            count += 1
+        if self._param_read_seq is not None:
+            count += 1
+        if self._load_poller.outstanding:
+            count += 1
+        return count
+
+    def _admit_param(self, intent: dict) -> Optional[str]:
+        """Re-check the contract immediately before a SET_PARAM leaves.
+
+        ``defer`` means "not now". Any other string is terminal: the frame is
+        not written. UI checks are not enough; this is the transmission boundary.
+        """
+        if not self._connected or not self._link_ready:
+            return "offline"
+        if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
+            return "unauthorized"
+        if self._preset_job is not None or self._param_read_index is not None:
+            return "defer"
+        if not self._traffic_ready():
+            return "defer"
+        live = self._live_model()
+        if live is None:
+            return "defer"
+        if not self._params.has_inflight and self._outstanding_requests() >= self._max_inflight():
+            return "defer"
+        if int(intent.get("layout_fp") or 0) != int(live.layout_fp):
+            return "stale_layout"
+        if int(intent.get("epoch") or 0) != int(live.epoch):
+            return "stale_epoch"
+        link = self._link
+        if link is not None:
+            if int(intent.get("session_id") or 0) != int(link.session_id):
+                return "stale_session"
+            if int(intent.get("boot_id") or 0) != int(link.device.boot_id):
+                return "stale_boot"
+        index = int(intent.get("index") or 0)
+        if not 0 <= index < len(live.params):
+            return "unknown"
+        param = live.params[index]
+        pid = str(intent.get("param_id") or "")
+        if pid and not pid.startswith("#") and pid != param.param_id:
+            return "stale_epoch"
+        reason = param_write.rejection(
+            param.param_id, int(param.flags),
+            role=self._granted_role, can_write=self._can_write,
         )
+        if reason:
+            return reason
+        number = param_write.normalize_value(
+            float(intent["value"]),
+            type_code=int(param.type),
+            low=float(param.min),
+            high=float(param.max),
+        )
+        if number is None:
+            return "bad_arg"
+        if not self._params.has_inflight:
+            intent["value"] = number
+        return None
 
-    def _reject_param(self, index: int, result: Optional[int], reason: str) -> None:
-        self._safe_cb("on_param_ack", {
-            "ok": False,
-            "index": int(index),
-            "result": result,
-            "reason": reason,
-        })
+    def _send_set_param(self, intent: dict) -> Optional[int]:
+        gate = self._admit_param(intent)
+        if gate:
+            return None
+        live = self._live_model()
+        if live is None:
+            return None
+        payload = proto_v1.encode_set_param_index(
+            int(intent["index"]), int(live.layout_fp), float(intent["value"]),
+        )
+        seq = self._send_frame(
+            proto_v1.MSG_SET_PARAM, payload, codec.FLAG_WANT_ACK,
+        )
+        if seq is None:
+            return None
+        self._param_tx = (int(seq) & 0xFF, payload)
+        return seq
 
-    def _tick_params(self, now: float) -> None:
-        allow = self._param_allowed()
+    def _retransmit_set_param(self) -> Optional[str]:
+        """Resend the identical SET_PARAM: same seq, same payload (§4.2)."""
+        stored = self._param_tx
+        if stored is None:
+            return "not_sent"
+        seq, payload = stored
+        sent = self._send_frame(
+            proto_v1.MSG_SET_PARAM, payload, codec.FLAG_WANT_ACK, seq=int(seq),
+        )
+        if sent is None:
+            return "not_sent"
+        return None
+
+    def _on_param_status(self, ev: dict) -> None:
+        kind = str(ev.get("kind") or "")
+        if kind == "readback":
+            self._param_read_index = None if ev.get("index") is None else int(ev["index"])
+            self._param_read_seq = None
+            self._param_read_tries = 0
+            self._param_read_at = 0.0
+            self._safe_cb("on_param_ack", ev)
+            return
+        if kind == "stale_layout":
+            self._clear_param_readback()
+            self._param_tx = None
+            with self._lock:
+                self._param_queue.clear()
+            self._refresh_authoritative_state(self._clock())
+            self._safe_cb("on_param_ack", ev)
+            return
+        self._safe_cb("on_param_ack", ev)
+
+    def _complete_intent(self, item, context: dict) -> dict:
+        if isinstance(item, dict):
+            intent = dict(item)
+        else:
+            index, value, layout_fp = item
+            intent = {
+                "index": int(index),
+                "value": float(value),
+                "layout_fp": int(layout_fp) & 0xFFFFFFFF,
+            }
+        intent.setdefault("layout_fp", int(context["layout_fp"]))
+        intent.setdefault("epoch", int(context["epoch"]))
+        intent.setdefault("session_id", int(context["session_id"]))
+        intent.setdefault("boot_id", int(context["boot_id"]))
+        index = int(intent["index"])
+        if not intent.get("param_id"):
+            intent["param_id"] = context["ids"].get(index, f"#{index}")
+        if intent.get("known") is None:
+            intent["known"] = context["values"].get(index)
+        return intent
+
+    def _reject_queued(self, reason: str) -> None:
         with self._lock:
             queued = self._param_queue
             self._param_queue = []
-        if not allow:
-            if queued or self._params.pending:
-                self._params.reset()
+        self._params.reset()
+        self._param_tx = None
+        for item in queued:
+            if isinstance(item, dict):
+                index = item.get("index")
+                param_id = item.get("param_id")
+                value = item.get("value")
+            else:
+                index, value, _layout = item
+                param_id = None
+            self._safe_cb("on_param_ack", {
+                "ok": False,
+                "kind": "rejected",
+                "status": "rejected",
+                "index": None if index is None else int(index),
+                "param_id": param_id,
+                "value": value,
+                "pending": None,
+                "reason": reason,
+                "result": None,
+            })
+
+    def _tick_params(self, now: float) -> None:
+        self._tick_param_readback(now)
+        if not self._connected or not self._link_ready:
+            if self._param_queue or self._params.pending:
+                self.drop_param_writes()
             return
-        live = self._live_layout_fp()
-        for index, value, layout_fp in queued:
-            if live is None or int(layout_fp) != int(live):
-                continue
-            self._params.offer(index, value, layout_fp)
-        self._params.tick(now, allow=True)
+        if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
+            if self._param_queue or self._params.pending:
+                self._reject_queued("unauthorized")
+            return
+        context = self._param_context()
+        if context is None:
+            if self._param_queue or self._params.pending:
+                self.drop_param_writes()
+            return
+        with self._lock:
+            queued = self._param_queue
+            self._param_queue = []
+        for item in queued:
+            self._params.offer(self._complete_intent(item, context))
+        self._params.tick(now, allow=True, context=context)
+
+    def _tick_param_readback(self, now: float) -> None:
+        if self._param_read_index is None:
+            return
+        if self._live_model() is None:
+            return
+        if self._param_read_seq is not None and (now - self._param_read_at) < param_write.ACK_TIMEOUT_S:
+            return
+        if self._param_read_tries >= 3:
+            self._params.fail_readback("unconfirmed")
+            self._clear_param_readback()
+            return
+        seq = self._send_frame(
+            codec.MSG_DSP_GET_STATE,
+            codec.encode_get_state(int(self._param_read_index), 1),
+            codec.FLAG_WANT_ACK,
+        )
+        if seq is None:
+            return
+        self._param_read_seq = int(seq) & 0xFF
+        self._param_read_at = float(now)
+        self._param_read_tries += 1
+
+    def _clear_param_readback(self) -> None:
+        self._param_read_index = None
+        self._param_read_seq = None
+        self._param_read_at = 0.0
+        self._param_read_tries = 0
+
+    def _accept_param_readback(self, payload: bytes) -> None:
+        index = self._param_read_index
+        if index is None:
+            return
+        try:
+            frame = proto_v1.decode_state(payload)
+        except proto_v1.ProtoDecodeError:
+            return
+        live = self._live_model()
+        if live is not None and int(frame.layout_fp) != int(live.layout_fp):
+            self._params.fail_readback("stale_layout")
+            self._clear_param_readback()
+            self._refresh_authoritative_state(self._clock())
+            return
+        if not frame.first_index <= int(index) < frame.first_index + frame.count:
+            return
+        value = float(frame.values[int(index) - frame.first_index])
+        origin = 0 if self._link is None else int(self._link.session_id)
+        self._clear_param_readback()
+        self._params.note_readback(int(index), value, self._clock())
+        self._safe_cb("on_param", {
+            "index": int(index),
+            "value": value,
+            "layout_fp": int(frame.layout_fp),
+            "state_revision": int(frame.state_revision),
+            "origin_session_id": origin,
+            "readback": True,
+        })
 
     def _refresh_authoritative_state(self, now: float) -> None:
         """§3.3: drop gestures and re-read STATE, bypass and volume."""
         self._params.reset()
+        self._param_tx = None
+        self._clear_param_readback()
         with self._lock:
             self._param_queue.clear()
         if self._model is not None and self._model.phase in (ms.READY, ms.V0):
@@ -515,12 +784,18 @@ class PultTransport:
 
     def _on_state_resync(self, now: float) -> None:
         """A resync means the per-parameter stream is no longer complete."""
+        acquiring = False
+        if self._model is not None:
+            acquiring = self._model.note_resync(now)
         self._params.reset()
+        self._param_tx = None
+        self._clear_param_readback()
         with self._lock:
             self._param_queue.clear()
             applying = self._preset_job == "apply"
         # Preset apply already re-reads when both of its events have arrived.
-        if applying:
+        # A pass that was still reading has already been restarted above.
+        if applying or acquiring:
             return
         if self._model is not None and self._model.phase in (ms.READY, ms.V0):
             self._refresh_after_preset_apply(now)
@@ -530,10 +805,12 @@ class PultTransport:
             ev = proto_v1.decode_param(payload)
         except proto_v1.ProtoDecodeError:
             return
-        live = self._live_layout_fp()
-        if live is not None and int(ev.layout_fp) != int(live):
+        live = self._live_model()
+        if live is not None and int(ev.layout_fp) != int(live.layout_fp):
+            self.drop_param_writes()
             self._refresh_authoritative_state(self._clock())
             return
+        self._params.note_param(int(ev.index), float(ev.value), self._clock())
         self._safe_cb("on_param", {
             "index": int(ev.index),
             "value": float(ev.value),
@@ -591,6 +868,7 @@ class PultTransport:
 
     def _on_link_ready(self, link: object) -> None:
         self._link_ready = True
+        self._link = link
         # §2.2: an Observer may read and receive meters, nothing else.
         self._granted_role = int(
             getattr(link, "granted_role", proto_v1.ROLE_CONTROLLER)
@@ -609,6 +887,7 @@ class PultTransport:
         self._model_ready = False
         self._can_write = True
         self._granted_role = proto_v1.ROLE_CONTROLLER
+        self._link = None
         self._reset_load_poll()
 
     def _set_model_ready(self) -> None:
@@ -1603,6 +1882,8 @@ class PultTransport:
             self._load_poller.on_load(
                 f.payload, self._clock(), gate_ok=gate_ok, gate_reason=reason,
             )
+        elif f.type == codec.MSG_DSP_STATE and self._param_read_index is not None:
+            self._accept_param_readback(f.payload)
         elif f.type == proto_v1.MSG_PARAM:
             self._on_param_frame(f.payload)
 
@@ -1705,6 +1986,14 @@ class PultTransport:
             return
         for_seq, result = ack
 
+        if self._param_read_seq is not None and for_seq == self._param_read_seq:
+            if result != codec.ACK_OK:
+                self._param_read_seq = None
+                if self._param_read_tries >= 3:
+                    self._params.fail_readback("unconfirmed")
+                    self._clear_param_readback()
+            return
+
         if self._preset_read_seq is not None and for_seq == self._preset_read_seq:
             self._preset_read_seq = None
             if result != codec.ACK_OK:
@@ -1772,12 +2061,6 @@ class PultTransport:
             return
 
         if self._params.note_ack(for_seq, result, self._clock()):
-            if result == codec.ACK_OK:
-                self._safe_cb("on_param_ack", {
-                    "ok": True,
-                    "result": int(result),
-                    "seq": int(for_seq),
-                })
             return
 
         if self._vol_waiting_ack and for_seq == self._vol_seq:

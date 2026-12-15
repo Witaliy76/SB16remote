@@ -884,6 +884,8 @@ select, .btn, button {
   opacity: 1;
 }
 .prow .pval .punit { color: var(--muted); font-size: 9px; margin-left: 2px; }
+.prow .perr { grid-column: 1 / -1; color: #d07070; font-size: 9px; line-height: 1.2; }
+.prow.param-bad .pval { color: #d07070; }
 
 /* BOOL / ENUM chips: same shapes as step 4a, with a known value. Read-only is
  * shown as a dimmed, inert chip — NOT the neutral "unknown" look, because these

@@ -337,6 +337,12 @@ class ParamDesc:
     param_id: str
     group: str = ""
     enum_items: Tuple[str, ...] = ()
+    # §8 optional DESC metadata. Empty / None means the module did not send it.
+    label: str = ""
+    unit: str = ""
+    ui_widget: Optional[int] = None
+    ui_flags: int = 0
+    precision: Optional[int] = None
 
     @property
     def is_advanced(self) -> bool:

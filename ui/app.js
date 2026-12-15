@@ -1285,12 +1285,13 @@
       const item = live.by_id[id];
       if (!item) continue;
       const control = row.querySelector("input, select");
-      if (control && document.activeElement === control) continue;
-      if (control && control.type === "range" && item.value != null) {
-        control.value = String(item.value);
+      const editing = control && paramGesture === control;
+      const shown = item.pending != null ? item.pending : item.value;
+      if (!editing && control && control.type === "range" && shown != null) {
+        control.value = String(shown);
       }
-      if (control && control.tagName === "SELECT" && item.value != null) {
-        control.value = String(Math.round(Number(item.value)));
+      if (!editing && control && control.tagName === "SELECT" && shown != null) {
+        control.value = String(Math.round(Number(shown)));
       }
       const val = row.querySelector(".pval");
       if (val && item.text != null && !row.querySelector(".pchip")) {
@@ -1305,6 +1306,19 @@
           chip.classList.toggle("on", Number(item.value) >= 0.5);
           chip.classList.toggle("off", Number(item.value) < 0.5);
         }
+      }
+      let err = row.querySelector(".perr");
+      if (item.error_text) {
+        if (!err) {
+          err = document.createElement("span");
+          err.className = "perr";
+          row.appendChild(err);
+        }
+        err.textContent = item.error_text;
+        row.classList.add("param-bad");
+      } else if (err) {
+        err.remove();
+        row.classList.remove("param-bad");
       }
     }
   }
@@ -1338,6 +1352,8 @@
 
   /** Highest model epoch already rendered. -1 = nothing rendered yet. */
   let modelEpoch = -1;
+  /** The slider or select the user is dragging. Focus alone does not freeze it. */
+  let paramGesture = null;
   /** Per-column "Показать дополнительно" state, by slot name. */
   let advShown = {};
   /** The strips element's step-4a children, kept to restore the neutral look. */
@@ -1544,8 +1560,13 @@
           if (p.value != null && Math.round(Number(p.value)) === n) opt.selected = true;
           sel.appendChild(opt);
         }
+        sel.addEventListener("pointerdown", function () { paramGesture = sel; });
         sel.addEventListener("change", function () {
           call("set_param", p.id, Number(sel.value));
+          if (paramGesture === sel) paramGesture = null;
+        });
+        sel.addEventListener("blur", function () {
+          if (paramGesture === sel) paramGesture = null;
         });
         ctl.appendChild(sel);
       }
@@ -1562,6 +1583,14 @@
       input.step = p.step > 0 ? String(p.step) : "any";
       input.value = String(p.value === null || p.value === undefined ? p.min : p.value);
       if (!locked) {
+        function endParamGesture() {
+          if (paramGesture === input) paramGesture = null;
+        }
+        input.addEventListener("pointerdown", function () { paramGesture = input; });
+        input.addEventListener("pointerup", endParamGesture);
+        input.addEventListener("pointercancel", endParamGesture);
+        input.addEventListener("change", endParamGesture);
+        input.addEventListener("blur", endParamGesture);
         input.addEventListener("input", function () {
           call("set_param", p.id, Number(input.value));
         });
@@ -1583,6 +1612,7 @@
       (p.unit ? " " + p.unit : "") +
       (p.step > 0 ? " · шаг " + fmtNum(p.step, dec) : "") +
       "\n" + (p.read_only !== false ? READ_ONLY_TIP : WRITE_TIP) +
+      (p.requires_restart ? "\nновое значение вступит после перезагрузки модуля" : "") +
       (p.protected ? "\nлимитер и выход подтверждает только модуль" : "");
     return row;
   }

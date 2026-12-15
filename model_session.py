@@ -67,6 +67,11 @@ def _param_from_v1(rec: proto_v1.ParamDesc) -> codec.ParamDesc:
         param_id=rec.param_id,
         group=rec.group,
         enum_items=rec.enum_items,
+        label=rec.label,
+        unit=rec.unit,
+        ui_widget=rec.ui_widget,
+        ui_flags=int(rec.ui_flags),
+        precision=rec.precision,
     )
 
 
@@ -214,6 +219,10 @@ class ModelSession:
         self._logged = False
         self._wire_v1 = False
         self._state_revision: Optional[int] = None
+        # index -> (value, revision, source) seen while this pass is open.
+        # ``source`` is "page" or "param". A later page must not wipe a PARAM
+        # whose revision is already at least as new (§3.2).
+        self._live: Dict[int, Tuple[float, int, str]] = {}
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -256,6 +265,7 @@ class ModelSession:
         self._pong_proto = None
         self._wire_v1 = False
         self._state_revision = None
+        self._live = {}
         self.phase = IDLE
         self.model = None
 
@@ -315,6 +325,10 @@ class ModelSession:
 
         if f.flags & codec.FLAG_IS_ACK:
             return self._on_ack(f, now)
+
+        if f.type == proto_v1.MSG_PARAM and self.phase in (DESC, STATE):
+            self._on_param_during_read(f, now)
+            return True
 
         expected = _PHASE_REPLY.get(self.phase)
         if f.type != expected:
@@ -431,6 +445,7 @@ class ModelSession:
         self._caps = caps
         self._params = []
         self._values = []
+        self._live = {}
         self._next_index = 0
         self._frames = 0
         self._enter(DESC, now, first_index=0)
@@ -485,18 +500,19 @@ class ModelSession:
                                  frame.layout_fp, "STATE"):
             return
 
-        if self._wire_v1:
-            rev = int(state_revision if state_revision is not None else 0)
-            if self._state_revision is None:
-                self._state_revision = rev
-            elif self._state_revision != rev:
-                self._restart(
-                    now,
-                    f"STATE state_revision {rev} != established {self._state_revision}",
-                )
-                return
-
-        self._values.extend(frame.values)
+        # §3.2: a host must not throw the read away because the revision moved
+        # between pages. Pages and PARAM events are applied in receive order.
+        # A page does not overwrite a PARAM that is already at least as new.
+        rev = int(state_revision) if state_revision is not None else None
+        if self._wire_v1 and rev is not None:
+            self._note_revision(rev)
+        for offset, raw in enumerate(frame.values):
+            index = (self._next_index + offset) & 0xFFFF
+            if self._wire_v1 and rev is not None:
+                stored = self._remember(index, float(raw), rev, "page")
+            else:
+                stored = float(raw)
+            self._values.append(stored)
         self._next_index = (self._next_index + frame.count) & 0xFFFF
         self._frames += 1
 
@@ -582,6 +598,7 @@ class ModelSession:
         self.model = None
         self._wire_v1 = False
         self._state_revision = None
+        self._live = {}
         self._enter(CAPS, now)
 
     def _enter(self, phase: str, now: float, *, first_index: Optional[int] = None) -> None:
@@ -645,6 +662,7 @@ class ModelSession:
         self._next_index = 0
         self._frames = 0
         self._state_revision = None
+        self._live = {}
         self._enter(CAPS, now)
 
     def _finish(self, now: float) -> None:
@@ -673,3 +691,58 @@ class ModelSession:
                 self._on_model(self.model)
             except Exception:
                 log.exception("model session: on_model callback failed")
+
+    @property
+    def request_outstanding(self) -> bool:
+        """True while this pass is waiting on a CAPS, DESC or STATE reply."""
+        return (
+            self._waiting_seq is not None
+            and self.phase not in (IDLE, READY, V0, FAILED)
+        )
+
+    def note_resync(self, now: float) -> bool:
+        """STATE_RESYNC during CAPS/DESC/STATE restarts the pass and drops partial values.
+
+        Returns True when a pass was in progress. A finished model is left for
+        the transport, which re-reads on its own.
+        """
+        self._live = {}
+        if self.phase in (CAPS, DESC, STATE):
+            self._restart(now, "STATE_RESYNC during acquisition")
+            return True
+        return False
+
+    def _on_param_during_read(self, f: codec.Frame, now: float) -> None:
+        """Keep a PARAM that arrives before the paged read has finished."""
+        try:
+            ev = proto_v1.decode_param(f.payload)
+        except proto_v1.ProtoDecodeError:
+            self.stats.bad_frames += 1
+            return
+        if self._caps is None or int(ev.layout_fp) != int(self._caps.layout_fp):
+            self.stats.layout_mismatch += 1
+            self._restart(now, "PARAM layout_fp does not match CAPS")
+            return
+        kept = self._remember(int(ev.index), float(ev.value), int(ev.state_revision), "param")
+        if 0 <= int(ev.index) < len(self._values):
+            self._values[int(ev.index)] = kept
+
+    def _remember(self, index: int, value: float, revision: int, source: str) -> float:
+        """Apply one value in receive order without burying a newer PARAM."""
+        prev = self._live.get(int(index))
+        rev = int(revision) & 0xFFFFFFFF
+        if prev is not None:
+            prev_value, prev_rev, prev_source = prev
+            if source == "page" and prev_source == "param" and rev <= int(prev_rev):
+                return float(prev_value)
+            if source == "param" and rev < int(prev_rev):
+                return float(prev_value)
+        self._live[int(index)] = (float(value), rev, source)
+        self._note_revision(rev)
+        return float(value)
+
+    def _note_revision(self, revision: int) -> None:
+        """The device owns the counter. The host keeps the newest one it has seen."""
+        rev = int(revision) & 0xFFFFFFFF
+        if self._state_revision is None or rev >= int(self._state_revision):
+            self._state_revision = rev

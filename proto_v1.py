@@ -1375,13 +1375,33 @@ def encode_desc_record_codec(rec: "object") -> bytes:
     if not 1 <= len(raw_id) <= PARAM_ID_MAX:
         raise ValueError(f"id {rec.param_id!r} is {len(raw_id)} bytes, 1..{PARAM_ID_MAX} allowed")
     tlv_body = bytearray()
+    label = getattr(rec, "label", "") or ""
+    if label:
+        raw_label = label.encode("utf-8")
+        if len(raw_label) > LABEL_MAX:
+            raise ValueError(f"label is {len(raw_label)} bytes, limit is {LABEL_MAX}")
+        tlv_body += encode_tlv(TLV_LABEL, raw_label)
     if rec.group:
         raw_group = rec.group.encode("utf-8")
         if len(raw_group) > GROUP_MAX:
             raise ValueError(f"group is {len(raw_group)} bytes, limit is {GROUP_MAX}")
         tlv_body += encode_tlv(TLV_GROUP, raw_group)
+    unit = getattr(rec, "unit", "") or ""
+    if unit:
+        raw_unit = unit.encode("utf-8")
+        if len(raw_unit) > UNIT_MAX:
+            raise ValueError(f"unit is {len(raw_unit)} bytes, limit is {UNIT_MAX}")
+        tlv_body += encode_tlv(TLV_UNIT, raw_unit)
     if rec.type == PARAM_TYPE_ENUM:
         tlv_body += encode_tlv(TLV_ENUM_ITEMS, _encode_enum_items_value(rec.enum_items))
+    widget = getattr(rec, "ui_widget", None)
+    if widget is not None:
+        tlv_body += encode_tlv(
+            TLV_UI_HINT, bytes((int(widget) & 0xFF, int(getattr(rec, "ui_flags", 0)) & 0xFF))
+        )
+    precision = getattr(rec, "precision", None)
+    if precision is not None:
+        tlv_body += encode_tlv(TLV_PRECISION, bytes((int(precision) & 0xFF,)))
     tlv_bytes = bytes(tlv_body)
     if len(tlv_bytes) > 0xFF:
         raise ValueError(f"record TLVs are {len(tlv_bytes)} bytes, tlv_len is u8")
