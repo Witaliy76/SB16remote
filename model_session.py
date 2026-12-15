@@ -31,8 +31,66 @@ import logging
 from typing import Callable, Dict, List, Optional, Tuple
 
 import codec
+import proto_v1
 
 log = logging.getLogger(__name__)
+
+
+def _caps_from_v1(caps: proto_v1.Caps) -> codec.Caps:
+    return codec.Caps(
+        dsp_proto_version=caps.dsp_proto_version,
+        layout_fp=caps.layout_fp,
+        param_count=caps.param_count,
+        slot_count=caps.slot_count,
+        feature_bits=caps.feature_bits,
+        max_rate_hz=caps.max_rate_hz,
+        slot_bits_mask=caps.slot_bits_mask,
+        name=caps.name,
+        core_version=caps.core_version,
+        fw_version=caps.fw_version,
+    )
+
+
+def _param_from_v1(rec: proto_v1.ParamDesc) -> codec.ParamDesc:
+    return codec.ParamDesc(
+        index=rec.index,
+        slot=rec.slot,
+        type=rec.type,
+        scale=rec.scale,
+        flags=rec.flags,
+        value_size=rec.value_size,
+        min=rec.min,
+        max=rec.max,
+        default=rec.default,
+        step=rec.step,
+        smooth_ms=rec.smooth_ms,
+        param_id=rec.param_id,
+        group=rec.group,
+        enum_items=rec.enum_items,
+    )
+
+
+def _desc_from_v1(frame: proto_v1.DescFrame) -> codec.DescFrame:
+    return codec.DescFrame(
+        first_index=frame.first_index,
+        count=frame.count,
+        params_left=frame.params_left,
+        layout_fp=frame.layout_fp,
+        records=tuple(_param_from_v1(r) for r in frame.records),
+        name=frame.name,
+        core_version=frame.core_version,
+        fw_version=frame.fw_version,
+    )
+
+
+def _state_from_v1(frame: proto_v1.StateFrame) -> codec.StateFrame:
+    return codec.StateFrame(
+        first_index=frame.first_index,
+        count=frame.count,
+        params_left=frame.params_left,
+        layout_fp=frame.layout_fp,
+        values=frame.values,
+    )
 
 # One request may take this long before it is retried. Generous: the module
 # answers inside its serial task, and a DESC page is one frame.
@@ -81,6 +139,7 @@ class Model:
     params: Tuple[codec.ParamDesc, ...]
     values: Tuple[float, ...]
     epoch: int
+    state_revision: Optional[int] = None
 
     def by_id(self) -> Dict[str, codec.ParamDesc]:
         return {p.param_id: p for p in self.params}
@@ -153,6 +212,8 @@ class ModelSession:
         self._payload = b""
         self._pong_proto: Optional[int] = None
         self._logged = False
+        self._wire_v1 = False
+        self._state_revision: Optional[int] = None
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -266,11 +327,29 @@ class ModelSession:
 
         try:
             if self.phase == CAPS:
-                self._on_caps(codec.parse_caps(f.payload), now)
+                version = f.payload[0] if f.payload else 0
+                if version == proto_v1.DSP_PROTO_VERSION_V1:
+                    self._wire_v1 = True
+                    caps = _caps_from_v1(proto_v1.decode_caps(f.payload))
+                else:
+                    self._wire_v1 = False
+                    caps = codec.parse_caps(f.payload)
+                self._on_caps(caps, now)
             elif self.phase == DESC:
-                self._on_desc(codec.parse_desc(f.payload), now)
+                if self._wire_v1:
+                    desc = _desc_from_v1(proto_v1.decode_desc(f.payload))
+                else:
+                    desc = codec.parse_desc(f.payload)
+                self._on_desc(desc, now)
             else:
-                self._on_state(codec.parse_state(f.payload), now)
+                if self._wire_v1:
+                    raw = proto_v1.decode_state(f.payload)
+                    self._state_revision = raw.state_revision
+                    state = _state_from_v1(raw)
+                else:
+                    self._state_revision = None
+                    state = codec.parse_state(f.payload)
+                self._on_state(state, now)
         except codec.ProtoDecodeError as exc:
             self.stats.bad_frames += 1
             self._restart(now, f"malformed {self.phase} reply: {exc}")
@@ -483,6 +562,8 @@ class ModelSession:
         self._frames = 0
         self._busy_left = 0
         self.model = None
+        self._wire_v1 = False
+        self._state_revision = None
         self._enter(CAPS, now)
 
     def _enter(self, phase: str, now: float, *, first_index: Optional[int] = None) -> None:
@@ -554,6 +635,7 @@ class ModelSession:
             params=tuple(self._params),
             values=tuple(self._values),
             epoch=self._epoch,
+            state_revision=self._state_revision,
         )
         self.phase = READY
         self._waiting_seq = None

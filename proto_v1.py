@@ -1346,6 +1346,90 @@ def decode_desc(payload: bytes) -> DescFrame:
     )
 
 
+def _encode_enum_items_value(items: Sequence[str]) -> bytes:
+    """Pack ENUM_ITEMS TLV value (``u8 n`` then items); same limits as §8."""
+    if len(items) > ENUM_ITEMS_MAX:
+        raise ValueError(f"{len(items)} enum items, limit is {ENUM_ITEMS_MAX}")
+    body = bytearray([len(items)])
+    for item in items:
+        raw = item.encode("utf-8")
+        if len(raw) > 0xFF:
+            raise ValueError(f"enum item is {len(raw)} bytes, u8 length is 255")
+        body.append(len(raw))
+        body.extend(raw)
+    if len(body) > ENUM_ITEMS_MAX_BYTES:
+        raise ValueError(
+            f"ENUM_ITEMS value is {len(body)} bytes, limit is {ENUM_ITEMS_MAX_BYTES}"
+        )
+    return bytes(body)
+
+
+def encode_desc_record_codec(rec: "object") -> bytes:
+    """One §8 record from a :class:`codec.ParamDesc` (host demo / tests).
+
+    The v1 wire adds ``tlv_len`` after ``id``; legacy v0.1 encoders omit it.
+    """
+    raw_id = rec.param_id.encode("utf-8")
+    if not 1 <= len(raw_id) <= PARAM_ID_MAX:
+        raise ValueError(f"id {rec.param_id!r} is {len(raw_id)} bytes, 1..{PARAM_ID_MAX} allowed")
+    tlv_body = bytearray()
+    if rec.group:
+        raw_group = rec.group.encode("utf-8")
+        if len(raw_group) > GROUP_MAX:
+            raise ValueError(f"group is {len(raw_group)} bytes, limit is {GROUP_MAX}")
+        tlv_body += encode_tlv(TLV_GROUP, raw_group)
+    if rec.type == PARAM_TYPE_ENUM:
+        tlv_body += encode_tlv(TLV_ENUM_ITEMS, _encode_enum_items_value(rec.enum_items))
+    tlv_bytes = bytes(tlv_body)
+    if len(tlv_bytes) > 0xFF:
+        raise ValueError(f"record TLVs are {len(tlv_bytes)} bytes, tlv_len is u8")
+
+    out = bytearray()
+    out += struct.pack("<HH", int(rec.index), int(rec.slot))
+    out.append(int(rec.type) & 0xFF)
+    out.append(int(rec.scale) & 0xFF)
+    out.append(int(rec.flags) & 0xFF)
+    out.append(4)
+    out += struct.pack("<ffff", float(rec.min), float(rec.max), float(rec.default), float(rec.step))
+    out += struct.pack("<f", float(rec.smooth_ms))
+    out.append(len(raw_id))
+    out += raw_id
+    out.append(len(tlv_bytes))
+    out += tlv_bytes
+    return bytes(out)
+
+
+def desc_record_size_codec(rec: "object") -> int:
+    return len(encode_desc_record_codec(rec))
+
+
+def encode_desc(
+    *,
+    first_index: int,
+    params_left: int,
+    layout_fp: int,
+    records: Sequence[object],
+    name: str = "",
+    core_version: str = "",
+    fw_version: str = "",
+) -> bytes:
+    """Build a §8 ``DSP_DESC`` payload from :class:`codec.ParamDesc` records."""
+    out = bytearray()
+    out += struct.pack("<HHH", int(first_index) & 0xFFFF, len(records) & 0xFFFF, int(params_left) & 0xFFFF)
+    out += struct.pack("<I", int(layout_fp) & 0xFFFFFFFF)
+    for rec in records:
+        out += encode_desc_record_codec(rec)
+    if name:
+        out += encode_tlv(TLV_NAME, name.encode("utf-8"))
+    if core_version:
+        out += encode_tlv(TLV_CORE_VERSION, core_version.encode("utf-8"))
+    if fw_version:
+        out += encode_tlv(TLV_FW_VERSION, fw_version.encode("utf-8"))
+    if len(out) > MAX_PAYLOAD:
+        raise ValueError(f"DESC payload is {len(out)} bytes, limit is {MAX_PAYLOAD}")
+    return bytes(out)
+
+
 # ---- §9 DSP_STATE ----------------------------------------------------------
 
 
@@ -2102,6 +2186,28 @@ def encode_get_desc(first_index: int = 0, max_count: int = 0) -> bytes:
 def encode_get_state(first_index: int = 0, max_count: int = 0) -> bytes:
     """§9: ``DSP_GET_STATE`` 0x42, same shape as GET_DESC (note: 14-byte header)."""
     return _paged(first_index, max_count)
+
+
+def encode_state(
+    *,
+    first_index: int,
+    params_left: int,
+    layout_fp: int,
+    state_revision: int,
+    values: Sequence[float],
+) -> bytes:
+    """Build a ``DSP_STATE`` payload: 14-byte header then ``count`` f32 values (§9)."""
+    n = len(values)
+    if n > STATE_MAX_VALUES:
+        raise ValueError(f"STATE: {n} values, limit is {STATE_MAX_VALUES} per frame")
+    out = bytearray()
+    out += struct.pack("<HHH", int(first_index) & 0xFFFF, n & 0xFFFF, int(params_left) & 0xFFFF)
+    out += struct.pack("<II", int(layout_fp) & 0xFFFFFFFF, int(state_revision) & 0xFFFFFFFF)
+    for v in values:
+        out += struct.pack("<f", float(v))
+    if len(out) > MAX_PAYLOAD:
+        raise ValueError(f"STATE payload is {len(out)} bytes, limit is {MAX_PAYLOAD}")
+    return bytes(out)
 
 
 # ---- Write commands and the remaining GET requests (§10, §11, §16-§18, §21, §22)

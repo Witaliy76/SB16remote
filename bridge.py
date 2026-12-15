@@ -1173,6 +1173,9 @@ class PultBridge:
             "epoch": int(model.epoch),
             "columns": len(columns),
         }
+        rev = getattr(model, "state_revision", None)
+        if rev is not None:
+            summary["state_revision"] = int(rev)
         missing = labels.missing_labels(p.param_id for p in model.params)
         with self._lock:
             self._model = model

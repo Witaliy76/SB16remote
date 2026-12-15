@@ -570,8 +570,13 @@ class FakeModule:
             )
         else:
             feature_bits = DEMO_FEATURES_V01
+        proto_version = (
+            proto_v1.DSP_PROTO_VERSION_V1
+            if self.v1_handshake
+            else DEMO_PROTO_V01
+        )
         return codec.Caps(
-            dsp_proto_version=DEMO_PROTO_V01,
+            dsp_proto_version=proto_version,
             layout_fp=self.layout_fp,
             param_count=len(self._params),
             slot_count=self._slot_count,
@@ -682,13 +687,18 @@ class FakeModule:
         at the last record that fits.
         """
         identity = self._identity_tlvs() if first == 0 else b""
-        room = codec.MAX_PAYLOAD - codec.DESC_HEADER_SIZE - len(identity)
+        header = proto_v1.DESC_HEADER if self.v1_handshake else codec.DESC_HEADER_SIZE
+        room = codec.MAX_PAYLOAD - header - len(identity)
         records: List[codec.ParamDesc] = []
         used = 0
         for rec in self._params[first:]:
             if max_count and len(records) >= max_count:
                 break
-            size = codec.desc_record_size(rec)
+            size = (
+                proto_v1.desc_record_size_codec(rec)
+                if self.v1_handshake
+                else codec.desc_record_size(rec)
+            )
             if used + size > room:
                 # This record does not fit, and §3.2.3 forbids cutting it, so it
                 # starts the next page. A single record larger than the whole
@@ -712,15 +722,27 @@ class FakeModule:
         total = len(self._params)
         records, next_index = self._desc_page(first, max_count)
         params_left = total - next_index
-        payload = codec.encode_desc(
-            first_index=first,
-            params_left=params_left,
-            layout_fp=self.layout_fp,
-            records=records,
+        identity = dict(
             name=demo_chain.DEVICE_NAME if first == 0 else "",
             core_version=demo_chain.CORE_VERSION if first == 0 else "",
             fw_version=demo_chain.FW_VERSION if first == 0 else "",
         )
+        if self.v1_handshake:
+            payload = proto_v1.encode_desc(
+                first_index=first,
+                params_left=params_left,
+                layout_fp=self.layout_fp,
+                records=records,
+                **identity,
+            )
+        else:
+            payload = codec.encode_desc(
+                first_index=first,
+                params_left=params_left,
+                layout_fp=self.layout_fp,
+                records=records,
+                **identity,
+            )
         if f.flags & codec.FLAG_WANT_ACK:
             self._queue_ack(f.seq, codec.ACK_OK)
         self._queue_frame(codec.MSG_DSP_DESC, payload)
@@ -731,19 +753,35 @@ class FakeModule:
             return
         first, max_count = req
         total = len(self._params)
-        # §3.2.4: at most (520 - 10) / 4 = 127 values per frame; max_count = 0
-        # means "as many as fit".
-        limit = min(codec.MAX_PAYLOAD - codec.DESC_HEADER_SIZE, 4 * 127) // 4
+        if self.v1_handshake:
+            # §9: 14-byte header, at most 126 values per frame.
+            header = proto_v1.STATE_HEADER
+            per_frame = proto_v1.STATE_MAX_VALUES
+        else:
+            # §3.2.4: 10-byte header, at most 127 values per frame.
+            header = codec.DESC_HEADER_SIZE
+            per_frame = 127
+        limit = min(codec.MAX_PAYLOAD - header, 4 * per_frame) // 4
         if max_count:
             limit = min(limit, max_count)
         count = min(limit, total - first)
         values = self._values[first : first + count]
-        payload = codec.encode_state(
-            first_index=first,
-            params_left=total - (first + count),
-            layout_fp=self.layout_fp,
-            values=values,
-        )
+        params_left = total - (first + count)
+        if self.v1_handshake:
+            payload = proto_v1.encode_state(
+                first_index=first,
+                params_left=params_left,
+                layout_fp=self.layout_fp,
+                state_revision=self._revision,
+                values=values,
+            )
+        else:
+            payload = codec.encode_state(
+                first_index=first,
+                params_left=params_left,
+                layout_fp=self.layout_fp,
+                values=values,
+            )
         if f.flags & codec.FLAG_WANT_ACK:
             self._queue_ack(f.seq, codec.ACK_OK)
         self._queue_frame(codec.MSG_DSP_STATE, payload)
