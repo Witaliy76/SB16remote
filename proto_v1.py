@@ -119,6 +119,7 @@ __all__ = [
     "encode_volume",
     "encode_subscribe",
     "encode_get_load",
+    "encode_load",
     "encode_get_eq_curve",
     "decode_session_info",
     "encode_session_open",
@@ -1686,6 +1687,41 @@ def decode_load(payload: bytes) -> LoadFrame:
         layout_fp=layout_fp,
         slots=slots,
     )
+
+
+def encode_load(
+    *,
+    flags: int = 0,
+    mean_cdeg: int = 0,
+    peak_cdeg: int = 0,
+    overload_count: int = 0,
+    window_ms: int = 0,
+    layout_fp: Optional[int] = None,
+    slots: Tuple[SlotLoad, ...] = (),
+) -> bytes:
+    """§21: ``LOAD`` 0xC8 — 11 fixed bytes plus optional per-slot tail."""
+    out = bytearray()
+    out.append(_u8(flags, "flags"))
+    out += struct.pack(
+        "<HH",
+        _u16(mean_cdeg, "mean_cdeg"),
+        _u16(peak_cdeg, "peak_cdeg"),
+    )
+    out += struct.pack("<I", _u32(overload_count, "overload_count"))
+    out += struct.pack("<H", _u16(window_ms, "window_ms"))
+    if flags & LOAD_HAS_SLOTS:
+        if layout_fp is None:
+            raise ValueError("layout_fp is required when LOAD_HAS_SLOTS is set")
+        out += struct.pack("<I", _u32(layout_fp, "layout_fp"))
+        out.append(_u8(len(slots), "count"))
+        for i, slot in enumerate(slots):
+            out += struct.pack(
+                "<HHH",
+                _u16(slot.slot, f"slots[{i}].slot"),
+                _u16(slot.mean_cdeg, f"slots[{i}].mean_cdeg"),
+                _u16(slot.peak_cdeg, f"slots[{i}].peak_cdeg"),
+            )
+    return bytes(out)
 
 
 # ---- §22 EQ_CURVE ----------------------------------------------------------

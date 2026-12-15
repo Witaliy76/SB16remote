@@ -15,6 +15,7 @@ from serial.tools import list_ports
 
 import codec
 import connection_session as conn
+import load_poll as lp
 import meters as meters_registry
 import model_session as ms
 import presets as device_presets
@@ -94,6 +95,10 @@ class TransportCallbacks:
     on_bypass: Optional[Callable[[dict], None]] = None
     # §26 device-side presets: list / preview / apply outcomes (JSON-safe).
     on_device_presets: Optional[Callable[[dict], None]] = None
+    # §21 DSP CPU LOAD snapshot (JSON-safe); ``None`` clears the bridge copy.
+    on_load: Optional[Callable[[Optional[dict]], None]] = None
+    # Poll counters / gate (JSON-safe dict from :class:`load_poll.LoadDiagnostics`).
+    on_load_diag: Optional[Callable[[dict], None]] = None
 
 
 class PultTransport:
@@ -231,6 +236,14 @@ class PultTransport:
         self._can_write = True
         self._granted_role = proto_v1.ROLE_CONTROLLER
         self._requested_session_role = int(requested_session_role)
+
+        # §21: ~2 Hz GET_LOAD on a validated v1 link with CAPS bit 10.
+        self._load_snapshot: Optional[dict] = None
+        self._load_poller = lp.LoadPoller(
+            self._send_get_load,
+            self._publish_load_snapshot,
+            self._publish_load_diag,
+        )
 
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
@@ -373,6 +386,43 @@ class PultTransport:
         if notify and was:
             self._safe_cb("on_connection", False, self._port_pref or "")
 
+    # ---- §21 LOAD poll (serial thread only) --------------------------------
+
+    def _send_get_load(self) -> Optional[int]:
+        return self._send_frame(
+            proto_v1.MSG_GET_LOAD, proto_v1.encode_get_load(), 0,
+        )
+
+    def _publish_load_snapshot(self, snap: dict) -> None:
+        self._load_snapshot = dict(snap)
+        self._safe_cb("on_load", self._load_snapshot)
+
+    def _publish_load_diag(self, diag: lp.LoadDiagnostics) -> None:
+        self._safe_cb("on_load_diag", diag.as_dict())
+
+    def _reset_load_poll(self) -> None:
+        self._load_snapshot = None
+        self._load_poller.reset()
+        self._safe_cb("on_load", None)
+        self._publish_load_diag(self._load_poller.diagnostics())
+
+    def _load_poll_gate(self) -> tuple:
+        if not self._connected:
+            return False, "нет порта"
+        if not self._link_ready:
+            return False, "нет v1 link"
+        if not self._traffic_ready():
+            return False, "ожидание готовности"
+        if self._dsp_caps is None or not self._dsp_caps.has(proto_v1.FEAT_LOAD):
+            return False, "CAPS без LOAD"
+        return True, ""
+
+    def _tick_load_poll(self, now: float) -> None:
+        if getattr(self._cb, "on_load", None) is None:
+            return
+        gate_ok, reason = self._load_poll_gate()
+        self._load_poller.tick(now, gate_ok=gate_ok, gate_reason=reason)
+
     # ---- v0.1 model session (serial thread only) -------------------------
 
     def _start_model_session(self) -> None:
@@ -440,6 +490,7 @@ class PultTransport:
         self._model_ready = False
         self._can_write = True
         self._granted_role = proto_v1.ROLE_CONTROLLER
+        self._reset_load_poll()
 
     def _set_model_ready(self) -> None:
         """The model read is resolved (done, or known to be v0): traffic may start.
@@ -1152,6 +1203,7 @@ class PultTransport:
         self._tick_meter_list(now)
         self._tick_device_state_reads(now)
         self._tick_preset_ops(now)
+        self._tick_load_poll(now)
         if now - self._last_stats_at >= 1.0:
             self._last_stats_at = now
             self._safe_cb("on_stats", {
@@ -1422,7 +1474,8 @@ class PultTransport:
             lg = codec.unpack_log(f.payload)
             if lg:
                 self._safe_cb("on_log", lg)
-
+        elif f.type == proto_v1.MSG_LOAD:
+            self._load_poller.on_load(f.payload, self._clock())
 
     def _unpack_event_dict(self, payload: bytes) -> Optional[dict]:
         if self._link_ready:
@@ -1487,6 +1540,7 @@ class PultTransport:
     def _on_booted(self) -> None:
         # Module restarted this connection: drop any queued volume and start over.
         self._discard_volume()
+        self._reset_load_poll()
         self._reset_subscription_state()
         # §19: meter numbers are per-session, so a reboot invalidates the list
         # the same way it invalidates parameter numbering (D-103).

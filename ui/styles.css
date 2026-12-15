@@ -138,6 +138,7 @@ select, .btn, button {
 }
 /* Format must stay fully readable — no ellipsis clipping of required text */
 .badge.fmt { flex: 0 0 auto; }
+.badge.cpu.hot { color: #f97316; border-color: #7c3d12; }
 
 /* ---------- Strips ---------- */
 .strips {

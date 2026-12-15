@@ -20,6 +20,7 @@
     connStatus: document.getElementById("connStatus"),
     connLabel: document.getElementById("connLabel"),
     fwLabel: document.getElementById("fwLabel"),
+    dspLoadBadge: document.getElementById("dspLoadBadge"),
     fmtBadge: document.getElementById("fmtBadge"),
     outScale: document.getElementById("outScale"),
     barsL: document.getElementById("barsL"),
@@ -706,6 +707,29 @@
     els.fmtBadge.textContent = khz + " kHz · " + bits;
   }
 
+  function applyLoadBadge(st) {
+    const el = els.dspLoadBadge;
+    if (!el) return;
+    const load = st.load;
+    const diag = st.load_diag || {};
+    if (load && load.mean_cdeg != null) {
+      const mean = Number(load.mean_pct != null ? load.mean_pct : load.mean_cdeg / 100);
+      const peak = Number(load.peak_pct != null ? load.peak_pct : load.peak_cdeg / 100);
+      el.textContent = "DSP " + mean.toFixed(1) + "% / " + peak.toFixed(1) + "%";
+      el.classList.toggle("hot", Number(load.peak_cdeg) >= 10000);
+      el.title =
+        "DSP LOAD: средн " + load.mean_cdeg + " cdeg, пик " + load.peak_cdeg
+        + " cdeg, окно " + load.window_ms + " мс, перегрузок "
+        + (load.overload_count != null ? load.overload_count : "—");
+      return;
+    }
+    el.textContent = "DSP —";
+    el.classList.remove("hot");
+    el.title = diag.gate_reason
+      ? ("DSP LOAD: " + diag.gate_reason)
+      : "DSP LOAD: нужен v1 link и CAPS bit 10";
+  }
+
   function setConnection(st) {
     const status = st.link_status || (st.connected ? "online" : (st.port_open ? "waiting" : "offline"));
     els.connStatus.classList.remove("online", "offline", "waiting", "no-reply");
@@ -1239,6 +1263,7 @@
     }
     fillPorts(st);
     setConnection(st);
+    applyLoadBadge(st);
     formatBadge(st.format);
     if (!st.port_open || st.link_status === "offline") {
       blankMeters();

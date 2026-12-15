@@ -133,6 +133,8 @@ class PultBridge:
             on_meter_list=self._on_meter_list,
             on_bypass=self._on_bypass,
             on_device_presets=self._on_device_presets,
+            on_load=self._on_load,
+            on_load_diag=self._on_load_diag,
         )
 
     def _fresh_state(self) -> Dict[str, Any]:
@@ -165,6 +167,9 @@ class PultBridge:
             "meter_list": None,
             # §16 bypass: None = unknown; dict with available/on/… after a v1 read.
             "bypass": None,
+            "load": None,
+            "load_at": 0.0,
+            "load_diag": self._fresh_load_diag(),
             "device_presets": self._fresh_device_presets(),
             "logs": [],
             "stats": {},
@@ -181,6 +186,17 @@ class PultBridge:
                 "baud": cr.CONSOLE_BAUD,
                 "connected_port": "",
             },
+        }
+
+    @staticmethod
+    def _fresh_load_diag() -> Dict[str, Any]:
+        return {
+            "available": False,
+            "gate_reason": "",
+            "polls_sent": 0,
+            "polls_ok": 0,
+            "polls_timeout": 0,
+            "outstanding": False,
         }
 
     @staticmethod
@@ -455,6 +471,9 @@ class PultBridge:
         self._state["link_at"] = 0.0
         self._state["meter_list"] = None
         self._state["bypass"] = None
+        self._state["load"] = None
+        self._state["load_at"] = 0.0
+        self._state["load_diag"] = self._fresh_load_diag()
         # The model's numbering is valid for one session only (D-103).
         self._state["model"] = None
         self._state["model_at"] = 0.0
@@ -1391,6 +1410,9 @@ class PultBridge:
                 self._state["meter_list"] = None
                 self._state["link"] = None
                 self._state["link_at"] = 0.0
+                self._state["load"] = None
+                self._state["load_at"] = 0.0
+                self._state["load_diag"] = self._fresh_load_diag()
                 # BOOTED discards the whole v0.1 model: new numbering, new read.
                 self._state["model"] = None
                 self._state["model_at"] = 0.0
@@ -1420,6 +1442,20 @@ class PultBridge:
         with self._lock:
             self._note_frame()
             self._append_log(lg.get("level", "LOG"), lg.get("text", ""), lg)
+
+    def _on_load(self, snap: Optional[dict]) -> None:
+        with self._lock:
+            if snap is None:
+                self._state["load"] = None
+                self._state["load_at"] = 0.0
+                return
+            self._note_frame()
+            self._state["load"] = dict(snap)
+            self._state["load_at"] = float(snap.get("at") or self._clock())
+
+    def _on_load_diag(self, diag: dict) -> None:
+        with self._lock:
+            self._state["load_diag"] = dict(diag)
 
     def _on_stats(self, st: dict) -> None:
         # Local transport stats — not a module frame; do not refresh last_frame_at.

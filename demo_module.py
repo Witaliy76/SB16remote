@@ -203,6 +203,13 @@ class FakeModule:
         # Optional override for tests (§6.1 feature_bits).
         self.caps_feature_bits: Optional[int] = None
 
+        # §21: demo LOAD telemetry (host poll tests).
+        self._load_mean_cdeg = 2150
+        self._load_peak_cdeg = 4000
+        self._load_overload_count = 0
+        self._load_window_ms = 500
+        self._load_poll_count = 0
+
         # ---- meter registry (§19, §19.1, §20) ---------------------------
         # The published ids of §19.1 are what a real module declares; the demo
         # uses the same table so the widget path is exercised with the real names.
@@ -564,6 +571,7 @@ class FakeModule:
         elif self.v1_handshake:
             feature_bits = (
                 DEMO_FEATURES_V01
+                | proto_v1.FEAT_LOAD
                 | proto_v1.FEAT_METER_DESC
                 | proto_v1.FEAT_BYPASS_RW
                 | proto_v1.FEAT_PRESET_STORAGE
@@ -626,6 +634,26 @@ class FakeModule:
         if f.flags & codec.FLAG_WANT_ACK:
             self._queue_ack(f.seq, codec.ACK_OK)
         self._queue_frame(codec.MSG_DSP_CAPS, payload)
+
+    def _handle_get_load(self, f: codec.Frame) -> None:
+        """§21: empty GET_LOAD → LOAD (no ACK on either side in the golden vectors)."""
+        if f.payload:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        caps = self._model_caps()
+        if not (caps.feature_bits & proto_v1.FEAT_LOAD):
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_UNSUPPORTED)
+            return
+        self._load_poll_count += 1
+        payload = proto_v1.encode_load(
+            mean_cdeg=self._load_mean_cdeg,
+            peak_cdeg=self._load_peak_cdeg,
+            overload_count=self._load_overload_count,
+            window_ms=self._load_window_ms,
+        )
+        self._queue_frame(proto_v1.MSG_LOAD, payload)
 
     def _handle_get_meter_desc(self, f: codec.Frame) -> None:
         """§19: paged METER_DESC, one page per request.
@@ -1072,6 +1100,8 @@ class FakeModule:
             self._handle_bypass(f)
         elif self.v1_handshake and f.type == proto_v1.MSG_VOLUME:
             self._handle_volume_cmd(f)
+        elif self.v1_handshake and f.type == proto_v1.MSG_GET_LOAD:
+            self._handle_get_load(f)
         elif self.model_version >= 1 and f.type in (
             codec.MSG_DSP_GET_CAPS,
             codec.MSG_DSP_GET_DESC,
