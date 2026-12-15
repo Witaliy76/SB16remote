@@ -15,6 +15,8 @@ from serial.tools import list_ports
 
 import codec
 import connection_session as conn
+import block_read
+import block_write
 import load_poll as lp
 import param_write
 import meters as meters_registry
@@ -100,6 +102,10 @@ class TransportCallbacks:
     on_param: Optional[Callable[[dict], None]] = None
     # SET_PARAM ACK, or a local reject (timeout / layout). ``ok`` is False on reject.
     on_param_ack: Optional[Callable[[dict], None]] = None
+    # §7 BLOCK_DESC catalog and §11 BLOCK_EVENT / SET_BLOCK progress.
+    on_blocks: Optional[Callable[[Optional[dict]], None]] = None
+    on_block: Optional[Callable[[dict], None]] = None
+    on_block_ack: Optional[Callable[[dict], None]] = None
     # §21 DSP CPU LOAD snapshot (JSON-safe); ``None`` clears the bridge copy.
     on_load: Optional[Callable[[Optional[dict]], None]] = None
     # Poll counters / gate (JSON-safe dict from :class:`load_poll.LoadDiagnostics`).
@@ -266,6 +272,19 @@ class PultTransport:
         self._param_read_at = 0.0
         self._param_read_tries = 0
 
+        self._block_queue: List[dict] = []
+        self._blocks = block_write.BlockCoalescer(
+            self._send_set_block,
+            self._retransmit_set_block,
+            self._on_block_status,
+            self._admit_block,
+        )
+        self._block_tx: Optional[tuple] = None
+        self._block_catalog: Optional[block_read.BlockCatalog] = None
+        self._block_reader = block_read.BlockDescSession(self._send_get_block_desc)
+        self._block_read_deadline = 0.0
+        self._block_read_attempts = 0
+
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
         ser = serial.Serial()
@@ -334,6 +353,16 @@ class PultTransport:
         self._params.reset()
         self._param_tx = None
         self._clear_param_readback()
+
+    def queue_set_block(self, intent: dict) -> None:
+        with self._lock:
+            self._block_queue.append(dict(intent))
+
+    def drop_block_writes(self) -> None:
+        with self._lock:
+            self._block_queue.clear()
+        self._blocks.reset()
+        self._block_tx = None
 
     def set_subscription(self, mask: int, hz: int) -> None:
         with self._lock:
@@ -783,10 +812,13 @@ class PultTransport:
         self._params.reset()
         self._param_tx = None
         self._clear_param_readback()
+        self.drop_block_writes()
         with self._lock:
             self._param_queue.clear()
         if self._model is not None and self._model.phase in (ms.READY, ms.V0):
             self._refresh_after_preset_apply(now)
+            if self._block_desc_advertised():
+                self._start_block_desc_read()
 
     def _on_state_resync(self, now: float) -> None:
         """A resync means the per-parameter stream is no longer complete."""
@@ -796,6 +828,7 @@ class PultTransport:
         self._params.reset()
         self._param_tx = None
         self._clear_param_readback()
+        self.drop_block_writes()
         with self._lock:
             self._param_queue.clear()
             applying = self._preset_job == "apply"
@@ -820,6 +853,249 @@ class PultTransport:
         self._safe_cb("on_param", {
             "index": int(ev.index),
             "value": float(ev.value),
+            "layout_fp": int(ev.layout_fp),
+            "state_revision": int(ev.state_revision),
+            "origin_session_id": int(ev.origin_session_id),
+        })
+
+    # ---- §7 / §11 block catalog and SET_BLOCK ----------------------------
+
+    def _send_get_block_desc(self, payload: bytes) -> Optional[int]:
+        return self._send_frame(
+            proto_v1.MSG_GET_BLOCK_DESC, payload, codec.FLAG_WANT_ACK,
+        )
+
+    def _start_block_desc_read(self) -> None:
+        if getattr(self._cb, "on_blocks", None) is None:
+            return
+        if not self._block_desc_advertised():
+            return
+        self._block_catalog = None
+        self._block_reader.start()
+        self._block_read_attempts = 0
+        self._block_read_deadline = self._clock() + METER_LIST_TIMEOUT_S
+        self._block_reader.request()
+
+    def _stop_block_desc_read(self) -> None:
+        self._block_reader.stop()
+        self._block_catalog = None
+        self._block_read_deadline = 0.0
+        self._block_read_attempts = 0
+
+    def _emit_block_catalog(self, cat: block_read.BlockCatalog) -> None:
+        self._block_catalog = cat
+        records = [
+            {
+                "slot": int(rec.slot),
+                "flags": int(rec.flags),
+                "name": rec.name,
+                "type_id": rec.type_id,
+                "enabled": bool(rec.is_enabled),
+                "can_disable": bool(rec.can_disable),
+                "persisted": bool(rec.persisted),
+                "auto_off": bool(rec.auto_off),
+            }
+            for rec in cat.records
+        ]
+        self._safe_cb("on_blocks", {
+            "layout_fp": int(cat.layout_fp),
+            "state_revision": int(cat.state_revision),
+            "records": records,
+        })
+
+    def _tick_block_desc(self, now: float) -> None:
+        if not self._block_reader.active:
+            return
+        if self._block_read_deadline and now >= self._block_read_deadline:
+            self._block_read_attempts += 1
+            if self._block_read_attempts >= METER_LIST_RETRIES:
+                self._stop_block_desc_read()
+                self._safe_cb("on_blocks", None)
+                return
+            self._block_read_deadline = now + METER_LIST_TIMEOUT_S
+            self._block_reader.request()
+
+    def _block_context(self) -> Optional[dict]:
+        live = self._live_model()
+        cat = self._block_catalog
+        if live is None or cat is None:
+            return None
+        link = self._link
+        by_slot = {int(rec.slot): rec for rec in cat.records}
+        names = {int(rec.slot): rec.name for rec in cat.records}
+        enabled = {int(rec.slot): 1 if rec.is_enabled else 0 for rec in cat.records}
+        can_disable = {int(rec.slot): bool(rec.can_disable) for rec in cat.records}
+        rev = getattr(live, "state_revision", None)
+        if rev is None:
+            rev = int(cat.state_revision)
+        return {
+            "epoch": int(live.epoch),
+            "layout_fp": int(live.layout_fp),
+            "session_id": 0 if link is None else int(link.session_id),
+            "boot_id": 0 if link is None else int(link.device.boot_id),
+            "state_revision": int(rev),
+            "names": names,
+            "enabled": enabled,
+            "can_disable": can_disable,
+            "by_slot": by_slot,
+        }
+
+    def _complete_block_intent(self, item: dict, context: dict) -> dict:
+        intent = dict(item)
+        slot = int(intent["slot"])
+        intent.setdefault("layout_fp", int(context["layout_fp"]))
+        intent.setdefault("epoch", int(context["epoch"]))
+        intent.setdefault("session_id", int(context["session_id"]))
+        intent.setdefault("boot_id", int(context["boot_id"]))
+        intent.setdefault("state_revision", int(context["state_revision"]))
+        intent.setdefault("slot_name", context["names"].get(slot, ""))
+        intent.setdefault(
+            "can_disable",
+            bool(context["can_disable"].get(slot, True)),
+        )
+        if intent.get("known") is None:
+            intent["known"] = context["enabled"].get(slot)
+        return intent
+
+    def _admit_block(self, intent: dict) -> Optional[str]:
+        if not self._traffic_ready():
+            return "defer"
+        if self._preset_job is not None:
+            return "defer"
+        if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
+            return "unauthorized"
+        if not self._blocks.has_inflight and self._outstanding_requests() >= self._max_inflight():
+            return "defer"
+        reason = block_write.rejection(
+            can_disable=bool(intent.get("can_disable", True)),
+            role=self._granted_role,
+            can_write=self._can_write,
+            slot_name=str(intent.get("slot_name") or ""),
+        )
+        return reason
+
+    def _send_set_block(self, intent: dict) -> Optional[int]:
+        gate = self._admit_block(intent)
+        if gate:
+            return None
+        rev = intent.get("state_revision")
+        payload = proto_v1.encode_set_block(
+            int(intent["slot"]),
+            int(intent["enabled"]),
+            int(intent["layout_fp"]),
+            int(rev) if rev is not None else None,
+        )
+        seq = self._send_frame(proto_v1.MSG_SET_BLOCK, payload, codec.FLAG_WANT_ACK)
+        if seq is None:
+            return None
+        self._block_tx = (int(seq) & 0xFF, payload)
+        return seq
+
+    def _retransmit_set_block(self) -> Optional[str]:
+        stored = self._block_tx
+        if stored is None:
+            return "not_sent"
+        seq, payload = stored
+        sent = self._send_frame(
+            proto_v1.MSG_SET_BLOCK, payload, codec.FLAG_WANT_ACK, seq=int(seq),
+        )
+        if sent is None:
+            return "not_sent"
+        return None
+
+    def _on_block_status(self, ev: dict) -> None:
+        kind = str(ev.get("kind") or "")
+        if kind == "stale_layout":
+            self._block_tx = None
+            with self._lock:
+                self._block_queue.clear()
+            self.drop_param_writes()
+            self._refresh_authoritative_state(self._clock())
+            self._start_block_desc_read()
+        self._safe_cb("on_block_ack", ev)
+
+    def _reject_queued_blocks(self, reason: str) -> None:
+        with self._lock:
+            queued = self._block_queue
+            self._block_queue = []
+        self._blocks.reset()
+        self._block_tx = None
+        for item in queued:
+            self._safe_cb("on_block_ack", {
+                "ok": False,
+                "kind": "rejected",
+                "status": "rejected",
+                "slot": item.get("slot"),
+                "slot_name": item.get("slot_name"),
+                "enabled": item.get("enabled"),
+                "pending": None,
+                "reason": reason,
+                "result": None,
+            })
+
+    def _tick_blocks(self, now: float) -> None:
+        self._tick_block_desc(now)
+        if not self._connected or not self._link_ready:
+            if self._block_queue or self._blocks.pending:
+                self.drop_block_writes()
+            return
+        if self._block_catalog is None and self._block_reader.active:
+            return
+        if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
+            if self._block_queue or self._blocks.pending:
+                self._reject_queued_blocks("unauthorized")
+            return
+        context = self._block_context()
+        if context is None:
+            if self._block_queue or self._blocks.pending:
+                self.drop_block_writes()
+            return
+        with self._lock:
+            queued = self._block_queue
+            self._block_queue = []
+        for item in queued:
+            self._blocks.offer(self._complete_block_intent(item, context))
+        self._blocks.tick(now, allow=True, context=context)
+
+    def _on_block_event_frame(self, payload: bytes) -> None:
+        try:
+            ev = proto_v1.decode_block_event(payload)
+        except proto_v1.ProtoDecodeError:
+            return
+        live = self._live_model()
+        if live is not None and int(ev.layout_fp) != int(live.layout_fp):
+            self.drop_block_writes()
+            self._refresh_authoritative_state(self._clock())
+            return
+        enabled = 1 if ev.is_enabled else 0
+        self._blocks.note_block_event(int(ev.slot), enabled, self._clock())
+        if self._block_catalog is not None:
+            records = []
+            for rec in self._block_catalog.records:
+                if int(rec.slot) == int(ev.slot):
+                    flags = (int(rec.flags) & ~proto_v1.SLOT_FLAG_ENABLED)
+                    if enabled:
+                        flags |= proto_v1.SLOT_FLAG_ENABLED
+                    records.append(
+                        proto_v1.SlotRecord(
+                            slot=rec.slot,
+                            flags=flags,
+                            name=rec.name,
+                            type_id=rec.type_id,
+                            extra_tlvs=rec.extra_tlvs,
+                        )
+                    )
+                else:
+                    records.append(rec)
+            self._block_catalog = block_read.BlockCatalog(
+                layout_fp=int(self._block_catalog.layout_fp),
+                state_revision=int(ev.state_revision),
+                records=tuple(records),
+            )
+        self._safe_cb("on_block", {
+            "slot": int(ev.slot),
+            "enabled": enabled,
+            "flags": int(ev.flags),
             "layout_fp": int(ev.layout_fp),
             "state_revision": int(ev.state_revision),
             "origin_session_id": int(ev.origin_session_id),
@@ -906,6 +1182,8 @@ class PultTransport:
             return
         self._model_ready = True
         self._capture_dsp_caps()
+        if self._link_ready and self._block_desc_advertised():
+            self._start_block_desc_read()
         if self._link_ready and self._meter_desc_advertised():
             self._start_meter_list_read()
         elif self._link_ready:
@@ -1005,6 +1283,12 @@ class PultTransport:
             else:
                 caps = self._model.advertised_caps
         self._dsp_caps = caps
+
+    def _block_desc_advertised(self) -> bool:
+        return (
+            self._dsp_caps is not None
+            and self._dsp_caps.has(proto_v1.FEAT_BLOCK_DESC)
+        )
 
     def _meter_desc_advertised(self) -> bool:
         if self._dsp_caps is None:
@@ -1609,6 +1893,7 @@ class PultTransport:
         self._tick_preset_ops(now)
         self._tick_load_poll(now)
         self._tick_params(now)
+        self._tick_blocks(now)
         if now - self._last_stats_at >= 1.0:
             self._last_stats_at = now
             self._safe_cb("on_stats", {
@@ -1888,6 +2173,15 @@ class PultTransport:
             self._load_poller.on_load(
                 f.payload, self._clock(), gate_ok=gate_ok, gate_reason=reason,
             )
+        elif f.type == proto_v1.MSG_BLOCK_DESC and self._block_reader.active:
+            done = self._block_reader.on_frame(f.payload)
+            if done and self._block_reader.catalog is not None:
+                self._emit_block_catalog(self._block_reader.catalog)
+            elif self._block_reader.active:
+                self._block_read_deadline = self._clock() + METER_LIST_TIMEOUT_S
+                self._block_reader.request()
+        elif f.type == proto_v1.MSG_BLOCK_EVENT:
+            self._on_block_event_frame(f.payload)
         elif f.type == codec.MSG_DSP_STATE and self._param_read_index is not None:
             self._accept_param_readback(f.payload)
         elif f.type == proto_v1.MSG_PARAM:
@@ -1957,6 +2251,8 @@ class PultTransport:
         # Module restarted this connection: drop any queued volume and start over.
         self._discard_volume()
         self.drop_param_writes()
+        self.drop_block_writes()
+        self._stop_block_desc_read()
         self._reset_load_poll()
         self._reset_subscription_state()
         # §19: meter numbers are per-session, so a reboot invalidates the list
@@ -2063,6 +2359,17 @@ class PultTransport:
                     "result": result,
                     "result_name": codec.ACK_NAMES.get(result, str(result)),
                 })
+            return
+
+        if self._block_reader.active and self._block_reader._waiting_seq is not None:
+            if int(for_seq) & 0xFF == int(self._block_reader._waiting_seq):
+                if self._block_reader.on_ack(for_seq, result):
+                    if result != codec.ACK_OK:
+                        self._stop_block_desc_read()
+                        self._safe_cb("on_blocks", None)
+                return
+
+        if self._blocks.note_ack(for_seq, result, self._clock()):
             return
 
         if self._params.note_ack(for_seq, result, self._clock()):

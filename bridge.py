@@ -65,6 +65,8 @@ _PARAM_ERROR_TEXT = {
     "offline": "нет связи",
     "failed": "ошибка модуля",
     "unsupported": "не поддерживается",
+    "protected": "нельзя отключить",
+    "no_blocks": "нет каталога блоков",
 }
 # Source tag for engineering-console lines (read-only UART, step 4b).
 CONSOLE_SRC = "UART"
@@ -146,6 +148,8 @@ class PultBridge:
         self._user_seq = 0
         # Per-id write confirmation: confirmed value, pending target, error text.
         self._param_write: Dict[str, dict] = {}
+        self._blocks_catalog: Optional[dict] = None
+        self._block_write: Dict[str, dict] = {}
 
         self._cbs = tr.TransportCallbacks(
             on_connection=self._on_connection,
@@ -166,6 +170,9 @@ class PultBridge:
             on_load_diag=self._on_load_diag,
             on_param=self._on_param,
             on_param_ack=self._on_param_ack,
+            on_blocks=self._on_blocks,
+            on_block=self._on_block,
+            on_block_ack=self._on_block_ack,
         )
 
     def _fresh_state(self) -> Dict[str, Any]:
@@ -652,6 +659,8 @@ class PultBridge:
             st["volume_ui"] = self._volume_ui_unlocked()
             st["user_seq"] = self._user_seq
             st["param_live"] = self._param_live_unlocked()
+            st["block_live"] = self._block_live_unlocked()
+            self._patch_block_columns_unlocked()
             st["log_meta"] = {
                 "last_seq": self._log_seq,
                 "dropped": self._log_dropped,
@@ -795,6 +804,63 @@ class PultBridge:
         })
         return {"ok": True, "id": pid, "index": index, "value": number}
 
+    def set_block(self, slot_name: Any, enabled: Any) -> dict:
+        """Queue SET_BLOCK for one chain slot. The module confirms in BLOCK_EVENT."""
+        import block_write as bw
+
+        name = str(slot_name or "").strip()
+        try:
+            on = 1 if int(enabled) else 0
+        except (TypeError, ValueError):
+            return {"ok": False, "reason": "bad_arg"}
+        with self._lock:
+            link = self._state.get("link") or {}
+            role = int(link.get("role") or 0)
+            can_write = bool(link.get("can_write"))
+            model = self._model
+            cat = self._blocks_catalog
+            if model is None or cat is None:
+                return {"ok": False, "reason": "no_blocks"}
+            rec = next(
+                (r for r in cat.get("records", []) if str(r.get("name")) == name),
+                None,
+            )
+            if rec is None:
+                return {"ok": False, "reason": "unknown", "name": name}
+            reason = bw.rejection(
+                can_disable=bool(rec.get("can_disable")),
+                role=role,
+                can_write=can_write,
+                slot_name=name,
+            )
+            if reason:
+                return {"ok": False, "reason": reason, "name": name}
+            slot = int(rec["slot"])
+            layout = int(model.layout_fp)
+            epoch = int(model.epoch)
+            session_id = int(link.get("session_id") or 0)
+            boot_id = int(link.get("boot_id") or 0)
+            rev = getattr(model, "state_revision", None)
+            if rev is None:
+                rev = int(cat.get("state_revision") or 0)
+            known = 1 if rec.get("enabled") else 0
+        transport = self._transport
+        if transport is None:
+            return {"ok": False, "reason": "offline"}
+        transport.queue_set_block({
+            "slot": slot,
+            "slot_name": name,
+            "enabled": on,
+            "layout_fp": layout,
+            "epoch": epoch,
+            "session_id": session_id,
+            "boot_id": boot_id,
+            "state_revision": int(rev),
+            "can_disable": bool(rec.get("can_disable")),
+            "known": known,
+        })
+        return {"ok": True, "name": name, "slot": slot, "enabled": on}
+
     def _param_live_unlocked(self) -> Optional[dict]:
         model = self._model
         if model is None:
@@ -819,6 +885,47 @@ class PultBridge:
             "by_id": by_id,
         }
 
+    def _block_live_unlocked(self) -> Optional[dict]:
+        cat = self._blocks_catalog
+        if cat is None:
+            return None
+        by_name = {}
+        for rec in cat.get("records") or []:
+            name = str(rec.get("name") or "")
+            extra = self._block_write.get(name) or {}
+            by_name[name] = {
+                "slot": int(rec.get("slot") or 0),
+                "enabled": bool(rec.get("enabled")),
+                "can_disable": bool(rec.get("can_disable")),
+                "pending": extra.get("pending"),
+                "status": extra.get("status") or "live",
+                "error": extra.get("error") or "",
+                "error_text": extra.get("error_text") or "",
+            }
+        return {
+            "layout_fp": int(cat.get("layout_fp") or 0),
+            "revision": int(cat.get("state_revision") or 0),
+            "by_name": by_name,
+        }
+
+    def _patch_block_columns_unlocked(self) -> None:
+        live = self._block_live_unlocked()
+        if live is None or not self._model_columns:
+            return
+        by_name = live.get("by_name") or {}
+        for col in self._model_columns:
+            name = str(col.get("slot_name") or "")
+            info = by_name.get(name)
+            if info is None:
+                continue
+            col["block"] = {
+                "enabled": bool(info["enabled"]),
+                "can_disable": bool(info["can_disable"]),
+                "pending": info.get("pending"),
+                "status": info.get("status"),
+                "error_text": info.get("error_text") or "",
+            }
+
     def get_model(self, epoch: Any = -1) -> Optional[dict]:
         """The column model for the current epoch, or None when there is none.
 
@@ -840,6 +947,7 @@ class PultBridge:
             current = int(model.epoch)
             if current == known:
                 return {"epoch": current, "changed": False}
+            self._patch_block_columns_unlocked()
             return {
                 "epoch": current,
                 "changed": True,
@@ -1332,6 +1440,7 @@ class PultBridge:
             self._model_epoch = int(model.epoch)
             self._model_columns = columns
             self._param_write = {}
+            self._block_write = {}
             self._state["model"] = summary
             self._state["model_at"] = self._clock()
             # The line the step asks for, in the log drawer rather than only in
@@ -1395,6 +1504,79 @@ class PultBridge:
                 entry["error"] = reason or kind or "failed"
                 entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
             self._param_write[str(pid)] = entry
+
+    def _on_blocks(self, info: Optional[dict]) -> None:
+        with self._lock:
+            self._blocks_catalog = None if info is None else dict(info)
+            self._block_write = {}
+
+    def _on_block_ack(self, info: dict) -> None:
+        with self._lock:
+            name = str(info.get("slot_name") or "")
+            if not name and info.get("slot") is not None and self._blocks_catalog:
+                slot = int(info["slot"])
+                for rec in self._blocks_catalog.get("records") or []:
+                    if int(rec.get("slot") or -1) == slot:
+                        name = str(rec.get("name") or "")
+                        break
+            if not name:
+                return
+            kind = str(info.get("kind") or "")
+            reason = str(info.get("reason") or "")
+            entry = {
+                "status": str(info.get("status") or kind or "rejected"),
+                "pending": info.get("pending"),
+                "error": "",
+                "error_text": "",
+            }
+            if kind == "confirmed" or (info.get("ok") and kind not in ("pending",)):
+                entry["pending"] = None
+                entry["status"] = str(info.get("status") or "confirmed")
+            elif kind == "pending":
+                entry["pending"] = info.get("pending", info.get("enabled"))
+                entry["status"] = "pending"
+            else:
+                entry["pending"] = None
+                entry["error"] = reason or kind or "failed"
+                entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
+            self._block_write[name] = entry
+
+    def _on_block(self, ev: dict) -> None:
+        with self._lock:
+            cat = self._blocks_catalog
+            if cat is None:
+                return
+            layout = int(cat.get("layout_fp") or 0)
+            if int(ev.get("layout_fp") or 0) != layout:
+                return
+            slot = int(ev.get("slot") or 0)
+            enabled = bool(int(ev.get("enabled") or 0))
+            records = []
+            for rec in cat.get("records") or []:
+                if int(rec.get("slot") or -1) == slot:
+                    records.append({**rec, "enabled": enabled})
+                    name = str(rec.get("name") or "")
+                    write = self._block_write.get(name)
+                    if write and write.get("status") == "pending":
+                        self._block_write[name] = {
+                            "status": "confirmed",
+                            "pending": None,
+                            "error": "",
+                            "error_text": "",
+                        }
+                else:
+                    records.append(dict(rec))
+            cat = dict(cat)
+            cat["records"] = records
+            cat["state_revision"] = int(ev.get("state_revision") or cat.get("state_revision") or 0)
+            self._blocks_catalog = cat
+            model = self._model
+            if model is not None and ev.get("state_revision") is not None:
+                self._model = replace(
+                    model, state_revision=int(ev.get("state_revision") or 0),
+                )
+            if int(ev.get("origin_session_id") or 0) == 0:
+                self._append_log("EVENT", "BLOCK от модуля (не от этого пульта)")
 
     def _on_param(self, ev: dict) -> None:
         """Authoritative DSP_PARAM. External origin and our own echo both land here."""

@@ -123,6 +123,18 @@ def _build_meter_records():
     return tuple(records)
 
 
+def _slot_block_flags(slot_name: str) -> int:
+    present = proto_v1.SLOT_FLAG_PRESENT | proto_v1.SLOT_FLAG_ENABLED
+    if slot_name in ("limiter", "out"):
+        return present
+    return (
+        present
+        | proto_v1.SLOT_FLAG_IS_BLOCK
+        | proto_v1.SLOT_FLAG_CAN_DISABLE
+        | proto_v1.SLOT_FLAG_PERSISTED
+    )
+
+
 def _expected_revision(tail: bytes) -> Optional[int]:
     """The only TLV SET_PARAM allows is one EXPECTED_REVISION (§10)."""
     if not tail:
@@ -206,6 +218,10 @@ class FakeModule:
         self._params = demo_chain.build_params()
         self._layout_fp = demo_chain.layout_fingerprint(self._params)
         self._slot_count = len(demo_chain.CHAIN)
+        self._slot_flags = [
+            _slot_block_flags(demo_chain.slot_names()[i])
+            for i in range(self._slot_count)
+        ]
         if values is None:
             # §3.2.4: STATE carries TARGET values, so a fresh read equals the
             # defaults the block tables declare.
@@ -612,6 +628,9 @@ class FakeModule:
                 | proto_v1.FEAT_METER_DESC
                 | proto_v1.FEAT_BYPASS_RW
                 | proto_v1.FEAT_PRESET_STORAGE
+                | proto_v1.FEAT_BLOCK_DESC
+                | proto_v1.FEAT_SET_BLOCK
+                | proto_v1.FEAT_BLOCK_EVENT
             )
         else:
             feature_bits = DEMO_FEATURES_V01
@@ -754,6 +773,130 @@ class FakeModule:
             int(origin) & 0xFFFFFFFF,
         )
         self._queue_frame(proto_v1.MSG_PARAM, payload)
+
+    def _block_desc_record_bytes(self, slot_index: int) -> bytes:
+        slot_name, type_id, _params = demo_chain.CHAIN[slot_index]
+        name_b = slot_name.encode("utf-8")
+        type_b = type_id.encode("utf-8")
+        return (
+            struct.pack("<HB", int(slot_index) & 0xFFFF, int(self._slot_flags[slot_index]) & 0xFF)
+            + bytes([len(name_b)])
+            + name_b
+            + bytes([len(type_b)])
+            + type_b
+            + bytes([0])
+        )
+
+    def _handle_get_block_desc(self, f: codec.Frame) -> None:
+        caps = self._model_caps()
+        if not (caps.feature_bits & proto_v1.FEAT_BLOCK_DESC):
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_UNSUPPORTED)
+            return
+        if len(f.payload) < 4:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        first, max_count = struct.unpack_from("<HH", f.payload, 0)
+        if first > self._slot_count:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        room = codec.MAX_PAYLOAD - proto_v1.BLOCK_DESC_HEADER
+        page: List[bytes] = []
+        used = 0
+        for slot_index in range(first, self._slot_count):
+            if max_count and len(page) >= max_count:
+                break
+            blob = self._block_desc_record_bytes(slot_index)
+            if used + len(blob) > room:
+                break
+            page.append(blob)
+            used += len(blob)
+        left = self._slot_count - (first + len(page))
+        header = struct.pack(
+            "<HHHII",
+            int(first) & 0xFFFF,
+            int(len(page)) & 0xFFFF,
+            int(left) & 0xFFFF,
+            int(self.layout_fp) & 0xFFFFFFFF,
+            int(self._revision) & 0xFFFFFFFF,
+        )
+        payload = header + b"".join(page)
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_OK)
+        self._queue_frame(proto_v1.MSG_BLOCK_DESC, payload)
+
+    def _queue_block_event(self, slot: int) -> None:
+        flags = int(self._slot_flags[int(slot)]) & 0xFF
+        payload = struct.pack(
+            "<HBIII",
+            int(slot) & 0xFFFF,
+            flags,
+            int(self.layout_fp) & 0xFFFFFFFF,
+            int(self._revision) & 0xFFFFFFFF,
+            int(self._host_session_id) & 0xFFFFFFFF,
+        )
+        self._queue_frame(proto_v1.MSG_BLOCK_EVENT, payload)
+
+    def _handle_set_block(self, f: codec.Frame) -> None:
+        def fail(result: int) -> None:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, result)
+
+        if len(f.payload) < 7:
+            fail(codec.ACK_BAD_ARG)
+            return
+        slot, enabled = struct.unpack_from("<HB", f.payload, 0)
+        layout_fp = struct.unpack_from("<I", f.payload, 3)[0]
+        expected = _expected_revision(f.payload[7:])
+        enabled = 1 if int(enabled) else 0
+        if self._granted_role < proto_v1.ROLE_CONTROLLER:
+            fail(int(proto_v1.AckResult.UNAUTHORIZED))
+            return
+        if int(layout_fp) != int(self.layout_fp):
+            fail(int(proto_v1.AckResult.STALE_LAYOUT))
+            return
+        if not 0 <= int(slot) < self._slot_count:
+            fail(codec.ACK_BAD_ARG)
+            return
+        slot_name = demo_chain.slot_names()[int(slot)]
+        if enabled == 0 and (
+            slot_name in ("limiter", "out")
+            or not (self._slot_flags[int(slot)] & proto_v1.SLOT_FLAG_CAN_DISABLE)
+        ):
+            fail(codec.ACK_BAD_ARG)
+            return
+        if expected is not None and int(expected) != int(self._revision):
+            fail(int(proto_v1.AckResult.CONFLICT))
+            return
+        prev_flags = int(self._slot_flags[int(slot)])
+        if enabled:
+            new_flags = prev_flags | proto_v1.SLOT_FLAG_ENABLED
+        else:
+            new_flags = prev_flags & ~proto_v1.SLOT_FLAG_ENABLED
+        changed = new_flags != prev_flags
+        if changed:
+            self._slot_flags[int(slot)] = new_flags
+            self._revision = (self._revision + 1) & 0xFFFFFFFF
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_OK)
+        if changed:
+            self._queue_block_event(int(slot))
+
+    def emit_block_event(self, slot: int, *, enabled: bool, origin: int = 0) -> None:
+        with self._lock:
+            if not 0 <= int(slot) < self._slot_count:
+                return
+            flags = int(self._slot_flags[int(slot)])
+            if enabled:
+                flags |= proto_v1.SLOT_FLAG_ENABLED
+            else:
+                flags &= ~proto_v1.SLOT_FLAG_ENABLED
+            self._slot_flags[int(slot)] = flags
+            self._revision = (self._revision + 1) & 0xFFFFFFFF
+            self._host_session_id = int(origin) & 0xFFFFFFFF
+            self._queue_block_event(int(slot))
 
     def emit_external_param(self, index: int, value: float) -> None:
         """A change that did not come from this host (origin 0)."""
@@ -1225,6 +1368,10 @@ class FakeModule:
             self._handle_get_load(f)
         elif self.v1_handshake and f.type == proto_v1.MSG_SET_PARAM:
             self._handle_set_param(f)
+        elif self.v1_handshake and f.type == proto_v1.MSG_GET_BLOCK_DESC:
+            self._handle_get_block_desc(f)
+        elif self.v1_handshake and f.type == proto_v1.MSG_SET_BLOCK:
+            self._handle_set_block(f)
         elif self.model_version >= 1 and f.type in (
             codec.MSG_DSP_GET_CAPS,
             codec.MSG_DSP_GET_DESC,

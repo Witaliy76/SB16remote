@@ -599,6 +599,7 @@ class TestWriteLifecycle(unittest.TestCase):
 
     def test_write_waits_for_inflight_budget(self) -> None:
         self._ready()
+        self.b.t._stop_block_desc_read()
         idx = _index(self.b.module, "tone.ls_gain")
         before = len(self.b.frames())
         self.b.t._tick_load_poll = lambda _now: None

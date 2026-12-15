@@ -1275,6 +1275,26 @@
     return res || { ok: false };
   }
 
+  function applyAuthoritativeBlocks(st) {
+    const live = st && st.block_live;
+    if (!live || !live.by_name) return;
+    const sections = document.querySelectorAll(".strip-model[data-strip]");
+    for (let i = 0; i < sections.length; i++) {
+      const section = sections[i];
+      const name = section.dataset.strip;
+      const item = live.by_name[name];
+      const btn = section.querySelector(".block-toggle");
+      if (!item || !btn) continue;
+      const pending = item.status === "pending" && item.pending != null;
+      const on = pending ? !!Number(item.pending) : !!item.enabled;
+      btn.classList.toggle("on", on);
+      btn.classList.toggle("off", !on);
+      btn.textContent = on ? "вкл" : "выкл";
+      btn.disabled = !item.can_disable;
+      if (item.error_text) btn.title = item.error_text;
+    }
+  }
+
   function applyAuthoritativeParams(st) {
     const live = st && st.param_live;
     if (!live || !live.by_id) return;
@@ -1338,6 +1358,7 @@
     setConnection(st);
     applyLoadBadge(st);
     applyAuthoritativeParams(st);
+    applyAuthoritativeBlocks(st);
     formatBadge(st.format);
     if (!st.port_open || st.link_status === "offline") {
       blankMeters();
@@ -1727,6 +1748,22 @@
     ro.textContent = col.read_only ? "только чтение" : "управление";
     ro.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
     head.appendChild(ro);
+    if (col.block && col.block.can_disable && !col.read_only) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "block-toggle " + (col.block.enabled ? "on" : "off");
+      btn.textContent = col.block.enabled ? "вкл" : "выкл";
+      btn.title = WRITE_TIP;
+      btn.addEventListener("click", function () {
+        const live = lastState && lastState.block_live;
+        const item = live && live.by_name && live.by_name[col.slot_name];
+        const on = item && item.status === "pending" && item.pending != null
+          ? !!Number(item.pending)
+          : !!(item ? item.enabled : col.block.enabled);
+        call("set_block", col.slot_name, on ? 0 : 1);
+      });
+      head.appendChild(btn);
+    }
     section.appendChild(head);
 
     const sep = document.createElement("div");

@@ -26,6 +26,20 @@
   );
 }
 
+.strip-h .block-toggle {
+  margin-left: 8px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.strip-h .block-toggle.on { border-color: var(--green-dim); color: var(--green); }
+.strip-h .block-toggle.off { opacity: 0.85; }
+.strip-h .block-toggle:disabled { opacity: 0.45; cursor: default; }
+
 * { box-sizing: border-box; }
 html, body {
   margin: 0; height: 100%; overflow: hidden;
