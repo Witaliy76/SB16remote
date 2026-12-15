@@ -284,6 +284,10 @@ class PultTransport:
         self._block_reader = block_read.BlockDescSession(self._send_get_block_desc)
         self._block_read_deadline = 0.0
         self._block_read_attempts = 0
+        self._block_read_slot: Optional[int] = None
+        self._block_read_seq: Optional[int] = None
+        self._block_read_at = 0.0
+        self._block_read_tries = 0
 
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
@@ -363,6 +367,7 @@ class PultTransport:
             self._block_queue.clear()
         self._blocks.reset()
         self._block_tx = None
+        self._clear_block_readback()
 
     def set_subscription(self, mask: int, hz: int) -> None:
         with self._lock:
@@ -567,6 +572,8 @@ class PultTransport:
             count += 1
         if self._param_read_seq is not None:
             count += 1
+        if self._block_read_seq is not None:
+            count += 1
         if self._load_poller.outstanding:
             count += 1
         return count
@@ -581,7 +588,11 @@ class PultTransport:
             return "offline"
         if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
             return "unauthorized"
-        if self._preset_job is not None or self._param_read_index is not None:
+        if (
+            self._preset_job is not None
+            or self._param_read_index is not None
+            or self._block_read_slot is not None
+        ):
             return "defer"
         if not self._traffic_ready():
             return "defer"
@@ -812,6 +823,7 @@ class PultTransport:
         self._params.reset()
         self._param_tx = None
         self._clear_param_readback()
+        self._clear_block_readback()
         self.drop_block_writes()
         with self._lock:
             self._param_queue.clear()
@@ -828,6 +840,7 @@ class PultTransport:
         self._params.reset()
         self._param_tx = None
         self._clear_param_readback()
+        self._clear_block_readback()
         self.drop_block_writes()
         with self._lock:
             self._param_queue.clear()
@@ -870,8 +883,14 @@ class PultTransport:
             return
         if not self._block_desc_advertised():
             return
+        live = self._live_model()
+        if live is None:
+            return
         self._block_catalog = None
-        self._block_reader.start()
+        self._block_reader.start(
+            layout_fp=int(live.layout_fp),
+            slot_count=int(live.caps.slot_count),
+        )
         self._block_read_attempts = 0
         self._block_read_deadline = self._clock() + METER_LIST_TIMEOUT_S
         self._block_reader.request()
@@ -960,18 +979,43 @@ class PultTransport:
     def _admit_block(self, intent: dict) -> Optional[str]:
         if not self._traffic_ready():
             return "defer"
-        if self._preset_job is not None:
+        if (
+            self._preset_job is not None
+            or self._param_read_index is not None
+            or self._block_read_slot is not None
+        ):
             return "defer"
         if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
             return "unauthorized"
         if not self._blocks.has_inflight and self._outstanding_requests() >= self._max_inflight():
             return "defer"
+        live = self._live_model()
+        cat = self._block_catalog
+        slot = int(intent.get("slot") or -1)
+        slot_name = str(intent.get("slot_name") or "")
+        can_disable = bool(intent.get("can_disable", True))
+        if cat is not None and 0 <= slot:
+            rec = next((r for r in cat.records if int(r.slot) == slot), None)
+            if rec is None:
+                return "unknown"
+            can_disable = bool(rec.can_disable)
+            slot_name = str(rec.name)
+            if int(intent.get("layout_fp") or 0) != int(cat.layout_fp):
+                return "stale_layout"
+        elif live is not None:
+            if int(intent.get("layout_fp") or 0) != int(live.layout_fp):
+                return "stale_layout"
+            if int(intent.get("epoch") or 0) != int(live.epoch):
+                return "stale_epoch"
         reason = block_write.rejection(
-            can_disable=bool(intent.get("can_disable", True)),
+            can_disable=can_disable,
             role=self._granted_role,
             can_write=self._can_write,
-            slot_name=str(intent.get("slot_name") or ""),
+            slot_name=slot_name,
         )
+        if reason is None and not self._blocks.has_inflight:
+            intent["can_disable"] = can_disable
+            intent["slot_name"] = slot_name
         return reason
 
     def _send_set_block(self, intent: dict) -> Optional[int]:
@@ -1005,7 +1049,15 @@ class PultTransport:
 
     def _on_block_status(self, ev: dict) -> None:
         kind = str(ev.get("kind") or "")
+        if kind == "readback":
+            self._block_read_slot = None if ev.get("slot") is None else int(ev["slot"])
+            self._block_read_seq = None
+            self._block_read_tries = 0
+            self._block_read_at = 0.0
+            self._safe_cb("on_block_ack", ev)
+            return
         if kind == "stale_layout":
+            self._clear_block_readback()
             self._block_tx = None
             with self._lock:
                 self._block_queue.clear()
@@ -1013,6 +1065,75 @@ class PultTransport:
             self._refresh_authoritative_state(self._clock())
             self._start_block_desc_read()
         self._safe_cb("on_block_ack", ev)
+
+    def _tick_block_readback(self, now: float) -> None:
+        if self._block_read_slot is None:
+            return
+        if not self._blocks.holding_readback:
+            self._clear_block_readback()
+            return
+        if self._block_read_seq is not None and (now - self._block_read_at) < block_write.ACK_TIMEOUT_S:
+            return
+        if self._block_read_tries >= 3:
+            self._abort_block_readback("unconfirmed")
+            return
+        slot = int(self._block_read_slot)
+        payload = proto_v1.encode_get_block_desc(slot, 1)
+        seq = self._send_frame(
+            proto_v1.MSG_GET_BLOCK_DESC, payload, codec.FLAG_WANT_ACK,
+        )
+        if seq is None:
+            return
+        self._block_read_seq = int(seq) & 0xFF
+        self._block_read_at = float(now)
+        self._block_read_tries += 1
+
+    def _clear_block_readback(self) -> None:
+        self._block_read_slot = None
+        self._block_read_seq = None
+        self._block_read_at = 0.0
+        self._block_read_tries = 0
+
+    def _abort_block_readback(self, reason: str) -> None:
+        self._blocks.fail_readback(reason)
+        self._block_tx = None
+        with self._lock:
+            self._block_queue.clear()
+        self._clear_block_readback()
+
+    def _accept_block_readback(self, payload: bytes) -> None:
+        slot = self._block_read_slot
+        if slot is None:
+            return
+        try:
+            frame = proto_v1.decode_block_desc(payload)
+        except proto_v1.ProtoDecodeError:
+            return
+        live = self._live_model()
+        if live is not None and int(frame.layout_fp) != int(live.layout_fp):
+            self._abort_block_readback("stale_layout")
+            self._refresh_authoritative_state(self._clock())
+            return
+        match = None
+        for rec in frame.records:
+            if int(rec.slot) == int(slot):
+                match = rec
+                break
+        if match is None:
+            return
+        enabled = 1 if match.is_enabled else 0
+        self._clear_block_readback()
+        self._blocks.note_readback(int(slot), int(enabled), self._clock())
+        self._apply_block_record_flags(int(slot), int(match.flags))
+        self._safe_cb("on_block", {
+            "slot": int(slot),
+            "enabled": int(enabled),
+            "flags": int(rec.flags),
+            "layout_fp": int(frame.layout_fp),
+            "state_revision": int(frame.state_revision),
+            "origin_session_id": 0 if self._link is None else int(self._link.session_id),
+            "readback": True,
+        })
 
     def _reject_queued_blocks(self, reason: str) -> None:
         with self._lock:
@@ -1033,7 +1154,32 @@ class PultTransport:
                 "result": None,
             })
 
+    def _apply_block_record_flags(self, slot: int, flags: int) -> None:
+        if self._block_catalog is None:
+            return
+        fl = int(flags) & 0xFF
+        records = []
+        for rec in self._block_catalog.records:
+            if int(rec.slot) == int(slot):
+                records.append(
+                    proto_v1.SlotRecord(
+                        slot=rec.slot,
+                        flags=fl,
+                        name=rec.name,
+                        type_id=rec.type_id,
+                        extra_tlvs=rec.extra_tlvs,
+                    )
+                )
+            else:
+                records.append(rec)
+        self._block_catalog = block_read.BlockCatalog(
+            layout_fp=int(self._block_catalog.layout_fp),
+            state_revision=int(self._block_catalog.state_revision),
+            records=tuple(records),
+        )
+
     def _tick_blocks(self, now: float) -> None:
+        self._tick_block_readback(now)
         self._tick_block_desc(now)
         if not self._connected or not self._link_ready:
             if self._block_queue or self._blocks.pending:
@@ -1069,28 +1215,12 @@ class PultTransport:
             return
         enabled = 1 if ev.is_enabled else 0
         self._blocks.note_block_event(int(ev.slot), enabled, self._clock())
+        self._apply_block_record_flags(int(ev.slot), int(ev.flags))
         if self._block_catalog is not None:
-            records = []
-            for rec in self._block_catalog.records:
-                if int(rec.slot) == int(ev.slot):
-                    flags = (int(rec.flags) & ~proto_v1.SLOT_FLAG_ENABLED)
-                    if enabled:
-                        flags |= proto_v1.SLOT_FLAG_ENABLED
-                    records.append(
-                        proto_v1.SlotRecord(
-                            slot=rec.slot,
-                            flags=flags,
-                            name=rec.name,
-                            type_id=rec.type_id,
-                            extra_tlvs=rec.extra_tlvs,
-                        )
-                    )
-                else:
-                    records.append(rec)
             self._block_catalog = block_read.BlockCatalog(
                 layout_fp=int(self._block_catalog.layout_fp),
                 state_revision=int(ev.state_revision),
-                records=tuple(records),
+                records=self._block_catalog.records,
             )
         self._safe_cb("on_block", {
             "slot": int(ev.slot),
@@ -2173,13 +2303,16 @@ class PultTransport:
             self._load_poller.on_load(
                 f.payload, self._clock(), gate_ok=gate_ok, gate_reason=reason,
             )
-        elif f.type == proto_v1.MSG_BLOCK_DESC and self._block_reader.active:
-            done = self._block_reader.on_frame(f.payload)
-            if done and self._block_reader.catalog is not None:
-                self._emit_block_catalog(self._block_reader.catalog)
+        elif f.type == proto_v1.MSG_BLOCK_DESC:
+            if self._block_read_slot is not None:
+                self._accept_block_readback(f.payload)
             elif self._block_reader.active:
-                self._block_read_deadline = self._clock() + METER_LIST_TIMEOUT_S
-                self._block_reader.request()
+                done = self._block_reader.on_frame(f.payload)
+                if done and self._block_reader.catalog is not None:
+                    self._emit_block_catalog(self._block_reader.catalog)
+                elif self._block_reader.active:
+                    self._block_read_deadline = self._clock() + METER_LIST_TIMEOUT_S
+                    self._block_reader.request()
         elif f.type == proto_v1.MSG_BLOCK_EVENT:
             self._on_block_event_frame(f.payload)
         elif f.type == codec.MSG_DSP_STATE and self._param_read_index is not None:
@@ -2293,6 +2426,13 @@ class PultTransport:
                 self._param_read_seq = None
                 if self._param_read_tries >= 3:
                     self._abort_param_readback("unconfirmed")
+            return
+
+        if self._block_read_seq is not None and for_seq == self._block_read_seq:
+            if result != codec.ACK_OK:
+                self._block_read_seq = None
+                if self._block_read_tries >= 3:
+                    self._abort_block_readback("unconfirmed")
             return
 
         if self._preset_read_seq is not None and for_seq == self._preset_read_seq:

@@ -82,6 +82,9 @@ class BlockCoalescer:
         self._order: List[int] = []
         self._inflight: Optional[dict] = None
         self._awaiting: Optional[dict] = None
+        self._hold = False
+        self._hold_slot: Optional[int] = None
+        self._hold_name = ""
         self._busy: Dict[int, int] = {}
         self._last_send: Optional[float] = None
         self._generation = 0
@@ -91,6 +94,9 @@ class BlockCoalescer:
         self._order.clear()
         self._inflight = None
         self._awaiting = None
+        self._hold = False
+        self._hold_slot = None
+        self._hold_name = ""
         self._busy.clear()
         self._last_send = None
 
@@ -139,6 +145,10 @@ class BlockCoalescer:
     def has_inflight(self) -> bool:
         return self._inflight is not None
 
+    @property
+    def holding_readback(self) -> bool:
+        return self._hold
+
     def note_ack(self, seq: int, result: int, now: float) -> bool:
         inf = self._inflight
         if inf is None or int(inf["seq"]) != (int(seq) & 0xFF):
@@ -175,6 +185,40 @@ class BlockCoalescer:
         self._confirm(waiting, on, status)
         return True
 
+    def note_readback(self, slot: int, enabled: int, now: float) -> None:
+        del now
+        on = 1 if int(enabled) else 0
+        if not self._hold:
+            return
+        if self._hold_slot is not None and int(slot) != int(self._hold_slot):
+            return
+        name = self._hold_name
+        self._hold = False
+        self._hold_slot = None
+        self._hold_name = ""
+        self._on_status(_status(
+            ok=True, kind="confirmed", status="readback", slot=int(slot),
+            slot_name=name, enabled=int(on), pending=None, result=None,
+        ))
+
+    def fail_readback(self, reason: str) -> None:
+        slot = self._hold_slot
+        name = self._hold_name
+        self._hold = False
+        self._hold_slot = None
+        self._hold_name = ""
+        self._on_status(_status(
+            ok=False, kind="unconfirmed", status="unconfirmed",
+            slot=slot, slot_name=name, enabled=None,
+            reason=reason or "unconfirmed", result=None, pending=None,
+        ))
+        self._desired.clear()
+        self._order.clear()
+        self._inflight = None
+        self._awaiting = None
+        self._busy.clear()
+        self._last_send = None
+
     def tick(self, now: float, *, allow: bool, context: Optional[dict] = None) -> None:
         if not allow:
             return
@@ -183,11 +227,13 @@ class BlockCoalescer:
             return
         if self._drop_stale(context):
             return
+        if self._hold:
+            return
         if self._awaiting is not None:
             if float(now) >= float(self._awaiting["until"]):
                 waiting = self._awaiting
                 self._awaiting = None
-                self._fail_one(waiting, "unconfirmed", None)
+                self._begin_readback(waiting)
             return
         inf = self._inflight
         if inf is not None:
@@ -242,7 +288,7 @@ class BlockCoalescer:
             return
         if int(inf["retransmissions"]) >= MAX_RETRANSMISSIONS:
             self._inflight = None
-            self._fail_one(inf, "unconfirmed", None)
+            self._begin_readback(inf)
             return
         if self._last_send is not None and (now - self._last_send) < MIN_INTERVAL_S:
             return
@@ -339,6 +385,16 @@ class BlockCoalescer:
             ok=True, kind="confirmed", status=status, slot=int(inf["slot"]),
             slot_name=str(inf.get("slot_name") or ""), enabled=int(enabled),
             pending=None, result=int(proto_v1.AckResult.OK),
+        ))
+
+    def _begin_readback(self, inf: dict) -> None:
+        self._hold = True
+        self._hold_slot = int(inf["slot"])
+        self._hold_name = str(inf.get("slot_name") or "")
+        self._on_status(_status(
+            ok=False, kind="readback", status="unconfirmed", slot=int(inf["slot"]),
+            slot_name=self._hold_name, enabled=int(inf["enabled"]),
+            pending=int(inf["enabled"]), reason="ambiguous", result=None,
         ))
 
     def _fail_one(self, inf: dict, reason: str, result: Optional[int]) -> None:

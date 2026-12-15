@@ -1285,8 +1285,11 @@
       const item = live.by_name[name];
       const btn = section.querySelector(".block-toggle");
       if (!item || !btn) continue;
-      const pending = item.status === "pending" && item.pending != null;
-      const on = pending ? !!Number(item.pending) : !!item.enabled;
+      const showPending = item.status === "pending" || item.status === "readback"
+        || item.status === "ambiguous";
+      const on = showPending && item.pending != null
+        ? !!Number(item.pending)
+        : !!item.enabled;
       btn.classList.toggle("on", on);
       btn.classList.toggle("off", !on);
       btn.textContent = on ? "вкл" : "выкл";

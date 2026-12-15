@@ -1529,9 +1529,17 @@ class PultBridge:
                 "error": "",
                 "error_text": "",
             }
-            if kind == "confirmed" or (info.get("ok") and kind not in ("pending",)):
+            if kind == "confirmed" or (info.get("ok") and kind not in ("pending", "readback")):
                 entry["pending"] = None
                 entry["status"] = str(info.get("status") or "confirmed")
+            elif kind == "readback":
+                entry["pending"] = info.get("pending", info.get("enabled"))
+                entry["error"] = "ambiguous"
+                entry["error_text"] = _PARAM_ERROR_TEXT["ambiguous"]
+            elif kind == "unconfirmed":
+                entry["pending"] = None
+                entry["error"] = reason or "unconfirmed"
+                entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
             elif kind == "pending":
                 entry["pending"] = info.get("pending", info.get("enabled"))
                 entry["status"] = "pending"
@@ -1550,11 +1558,21 @@ class PultBridge:
             if int(ev.get("layout_fp") or 0) != layout:
                 return
             slot = int(ev.get("slot") or 0)
-            enabled = bool(int(ev.get("enabled") or 0))
+            flags = int(ev.get("flags") or 0)
+            enabled = bool(flags & proto_v1.SLOT_FLAG_ENABLED) if "flags" in ev else bool(
+                int(ev.get("enabled") or 0)
+            )
             records = []
             for rec in cat.get("records") or []:
                 if int(rec.get("slot") or -1) == slot:
-                    records.append({**rec, "enabled": enabled})
+                    records.append({
+                        **rec,
+                        "flags": flags if "flags" in ev else int(rec.get("flags") or 0),
+                        "enabled": enabled,
+                        "can_disable": bool(flags & proto_v1.SLOT_FLAG_CAN_DISABLE),
+                        "auto_off": bool(flags & proto_v1.SLOT_FLAG_AUTO_OFF),
+                        "persisted": bool(flags & proto_v1.SLOT_FLAG_PERSISTED),
+                    })
                     name = str(rec.get("name") or "")
                     write = self._block_write.get(name)
                     if write and write.get("status") == "pending":

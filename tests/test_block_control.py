@@ -57,6 +57,24 @@ class TestBlockAccess(unittest.TestCase):
 
 
 class TestBlockCoalesce(unittest.TestCase):
+    def test_fail_readback_clears_the_queue(self) -> None:
+        clock = FakeClock(0.0)
+        sent = []
+
+        def send(intent):
+            sent.append(1)
+            return 1
+
+        writer = block_write.BlockCoalescer(send, lambda: None, lambda _e: None)
+        ctx = {"layout_fp": 1, "epoch": 0, "session_id": 0, "boot_id": 0}
+        writer.offer({"slot": 1, "enabled": 0, "layout_fp": 1})
+        writer.offer({"slot": 2, "enabled": 1, "layout_fp": 1})
+        writer.fail_readback("unconfirmed")
+        self.assertEqual(writer.pending, 0)
+        clock.advance(1.0)
+        writer.tick(clock(), allow=True, context=ctx)
+        self.assertEqual(sent, [])
+
     def test_last_toggle_wins(self) -> None:
         sent = []
 
@@ -93,6 +111,12 @@ class TestSetBlockHost(unittest.TestCase):
             f for f in self.b.frames()[since:]
             if f.type == SET_BLOCK and not (f.flags & codec.FLAG_IS_ACK)
         ]
+
+    def _ack(self, seq: int, result: int) -> None:
+        self.b.push_frame(
+            codec.MSG_ACK, bytes([int(seq) & 0xFF, int(result) & 0xFF]),
+            flags=codec.FLAG_IS_ACK,
+        )
 
     def test_block_desc_arrives_with_model(self) -> None:
         self._ready()
@@ -183,6 +207,33 @@ class TestSetBlockHost(unittest.TestCase):
         self.assertEqual(int(ev["slot"]), tone)
         self.assertEqual(int(ev["enabled"]), 0)
         self.assertEqual(int(ev["origin_session_id"]), 0)
+
+    def test_missing_block_event_triggers_readback(self) -> None:
+        self._ready()
+        tone = _slot_by_name(self.b.module, "tone")
+        layout = self.b.module.layout_fp
+        before = len(self.b.frames())
+        self.b.t.queue_set_block({
+            "slot": tone, "slot_name": "tone", "enabled": 0,
+            "layout_fp": layout, "can_disable": True,
+        })
+        self.b.wait(lambda: self._sets(before), "SET_BLOCK")
+        frame = self._sets(before)[0]
+        self._ack(frame.seq, proto_v1.AckResult.OK)
+        self.b.quiet(0.05)
+        self.b.clock.advance(block_write.BLOCK_CONFIRM_S + 0.02)
+        self.b.wait(
+            lambda: any(f.type == GET_BLOCK_DESC for f in self.b.frames()[before:]),
+            "GET_BLOCK_DESC readback",
+        )
+        for f in self.b.frames()[before:]:
+            if f.type == GET_BLOCK_DESC:
+                self.b.answer_with_module(f)
+                break
+        self.b.wait(
+            lambda: any(a.get("status") == "readback" for a in self.b.rec.block_acks),
+            "readback confirmation",
+        )
 
     def test_same_enabled_confirms_without_event(self) -> None:
         self._ready()
