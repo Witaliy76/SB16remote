@@ -652,10 +652,22 @@ class PultBridge:
             meters = None
         st["meters"] = meters
         load = st.get("load")
-        load_at = float(st.get("load_at") or 0.0)
-        if load is not None and load_at > 0 and (now - load_at) >= LOAD_STALE_AFTER_S:
+        raw_at = st.get("load_at")
+        # Monotonic 0 is a real sample time. Only a missing timestamp is absent.
+        has_at = isinstance(raw_at, (int, float)) and not isinstance(raw_at, bool)
+        diag = st.get("load_diag") or {}
+        status = "unavailable"
+        if load is not None and has_at and (now - float(raw_at)) >= LOAD_STALE_AFTER_S:
             load = None
+            status = "stale"
+        elif load is not None and load.get("measured") is False:
+            status = "waiting"
+        elif load is not None:
+            status = "live"
+        elif diag.get("available"):
+            status = "waiting"
         st["load"] = load
+        st["load_status"] = status
         st["link_status"] = link
         # Keep legacy "connected" aligned with online for older UI bits/tests.
         st["connected"] = link == "online"
@@ -1458,7 +1470,8 @@ class PultBridge:
                 return
             self._note_frame()
             self._state["load"] = dict(snap)
-            self._state["load_at"] = float(snap.get("at") or self._clock())
+            at = snap.get("at")
+            self._state["load_at"] = float(self._clock() if at is None else at)
 
     def _on_load_diag(self, diag: dict) -> None:
         with self._lock:

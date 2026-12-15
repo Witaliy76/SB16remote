@@ -239,6 +239,117 @@ class TestLoadPollHostABCDE(unittest.TestCase):
         self.assertEqual(snap["overload_count"], 7)
 
 
+class TestLoadCloseout(unittest.TestCase):
+    def test_16_monotonic_zero_is_a_real_sample_time(self) -> None:
+        clock = FakeClock(0.0)
+        bridge = PultBridge(clock=clock)
+        with bridge._lock:
+            bridge._state["load"] = {
+                "measured": True,
+                "mean_cdeg": 100,
+                "peak_cdeg": 200,
+                "mean_pct": 1.0,
+                "peak_pct": 2.0,
+                "window_ms": 500,
+                "overload_count": 0,
+            }
+            bridge._state["load_at"] = 0.0
+            bridge._state["load_diag"] = {"available": True, "gate_reason": ""}
+        fresh = bridge.get_state()
+        self.assertEqual(fresh["load_status"], "live")
+        self.assertIsNotNone(fresh["load"])
+        clock.advance(LOAD_STALE_AFTER_S)
+        stale = bridge.get_state()
+        self.assertIsNone(stale["load"])
+        self.assertEqual(stale["load_status"], "stale")
+
+    def test_17_status_splits_stale_waiting_unavailable(self) -> None:
+        clock = FakeClock(10.0)
+        bridge = PultBridge(clock=clock)
+        with bridge._lock:
+            bridge._state["load"] = None
+            bridge._state["load_at"] = None
+            bridge._state["load_diag"] = {"available": False, "gate_reason": "нет v1 link"}
+        self.assertEqual(bridge.get_state()["load_status"], "unavailable")
+        with bridge._lock:
+            bridge._state["load_diag"] = {"available": True, "gate_reason": ""}
+        self.assertEqual(bridge.get_state()["load_status"], "waiting")
+        with bridge._lock:
+            bridge._state["load"] = {
+                "measured": False,
+                "mean_pct": None,
+                "window_ms": 0,
+                "overload_count": 4,
+            }
+            bridge._state["load_at"] = clock()
+        waiting = bridge.get_state()
+        self.assertEqual(waiting["load_status"], "waiting")
+        self.assertIsNotNone(waiting["load"])
+
+    def test_18_receive_time_gate_ignores_a_late_load(self) -> None:
+        clock = FakeClock()
+        snaps: List[Optional[dict]] = []
+        poller = lp.LoadPoller(lambda: 4, snaps.append, lambda _d: None)
+        poller.tick(clock(), gate_ok=True)
+        handled = poller.on_load(
+            proto_v1.encode_load(mean_cdeg=100, peak_cdeg=200, window_ms=500),
+            clock(),
+            gate_ok=False,
+            gate_reason="нет v1 link",
+        )
+        self.assertFalse(handled)
+        self.assertEqual(snaps, [])
+        self.assertTrue(poller.outstanding)
+
+    def test_19_saturation_65535_is_655_35_percent(self) -> None:
+        frame = proto_v1.decode_load(
+            proto_v1.encode_load(
+                mean_cdeg=65535,
+                peak_cdeg=65535,
+                overload_count=1,
+                window_ms=500,
+            )
+        )
+        snap = lp.load_frame_to_dict(frame)
+        self.assertTrue(snap["measured"])
+        self.assertAlmostEqual(snap["mean_pct"], 655.35)
+        self.assertAlmostEqual(snap["peak_pct"], 655.35)
+
+    def test_20_load_is_not_matched_to_get_load_seq(self) -> None:
+        clock = FakeClock()
+        snaps: List[Optional[dict]] = []
+        seqs: List[int] = []
+
+        def send() -> int:
+            seqs.append(7)
+            return 7
+
+        poller = lp.LoadPoller(send, snaps.append, lambda _d: None)
+        poller.tick(clock(), gate_ok=True)
+        self.assertEqual(seqs, [7])
+        # The reply carries no sequence of its own and must still publish.
+        self.assertTrue(
+            poller.on_load(
+                proto_v1.encode_load(mean_cdeg=10, peak_cdeg=20, window_ms=100),
+                clock(),
+            )
+        )
+        self.assertEqual(snaps[-1]["mean_cdeg"], 10)
+
+    def test_21_snapshot_at_zero_is_stored(self) -> None:
+        clock = FakeClock(5.0)
+        bridge = PultBridge(clock=clock)
+        bridge._on_load({
+            "measured": True,
+            "mean_pct": 1.0,
+            "peak_pct": 2.0,
+            "window_ms": 100,
+            "at": 0.0,
+        })
+        with bridge._lock:
+            self.assertEqual(bridge._state["load_at"], 0.0)
+
+
 class TestEncodeLoadGolden(unittest.TestCase):
     def test_roundtrip_fixed_part(self) -> None:
         payload = proto_v1.encode_load(

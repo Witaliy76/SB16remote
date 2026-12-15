@@ -707,37 +707,50 @@
     els.fmtBadge.textContent = khz + " kHz · " + bits;
   }
 
+  function fmtLoadPct(n) {
+    var v = Math.round(Number(n) * 100) / 100;
+    if (!isFinite(v)) return "—";
+    var t = v.toFixed(2);
+    if (t.charAt(t.length - 1) === "0") t = v.toFixed(1);
+    return t;
+  }
+
   function applyLoadBadge(st) {
     const el = els.dspLoadBadge;
     if (!el) return;
     const load = st.load;
     const diag = st.load_diag || {};
+    const status = st.load_status || "";
     const measured =
       load && load.measured !== false && Number(load.window_ms) > 0;
-    if (load && measured && load.mean_cdeg != null) {
-      const mean = Number(load.mean_pct != null ? load.mean_pct : load.mean_cdeg / 100);
-      const peak = Number(load.peak_pct != null ? load.peak_pct : load.peak_cdeg / 100);
-      el.textContent = "DSP " + mean.toFixed(1) + "% / " + peak.toFixed(1) + "%";
+    if ((status === "live" || (!status && measured)) && load && load.mean_pct != null) {
+      el.textContent = "DSP " + fmtLoadPct(load.mean_pct) + "%";
       el.classList.toggle("hot", Number(load.peak_cdeg) >= 10000);
       el.title =
-        "DSP LOAD: средн " + load.mean_cdeg + " cdeg, пик " + load.peak_cdeg
-        + " cdeg, окно " + load.window_ms + " мс, перегрузок "
-        + (load.overload_count != null ? load.overload_count : "—");
+        "пик " + fmtLoadPct(load.peak_pct) + "%, перегрузок "
+        + (load.overload_count != null ? load.overload_count : "—")
+        + ", окно " + load.window_ms + " мс";
       return;
     }
-    if (load && !measured) {
-      el.textContent = "DSP —";
+    if (status === "stale") {
+      el.textContent = "DSP устар.";
       el.classList.remove("hot");
-      el.title =
-        "DSP LOAD: окно ещё не завершено; перегрузок "
-        + (load.overload_count != null ? load.overload_count : "—");
+      el.title = "DSP LOAD: снимок устарел, это не «нет данных»";
+      return;
+    }
+    if (status === "waiting" || (load && !measured)) {
+      el.textContent = "DSP …";
+      el.classList.remove("hot");
+      el.title = load && load.overload_count != null
+        ? ("DSP LOAD: ждём окно; перегрузок " + load.overload_count)
+        : "DSP LOAD: ждём первый ответ";
       return;
     }
     el.textContent = "DSP —";
     el.classList.remove("hot");
     el.title = diag.gate_reason
-      ? ("DSP LOAD: " + diag.gate_reason)
-      : "DSP LOAD: нужен v1 link и CAPS bit 10";
+      ? ("DSP LOAD: недоступно — " + diag.gate_reason)
+      : "DSP LOAD: недоступно";
   }
 
   function setConnection(st) {

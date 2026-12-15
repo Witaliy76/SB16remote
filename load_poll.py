@@ -133,8 +133,25 @@ class LoadPoller:
         self._next_poll_at = now + LOAD_POLL_INTERVAL_S
         self._emit_diag(available=True, gate_reason="")
 
-    def on_load(self, payload: bytes, now: float) -> bool:
-        """Return True if the frame was treated as a poll response."""
+    def on_load(
+        self,
+        payload: bytes,
+        now: float,
+        *,
+        gate_ok: Optional[bool] = None,
+        gate_reason: str = "",
+    ) -> bool:
+        """Accept one LOAD frame. Return True when it was the outstanding reply.
+
+        The gate is the one at receive time when the caller passes ``gate_ok``.
+        LOAD is not an ACK: this method does not look at the GET_LOAD sequence.
+        """
+        if gate_ok is not None:
+            if not gate_ok:
+                return False
+            self._gate_ok = True
+            if gate_reason:
+                self._diag.gate_reason = gate_reason
         if not self._gate_ok or not self._outstanding:
             return False
         try:

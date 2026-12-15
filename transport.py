@@ -1479,7 +1479,12 @@ class PultTransport:
             if lg:
                 self._safe_cb("on_log", lg)
         elif f.type == proto_v1.MSG_LOAD:
-            self._load_poller.on_load(f.payload, self._clock())
+            # Gate at receive, not only at the last poll tick. No seq match:
+            # 0xC8 is a snapshot, not the ACK of GET_LOAD.
+            gate_ok, reason = self._load_poll_gate()
+            self._load_poller.on_load(
+                f.payload, self._clock(), gate_ok=gate_ok, gate_reason=reason,
+            )
 
     def _unpack_event_dict(self, payload: bytes) -> Optional[dict]:
         if self._link_ready:
