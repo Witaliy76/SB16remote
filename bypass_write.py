@@ -1,4 +1,4 @@
-"""§16 BYPASS write lifecycle on the host.
+"""PULT-6: §16 BYPASS write lifecycle on the host.
 
 ACK alone is not truth: ``BYPASS_STATE`` is authoritative. One write in flight,
 20 Hz cap, bounded BUSY, fail-closed readback — no replay after reset.
