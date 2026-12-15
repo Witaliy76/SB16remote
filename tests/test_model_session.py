@@ -24,6 +24,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import codec  # noqa: E402
 import model_session as ms  # noqa: E402
+import proto_v1  # noqa: E402
 
 LAYOUT_FP = 0x63FD69D0
 
@@ -80,6 +81,71 @@ def state_payload(
     return codec.encode_state(
         first_index=first, params_left=left, layout_fp=fp, values=list(values)
     )
+
+
+def v1_desc_payload(
+    first: int,
+    records,
+    *,
+    total: int = 3,
+    fp: int = LAYOUT_FP,
+    identity=None,
+    params_left=None,
+) -> bytes:
+    if identity is None:
+        identity = first == 0
+    left = total - (first + len(records)) if params_left is None else params_left
+    return proto_v1.encode_desc(
+        first_index=first,
+        params_left=left,
+        layout_fp=fp,
+        records=list(records),
+        name="DEMO" if identity else "",
+        core_version="0.0.0" if identity else "",
+        fw_version="0.1.1" if identity else "",
+    )
+
+
+def v1_state_payload(
+    first: int,
+    values,
+    *,
+    total: int = 3,
+    fp: int = LAYOUT_FP,
+    params_left=None,
+    state_revision: int = 1,
+) -> bytes:
+    left = total - (first + len(values)) if params_left is None else params_left
+    return proto_v1.encode_state(
+        first_index=first,
+        params_left=left,
+        layout_fp=fp,
+        state_revision=state_revision,
+        values=list(values),
+    )
+
+
+def _enter_v1_state_phase(h: Harness, *, count: int = 2) -> None:
+    """CAPS (v1) + one DESC page; leaves the harness ready to feed STATE pages."""
+    h.session.start(h.now)
+    h.tick()
+    h.feed(
+        frame(
+            codec.MSG_DSP_CAPS,
+            caps_payload(count=count, version=proto_v1.DSP_PROTO_VERSION_V1),
+        )
+    )
+    h.tick()
+    h.feed(
+        frame(
+            codec.MSG_DSP_DESC,
+            v1_desc_payload(0, [rec(i) for i in range(count)], total=count),
+        )
+    )
+    self_check = h.session.phase
+    if self_check != ms.STATE:
+        raise AssertionError(f"expected STATE, got {self_check}")
+    h.tick()
 
 
 def frame(msg_type: int, payload: bytes, seq: int = 0, flags: int = 0) -> codec.Frame:
@@ -695,6 +761,53 @@ class TestSessionBoundaries(unittest.TestCase):
         self.assertTrue(h.feed(frame(codec.MSG_DSP_DESC, desc_payload(0, [rec(0)]))))
         self.assertEqual(h.session.stats.stale_frames, 1)
         self.assertEqual(h.session.phase, ms.STATE)
+
+
+class TestV1StateRevisionCoherence(unittest.TestCase):
+    """PULT-1.FIX2: §9 state_revision must be stable across every STATE page."""
+
+    def test_a_multipage_same_revision_publishes(self):
+        h = Harness()
+        _enter_v1_state_phase(h, count=2)
+        rev = 42
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(0, [1.0], total=2, state_revision=rev)))
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(1, [2.0], total=2, state_revision=rev)))
+        self.assertEqual(h.session.phase, ms.READY)
+        self.assertEqual(len(h.models), 1)
+        self.assertEqual(h.models[0].state_revision, rev)
+        self.assertEqual(h.models[0].values, (1.0, 2.0))
+
+    def test_b_mixed_revision_restarts_without_publish(self):
+        h = Harness()
+        _enter_v1_state_phase(h, count=2)
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(0, [1.0], total=2, state_revision=100)))
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(1, [2.0], total=2, state_revision=101)))
+        self.assertGreaterEqual(h.session.stats.restarts, 1)
+        self.assertEqual(h.models, [])
+        self.assertEqual(h.session.phase, ms.CAPS)
+
+    def test_c_revision_zero_is_valid(self):
+        h = Harness()
+        _enter_v1_state_phase(h, count=1)
+        h.feed(frame(codec.MSG_DSP_STATE, v1_state_payload(0, [3.5], total=1, state_revision=0)))
+        self.assertEqual(h.session.phase, ms.READY)
+        self.assertEqual(h.models[0].state_revision, 0)
+
+    def test_d_legacy_v01_state_revision_stays_none(self):
+        h = Harness()
+        h.session.start(h.now)
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_CAPS, caps_payload(count=2)))
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_DESC, desc_payload(0, [rec(0), rec(1)], total=2)))
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_STATE, state_payload(0, [1.0], total=2)))
+        h.tick()
+        h.feed(frame(codec.MSG_DSP_STATE, state_payload(1, [2.0], total=2)))
+        self.assertEqual(h.session.phase, ms.READY)
+        self.assertIsNone(h.models[0].state_revision)
 
 
 class TestV0Fallback(unittest.TestCase):

@@ -254,6 +254,8 @@ class ModelSession:
         self._send_at = 0.0
         # The PONG version belonged to the connection that just closed.
         self._pong_proto = None
+        self._wire_v1 = False
+        self._state_revision = None
         self.phase = IDLE
         self.model = None
 
@@ -344,12 +346,11 @@ class ModelSession:
             else:
                 if self._wire_v1:
                     raw = proto_v1.decode_state(f.payload)
-                    self._state_revision = raw.state_revision
                     state = _state_from_v1(raw)
+                    self._on_state(state, now, state_revision=raw.state_revision)
                 else:
-                    self._state_revision = None
                     state = codec.parse_state(f.payload)
-                self._on_state(state, now)
+                    self._on_state(state, now)
         except codec.ProtoDecodeError as exc:
             self.stats.bad_frames += 1
             self._restart(now, f"malformed {self.phase} reply: {exc}")
@@ -473,10 +474,27 @@ class ModelSession:
             return
         self._enter(DESC, now, first_index=self._next_index)
 
-    def _on_state(self, frame: codec.StateFrame, now: float) -> None:
+    def _on_state(
+        self,
+        frame: codec.StateFrame,
+        now: float,
+        *,
+        state_revision: Optional[int] = None,
+    ) -> None:
         if not self._check_frame(now, frame.first_index, frame.count, frame.params_left,
                                  frame.layout_fp, "STATE"):
             return
+
+        if self._wire_v1:
+            rev = int(state_revision if state_revision is not None else 0)
+            if self._state_revision is None:
+                self._state_revision = rev
+            elif self._state_revision != rev:
+                self._restart(
+                    now,
+                    f"STATE state_revision {rev} != established {self._state_revision}",
+                )
+                return
 
         self._values.extend(frame.values)
         self._next_index = (self._next_index + frame.count) & 0xFFFF
@@ -626,6 +644,7 @@ class ModelSession:
         self._values = []
         self._next_index = 0
         self._frames = 0
+        self._state_revision = None
         self._enter(CAPS, now)
 
     def _finish(self, now: float) -> None:
