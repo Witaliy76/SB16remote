@@ -1275,6 +1275,40 @@
     return res || { ok: false };
   }
 
+  function applyAuthoritativeParams(st) {
+    const live = st && st.param_live;
+    if (!live || !live.by_id) return;
+    const rows = document.querySelectorAll("#strips .prow[data-id]");
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const id = row.dataset.id;
+      const item = live.by_id[id];
+      if (!item) continue;
+      const control = row.querySelector("input, select");
+      if (control && document.activeElement === control) continue;
+      if (control && control.type === "range" && item.value != null) {
+        control.value = String(item.value);
+      }
+      if (control && control.tagName === "SELECT" && item.value != null) {
+        control.value = String(Math.round(Number(item.value)));
+      }
+      const val = row.querySelector(".pval");
+      if (val && item.text != null && !row.querySelector(".pchip")) {
+        const unit = val.querySelector(".punit");
+        val.textContent = item.text;
+        if (unit) val.appendChild(unit);
+      }
+      const chip = row.querySelector(".pchip");
+      if (chip && item.text != null) {
+        chip.textContent = item.text;
+        if (item.value != null && !chip.classList.contains("enum")) {
+          chip.classList.toggle("on", Number(item.value) >= 0.5);
+          chip.classList.toggle("off", Number(item.value) < 0.5);
+        }
+      }
+    }
+  }
+
   function applyState(st) {
     lastState = st;
     if (st.demo) {
@@ -1287,6 +1321,7 @@
     fillPorts(st);
     setConnection(st);
     applyLoadBadge(st);
+    applyAuthoritativeParams(st);
     formatBadge(st.format);
     if (!st.port_open || st.link_status === "offline") {
       blankMeters();
@@ -1446,8 +1481,9 @@
     return 2;
   }
 
-  /** Read-only in this step: the tooltip every model control carries. */
-  const READ_ONLY_TIP = "Только чтение: запись параметров появится позже";
+  /** Shown when the contract forbids a write (role, READ_ONLY, hidden, service). */
+  const READ_ONLY_TIP = "Только чтение: эту настройку пульт не отправляет";
+  const WRITE_TIP = "Уходит в модуль; на экране остаётся ответ PARAM";
 
   function buildParamRow(p) {
     const row = document.createElement("div");
@@ -1471,38 +1507,65 @@
     val.className = "pval";
     row.appendChild(val);
 
+    const locked = p.read_only !== false;
     if (p.type === 2) {
-      // BOOL: a chip reading on/off, never a checkbox that could be clicked.
       const on = p.value !== null && p.value !== undefined && Number(p.value) >= 0.5;
       const chip = document.createElement("span");
       chip.className = "pchip " + (p.value === null ? "" : (on ? "on" : "off"));
+      if (!locked) chip.classList.add("live");
       chip.textContent = p.text;
-      // Inert and unfocusable: read-only, but the value itself stays crisp.
-      chip.setAttribute("aria-disabled", "true");
-      chip.tabIndex = -1;
+      chip.setAttribute("aria-disabled", locked ? "true" : "false");
+      chip.tabIndex = locked ? -1 : 0;
+      if (!locked) {
+        chip.addEventListener("click", function () {
+          const currently = chip.classList.contains("on");
+          call("set_param", p.id, currently ? 0 : 1);
+        });
+      }
       ctl.appendChild(chip);
       val.textContent = "";
     } else if (p.type === 3) {
-      // ENUM: the chosen item's text (§3.2.3 ENUM_ITEMS).
-      const chip = document.createElement("span");
-      chip.className = "pchip enum";
-      chip.textContent = p.text;
-      chip.title = (p.enum && p.enum.length ? p.enum.join(" · ") + "\n" : "") + READ_ONLY_TIP;
-      chip.setAttribute("aria-disabled", "true");
-      chip.tabIndex = -1;
-      ctl.appendChild(chip);
+      if (locked) {
+        const chip = document.createElement("span");
+        chip.className = "pchip enum";
+        chip.textContent = p.text;
+        chip.title = (p.enum && p.enum.length ? p.enum.join(" · ") + "\n" : "") + READ_ONLY_TIP;
+        chip.setAttribute("aria-disabled", "true");
+        chip.tabIndex = -1;
+        ctl.appendChild(chip);
+      } else {
+        const sel = document.createElement("select");
+        sel.className = "pselect";
+        const items = p.enum || [];
+        for (let n = 0; n < items.length; n++) {
+          const opt = document.createElement("option");
+          opt.value = String(n);
+          opt.textContent = items[n];
+          if (p.value != null && Math.round(Number(p.value)) === n) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.addEventListener("change", function () {
+          call("set_param", p.id, Number(sel.value));
+        });
+        ctl.appendChild(sel);
+      }
       val.textContent = "";
     } else {
-      // Numeric: a disabled range at the real value, plus the value and unit.
       const input = document.createElement("input");
       input.type = "range";
-      input.disabled = true;           // read-only: no SET_PARAM in this step
-      input.tabIndex = -1;             // and not reachable by Tab either
-      input.setAttribute("aria-readonly", "true");
+      input.disabled = locked;
+      input.tabIndex = locked ? -1 : 0;
+      if (locked) input.setAttribute("aria-readonly", "true");
+      else input.classList.add("live");
       input.min = String(p.min);
       input.max = String(p.max);
       input.step = p.step > 0 ? String(p.step) : "any";
       input.value = String(p.value === null || p.value === undefined ? p.min : p.value);
+      if (!locked) {
+        input.addEventListener("input", function () {
+          call("set_param", p.id, Number(input.value));
+        });
+      }
       ctl.appendChild(input);
       val.textContent = p.text;
       if (p.unit) {
@@ -1519,7 +1582,8 @@
       fmtNum(p.min, dec) + " … " + fmtNum(p.max, dec) +
       (p.unit ? " " + p.unit : "") +
       (p.step > 0 ? " · шаг " + fmtNum(p.step, dec) : "") +
-      "\n" + READ_ONLY_TIP;
+      "\n" + (p.read_only !== false ? READ_ONLY_TIP : WRITE_TIP) +
+      (p.protected ? "\nлимитер и выход подтверждает только модуль" : "");
     return row;
   }
 
@@ -1628,8 +1692,8 @@
     // nothing to switch off and no settings screen in this step.
     const ro = document.createElement("span");
     ro.className = "cpu-badge ro-badge";
-    ro.textContent = "только чтение";
-    ro.title = READ_ONLY_TIP;
+    ro.textContent = col.read_only ? "только чтение" : "управление";
+    ro.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
     head.appendChild(ro);
     section.appendChild(head);
 
@@ -1711,7 +1775,7 @@
       columns: model.columns.length,
       slots: model.columns.map(function (c) { return c.slot_name; }),
       params: model.columns.reduce(function (n, c) { return n + c.params.length; }, 0),
-      readOnly: true,
+      readOnly: model.read_only !== false,
     };
   }
 
@@ -1746,8 +1810,8 @@
     if (head) {
       const badge = document.createElement("span");
       badge.className = "cpu-badge ro-badge";
-      badge.textContent = "только чтение";
-      badge.title = READ_ONLY_TIP;
+      badge.textContent = col.read_only ? "только чтение" : "управление";
+      badge.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
       head.appendChild(badge);
     }
 

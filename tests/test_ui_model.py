@@ -251,6 +251,28 @@ class TestColumns(unittest.TestCase):
         self.assertEqual(ui_model.format_value(param, -0.0), "0.0")
         self.assertEqual(ui_model.format_value(param, -1e-9), "0.0")
 
+    def test_can_write_unlocks_ordinary_params_only(self):
+        from dataclasses import replace
+
+        import proto_v1
+
+        base = _model()
+        params = []
+        for param in base.params:
+            if param.param_id == "tone.ls_gain":
+                params.append(replace(param, flags=param.flags | proto_v1.PARAM_FLAG_READ_ONLY))
+            else:
+                params.append(param)
+        model = replace(base, params=tuple(params))
+        cols = {c["slot_name"]: c for c in ui_model.build_columns(model, can_write=True)}
+        gain = next(p for p in cols["tone"]["params"] if p["id"] == "tone.ls_gain")
+        other = next(p for p in cols["tone"]["params"] if p["id"] == "tone.hs_gain")
+        self.assertTrue(gain["read_only"])
+        self.assertFalse(other["read_only"])
+        self.assertTrue(cols["limiter"]["protected"])
+        self.assertTrue(cols["out"]["protected"])
+        self.assertFalse(cols["tone"]["read_only"])
+
     def test_every_entry_is_read_only(self):
         model = _model()
         for p in _params(model):
@@ -398,13 +420,13 @@ class TestNoWrites(unittest.TestCase):
             f"codec exposes a SET_PARAM helper: {names}",
         )
 
-    def test_bridge_public_api_has_no_write_method(self):
+    def test_bridge_public_api_writes_only_through_set_param(self):
         import bridge
 
         api = [n for n in dir(bridge.PultBridge) if not n.startswith("_")]
+        self.assertIn("set_param", api)
         for name in api:
             lowered = name.lower()
-            self.assertNotIn("set_param", lowered)
             self.assertNotIn("write_param", lowered)
             self.assertNotIn("set_value", lowered)
 

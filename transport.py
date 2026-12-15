@@ -16,6 +16,7 @@ from serial.tools import list_ports
 import codec
 import connection_session as conn
 import load_poll as lp
+import param_write
 import meters as meters_registry
 import model_session as ms
 import presets as device_presets
@@ -95,6 +96,10 @@ class TransportCallbacks:
     on_bypass: Optional[Callable[[dict], None]] = None
     # §26 device-side presets: list / preview / apply outcomes (JSON-safe).
     on_device_presets: Optional[Callable[[dict], None]] = None
+    # §10.1 DSP_PARAM: the module's value, from this host or from anywhere else.
+    on_param: Optional[Callable[[dict], None]] = None
+    # SET_PARAM ACK, or a local reject (timeout / layout). ``ok`` is False on reject.
+    on_param_ack: Optional[Callable[[dict], None]] = None
     # §21 DSP CPU LOAD snapshot (JSON-safe); ``None`` clears the bridge copy.
     on_load: Optional[Callable[[Optional[dict]], None]] = None
     # Poll counters / gate (JSON-safe dict from :class:`load_poll.LoadDiagnostics`).
@@ -245,6 +250,13 @@ class PultTransport:
             self._publish_load_diag,
         )
 
+        # §10: gestures queued by the UI thread, sent only by the serial thread.
+        self._param_queue: List[tuple] = []
+        self._params = param_write.ParamCoalescer(
+            self._send_set_param,
+            self._reject_param,
+        )
+
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
         ser = serial.Serial()
@@ -286,6 +298,19 @@ class PultTransport:
     def discard_volume(self) -> None:
         """Drop pending / in-flight volume (lock events: disconnect, BOOTED, no-reply)."""
         self._discard_volume()
+
+    def queue_set_param(self, index: int, value: float, layout_fp: int) -> None:
+        """Remember one parameter gesture. The serial thread coalesces and sends it."""
+        with self._lock:
+            self._param_queue.append(
+                (int(index), float(value), int(layout_fp) & 0xFFFFFFFF)
+            )
+
+    def drop_param_writes(self) -> None:
+        """Forget every gesture. Used on disconnect, boot and STATE_RESYNC."""
+        with self._lock:
+            self._param_queue.clear()
+        self._params.reset()
 
     def set_subscription(self, mask: int, hz: int) -> None:
         with self._lock:
@@ -377,6 +402,7 @@ class PultTransport:
         self._connected = False
         self._opened_port = None
         self._discard_volume()
+        self.drop_param_writes()
         self._reset_subscription_state()
         self._reset_readiness()
         self._stop_meter_list_read()
@@ -426,6 +452,95 @@ class PultTransport:
             return
         gate_ok, reason = self._load_poll_gate()
         self._load_poller.tick(now, gate_ok=gate_ok, gate_reason=reason)
+
+    # ---- §10 SET_PARAM (serial thread sends; UI only queues) ---------------
+
+    def _live_layout_fp(self) -> Optional[int]:
+        model = self._model
+        if model is None or model.model is None or model.phase != ms.READY:
+            return None
+        return int(model.model.layout_fp)
+
+    def _param_allowed(self) -> bool:
+        """A write may leave only on a settled v1 link that can change sound."""
+        if not self._connected or not self._link_ready or not self._can_write:
+            return False
+        if self._granted_role < proto_v1.ROLE_CONTROLLER:
+            return False
+        if not self._traffic_ready():
+            return False
+        return self._live_layout_fp() is not None
+
+    def _send_set_param(self, index: int, value: float, layout_fp: int) -> Optional[int]:
+        live = self._live_layout_fp()
+        if live is None or int(live) != int(layout_fp):
+            return None
+        return self._send_frame(
+            proto_v1.MSG_SET_PARAM,
+            proto_v1.encode_set_param_index(int(index), int(layout_fp), float(value)),
+            codec.FLAG_WANT_ACK,
+        )
+
+    def _reject_param(self, index: int, result: Optional[int], reason: str) -> None:
+        self._safe_cb("on_param_ack", {
+            "ok": False,
+            "index": int(index),
+            "result": result,
+            "reason": reason,
+        })
+
+    def _tick_params(self, now: float) -> None:
+        allow = self._param_allowed()
+        with self._lock:
+            queued = self._param_queue
+            self._param_queue = []
+        if not allow:
+            if queued or self._params.pending:
+                self._params.reset()
+            return
+        live = self._live_layout_fp()
+        for index, value, layout_fp in queued:
+            if live is None or int(layout_fp) != int(live):
+                continue
+            self._params.offer(index, value, layout_fp)
+        self._params.tick(now, allow=True)
+
+    def _refresh_authoritative_state(self, now: float) -> None:
+        """§3.3: drop gestures and re-read STATE, bypass and volume."""
+        self._params.reset()
+        with self._lock:
+            self._param_queue.clear()
+        if self._model is not None and self._model.phase in (ms.READY, ms.V0):
+            self._refresh_after_preset_apply(now)
+
+    def _on_state_resync(self, now: float) -> None:
+        """A resync means the per-parameter stream is no longer complete."""
+        self._params.reset()
+        with self._lock:
+            self._param_queue.clear()
+            applying = self._preset_job == "apply"
+        # Preset apply already re-reads when both of its events have arrived.
+        if applying:
+            return
+        if self._model is not None and self._model.phase in (ms.READY, ms.V0):
+            self._refresh_after_preset_apply(now)
+
+    def _on_param_frame(self, payload: bytes) -> None:
+        try:
+            ev = proto_v1.decode_param(payload)
+        except proto_v1.ProtoDecodeError:
+            return
+        live = self._live_layout_fp()
+        if live is not None and int(ev.layout_fp) != int(live):
+            self._refresh_authoritative_state(self._clock())
+            return
+        self._safe_cb("on_param", {
+            "index": int(ev.index),
+            "value": float(ev.value),
+            "layout_fp": int(ev.layout_fp),
+            "state_revision": int(ev.state_revision),
+            "origin_session_id": int(ev.origin_session_id),
+        })
 
     # ---- v0.1 model session (serial thread only) -------------------------
 
@@ -1208,6 +1323,7 @@ class PultTransport:
         self._tick_device_state_reads(now)
         self._tick_preset_ops(now)
         self._tick_load_poll(now)
+        self._tick_params(now)
         if now - self._last_stats_at >= 1.0:
             self._last_stats_at = now
             self._safe_cb("on_stats", {
@@ -1471,6 +1587,8 @@ class PultTransport:
             if ev:
                 now = self._clock()
                 self._note_preset_event(ev, now)
+                if ev.get("code") == proto_v1.EVT_STATE_RESYNC:
+                    self._on_state_resync(now)
                 self._safe_cb("on_event", ev)
                 if ev.get("code") == codec.EVT_BOOTED:
                     self._on_booted()
@@ -1485,6 +1603,8 @@ class PultTransport:
             self._load_poller.on_load(
                 f.payload, self._clock(), gate_ok=gate_ok, gate_reason=reason,
             )
+        elif f.type == proto_v1.MSG_PARAM:
+            self._on_param_frame(f.payload)
 
     def _unpack_event_dict(self, payload: bytes) -> Optional[dict]:
         if self._link_ready:
@@ -1549,6 +1669,7 @@ class PultTransport:
     def _on_booted(self) -> None:
         # Module restarted this connection: drop any queued volume and start over.
         self._discard_volume()
+        self.drop_param_writes()
         self._reset_load_poll()
         self._reset_subscription_state()
         # §19: meter numbers are per-session, so a reboot invalidates the list
@@ -1647,6 +1768,15 @@ class PultTransport:
                     "seq": for_seq,
                     "result": result,
                     "result_name": codec.ACK_NAMES.get(result, str(result)),
+                })
+            return
+
+        if self._params.note_ack(for_seq, result, self._clock()):
+            if result == codec.ACK_OK:
+                self._safe_cb("on_param_ack", {
+                    "ok": True,
+                    "result": int(result),
+                    "seq": int(for_seq),
                 })
             return
 

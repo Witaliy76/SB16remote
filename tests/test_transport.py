@@ -91,6 +91,8 @@ class RecordingCallbacks:
         self.volume_acks: List[dict] = []
         self.loads: List[Optional[dict]] = []
         self.load_diags: List[dict] = []
+        self.params: List[dict] = []
+        self.param_acks: List[dict] = []
         self.boom = False
 
     def as_callbacks(self) -> tr.TransportCallbacks:
@@ -106,6 +108,8 @@ class RecordingCallbacks:
             on_volume_ack=self._maybe_boom(self.volume_acks),
             on_load=self._maybe_boom(self.loads),
             on_load_diag=self._maybe_boom(self.load_diags),
+            on_param=self._maybe_boom(self.params),
+            on_param_ack=self._maybe_boom(self.param_acks),
         )
 
     def _conn(self, ok: bool, port: str) -> None:

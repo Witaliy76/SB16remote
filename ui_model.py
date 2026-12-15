@@ -12,9 +12,9 @@ Why this exists as its own module:
   value already formatted for its type (ENUM item text, BOOL on/off, number with
   its unit).
 
-Nothing here talks to a port and nothing here builds a write. There is no code
-path in this module that could produce a ``DSP_SET_PARAM`` payload; the step has
-no SET_PARAM at all.
+Nothing here talks to a port and nothing here builds a wire payload. Whether a
+control is locked is a flag (``read_only``): the bridge decides from the link
+role and the parameter flags, and only ``set_param`` sends SET_PARAM.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import codec
 import labels
+import param_write
+import proto_v1
 
 # Value formatting. The model always carries f32 (§3.2.3 `value_size` 4), and the
 # UI only needs enough digits to see a change, not to round-trip the float.
@@ -78,7 +80,11 @@ def format_value(param: codec.ParamDesc, value: Optional[float]) -> str:
 
 
 def _param_entry(
-    param: codec.ParamDesc, value: Optional[float]
+    param: codec.ParamDesc,
+    value: Optional[float],
+    *,
+    locked: bool,
+    protected: bool,
 ) -> Dict[str, object]:
     label = labels.label_for(param.param_id)
     unit = labels.unit_for(param.param_id)
@@ -100,9 +106,11 @@ def _param_entry(
         "enum": list(param.enum_items),
         "value": None if value is None else float(value),
         "text": format_value(param, value),
-        # Read-only in this step: no SET_PARAM exists, so every control is
-        # rendered disabled. The flag is what the page keys off.
-        "read_only": True,
+        # The page disables a control when this is true. A locked control is
+        # the contract (role, READ_ONLY, hidden, service), not a missing feature.
+        "read_only": bool(locked),
+        # Limiter and out are confirmed by PARAM; the gesture is not the value.
+        "protected": bool(protected),
     }
 
 
@@ -128,7 +136,7 @@ def _slot_order(slot_names: Sequence[str]) -> List[str]:
     return known + [s for s in slot_names if s not in labels.CHAIN_ORDER]
 
 
-def build_columns(model) -> List[Dict[str, object]]:
+def build_columns(model, *, can_write: bool = False) -> List[Dict[str, object]]:
     """Turn a complete model into the column list the page renders.
 
     ``model`` is a ``model_session.Model``. Columns are keyed by slot number from
@@ -148,10 +156,14 @@ def build_columns(model) -> List[Dict[str, object]]:
         params = by_slot.get(slot_index, [])
         if not params:
             continue
+        protected = slot_name in param_write.PROTECTED_SLOTS
         entries = []
         for param in params:
             value = model.value(param.index)
-            entries.append(_param_entry(param, value))
+            locked = param_write.rejection(
+                param.param_id, int(param.flags), role=proto_v1.ROLE_CONTROLLER, can_write=can_write,
+            ) is not None
+            entries.append(_param_entry(param, value, locked=locked, protected=protected))
         advanced = sum(1 for e in entries if e["advanced"])
         columns.append(
             {
@@ -168,8 +180,8 @@ def build_columns(model) -> List[Dict[str, object]]:
                 "param_count": len(entries),
                 "advanced_count": advanced,
                 "default_count": len(entries) - advanced,
-                # Nothing in this step writes, so every column is read-only.
-                "read_only": True,
+                "read_only": all(bool(e["read_only"]) for e in entries),
+                "protected": protected,
             }
         )
     return columns
@@ -189,9 +201,9 @@ def _slot_name_per_slot(params: Sequence[codec.ParamDesc]) -> Dict[int, str]:
     return out
 
 
-def build_model_payload(model) -> Dict[str, object]:
+def build_model_payload(model, *, can_write: bool = False) -> Dict[str, object]:
     """The JSON the page fetches once per epoch: columns plus identity."""
-    columns = build_columns(model)
+    columns = build_columns(model, can_write=can_write)
     return {
         "epoch": int(model.epoch),
         "proto": int(model.caps.dsp_proto_version),
@@ -203,5 +215,7 @@ def build_model_payload(model) -> Dict[str, object]:
         "core_version": model.caps.core_version,
         "fw_version": model.caps.fw_version,
         "columns": columns,
-        "read_only": True,
+        "read_only": not any(
+            not p.get("read_only") for col in columns for p in col["params"]
+        ),
     }

@@ -112,6 +112,7 @@ __all__ = [
     "encode_get_state",
     "encode_set_param_index",
     "encode_set_param_id",
+    "encode_param",
     "encode_set_block",
     "encode_bypass_read",
     "encode_bypass",
@@ -1495,6 +1496,24 @@ def decode_param(payload: bytes) -> ParamEvent:
         layout_fp=cur.u32("layout_fp"),
         state_revision=cur.u32("state_revision"),
         origin_session_id=cur.u32("origin_session_id"),
+    )
+
+
+def encode_param(
+    index: int,
+    value: float,
+    layout_fp: int,
+    state_revision: int,
+    origin_session_id: int,
+) -> bytes:
+    """§10.1 ``DSP_PARAM`` 0xC3, 18 bytes. Demo and tests; the module owns the real one."""
+    return struct.pack(
+        "<HfIII",
+        _u16(index, "index"),
+        struct.unpack("<f", _f32(value, "value"))[0],
+        _u32(layout_fp, "layout_fp"),
+        _u32(state_revision, "state_revision"),
+        _u32(origin_session_id, "origin_session_id"),
     )
 
 

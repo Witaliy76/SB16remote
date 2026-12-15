@@ -362,7 +362,7 @@ class TestOutputColumnRegressions(unittest.TestCase):
             self.assertLess(a["chipOpacity"], 0.9, "chip is not visually dimmed")
             # The tooltip says why, not just "read only".
             self.assertIn("Только чтение", a["rowTitle"])
-            self.assertIn("появится позже", a["rowTitle"])
+            self.assertIn("не отправляет", a["rowTitle"])
             # And it is NOT the neutral look: those values are known.
             self.assertEqual(a["unknownRows"], 0, "known values shown as 'unknown'")
             # Values stay readable: not dimmed together with the control.

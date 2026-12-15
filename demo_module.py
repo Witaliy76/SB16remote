@@ -33,10 +33,8 @@ DEMO_FW_BUILD = 1
 # Protocol version the demo reports when it emulates v0.1 (§3.2).
 DEMO_PROTO_V01 = 1
 
-# Feature bits the v0.1 demo claims: exactly what it really implements.
-# EQ_CURVE (0) needs DSP_GET_EQ_CURVE, which is not emulated; SET_BY_ID (2) and
-# PARAM_EVENT (3) need DSP_SET_PARAM / DSP_PARAM, not emulated either. So the
-# demo claims STATE, ENUM_ITEMS and METERS only (§3.2.2: "только реализованное").
+# Feature bits the v0.1 demo claims. EQ_CURVE is not emulated. A v1 handshake
+# answers SET_PARAM with ACK then PARAM; that is not part of these v0.1 bits.
 DEMO_FEATURES_V01 = codec.FEAT_STATE | codec.FEAT_ENUM_ITEMS | codec.FEAT_METERS
 
 SILENCE_CDB = codec.SILENCE_CDB
@@ -125,6 +123,43 @@ def _build_meter_records():
     return tuple(records)
 
 
+def _expected_revision(tail: bytes) -> Optional[int]:
+    """The only TLV SET_PARAM allows is one EXPECTED_REVISION (§10)."""
+    if not tail:
+        return None
+    if (
+        len(tail) != 6
+        or tail[0] != proto_v1.TLV_EXPECTED_REVISION
+        or tail[1] != 4
+    ):
+        raise ValueError("tlv")
+    return struct.unpack_from("<I", tail, 2)[0]
+
+
+def _parse_set_param(payload: bytes):
+    """Return (kind, index, layout_fp, param_id, value, tail)."""
+    if not payload:
+        raise ValueError("empty")
+    form = payload[0]
+    if form == 0:
+        if len(payload) < 11:
+            raise ValueError("short")
+        index, layout_fp = struct.unpack_from("<HI", payload, 1)
+        value = struct.unpack_from("<f", payload, 7)[0]
+        return "index", int(index), int(layout_fp), None, float(value), payload[11:]
+    if form == 1:
+        if len(payload) < 2:
+            raise ValueError("short")
+        id_len = payload[1]
+        end = 2 + id_len
+        if id_len < 1 or len(payload) < end + 4:
+            raise ValueError("short")
+        param_id = payload[2:end].decode("utf-8")
+        value = struct.unpack_from("<f", payload, end)[0]
+        return "id", None, None, param_id, float(value), payload[end + 4:]
+    raise ValueError("form")
+
+
 class FakeModule:
     """Protocol v0 responder: PING/PONG, ACK, SUBSCRIBE, METERS, SET_VOLUME→VOLUME, EVENT, LOG."""
 
@@ -209,6 +244,8 @@ class FakeModule:
         self._load_overload_count = 0
         self._load_window_ms = 500
         self._load_poll_count = 0
+        # Test hook: ids the demo rejects as READ_ONLY even when the table flag is clear.
+        self._readonly_ids = set()
 
         # ---- meter registry (§19, §19.1, §20) ---------------------------
         # The published ids of §19.1 are what a real module declares; the demo
@@ -654,6 +691,90 @@ class FakeModule:
             window_ms=self._load_window_ms,
         )
         self._queue_frame(proto_v1.MSG_LOAD, payload)
+
+    def _handle_set_param(self, f: codec.Frame) -> None:
+        """§10: ACK, then PARAM when the stored target actually changes or is clamped."""
+        def fail(result: int) -> None:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, result)
+
+        try:
+            kind, index, layout_fp, param_id, value, tail = _parse_set_param(f.payload)
+            expected = _expected_revision(tail)
+        except ValueError:
+            fail(codec.ACK_BAD_ARG)
+            return
+        if self._granted_role < proto_v1.ROLE_CONTROLLER:
+            fail(int(proto_v1.AckResult.UNAUTHORIZED))
+            return
+        if not math.isfinite(value):
+            fail(codec.ACK_BAD_ARG)
+            return
+        if kind == "index":
+            if layout_fp != self.layout_fp:
+                fail(int(proto_v1.AckResult.STALE_LAYOUT))
+                return
+            if index is None or not 0 <= int(index) < len(self._params):
+                fail(codec.ACK_BAD_ARG)
+                return
+            slot = int(index)
+        else:
+            found = next((i for i, p in enumerate(self._params) if p.param_id == param_id), None)
+            if found is None or proto_v1.is_service_param(param_id or ""):
+                fail(codec.ACK_BAD_ARG)
+                return
+            slot = found
+        param = self._params[slot]
+        if param.param_id in self._readonly_ids or (int(param.flags) & proto_v1.PARAM_FLAG_READ_ONLY):
+            fail(codec.ACK_BAD_ARG)
+            return
+        if expected is not None and int(expected) != int(self._revision):
+            fail(int(proto_v1.AckResult.CONFLICT))
+            return
+        lo, hi = float(param.min), float(param.max)
+        if lo > hi:
+            lo, hi = hi, lo
+        clamped = value < lo or value > hi
+        stored = min(hi, max(lo, float(value)))
+        changed = stored != float(self._values[slot])
+        if changed:
+            self._values[slot] = stored
+            self._revision = (self._revision + 1) & 0xFFFFFFFF
+        if f.flags & codec.FLAG_WANT_ACK:
+            self._queue_ack(f.seq, codec.ACK_OK)
+        if changed or clamped:
+            self._queue_param_event(slot, stored, origin=self._host_session_id)
+
+    def _queue_param_event(self, index: int, value: float, *, origin: int) -> None:
+        payload = proto_v1.encode_param(
+            int(index),
+            float(value),
+            self.layout_fp,
+            self._revision,
+            int(origin) & 0xFFFFFFFF,
+        )
+        self._queue_frame(proto_v1.MSG_PARAM, payload)
+
+    def emit_external_param(self, index: int, value: float) -> None:
+        """A change that did not come from this host (origin 0)."""
+        with self._lock:
+            if not 0 <= int(index) < len(self._values):
+                return
+            self._values[int(index)] = float(value)
+            self._revision = (self._revision + 1) & 0xFFFFFFFF
+            self._queue_param_event(int(index), float(value), origin=0)
+
+    def emit_state_resync(self, reason: int = proto_v1.RESYNC_REASON_OVERFLOW) -> None:
+        """§3.3 STATE_RESYNC. The host must re-read; this does not change DSP."""
+        with self._lock:
+            payload = bytes([proto_v1.EVT_STATE_RESYNC])
+            payload += codec.encode_tlv(
+                proto_v1.TLV_NAME, struct.pack("<I", self._revision & 0xFFFFFFFF)
+            )
+            payload += codec.encode_tlv(
+                proto_v1.TLV_CORE_VERSION, bytes([int(reason) & 0xFF])
+            )
+            self._queue_frame(codec.MSG_EVENT, payload)
 
     def _handle_get_meter_desc(self, f: codec.Frame) -> None:
         """§19: paged METER_DESC, one page per request.
@@ -1102,6 +1223,8 @@ class FakeModule:
             self._handle_volume_cmd(f)
         elif self.v1_handshake and f.type == proto_v1.MSG_GET_LOAD:
             self._handle_get_load(f)
+        elif self.v1_handshake and f.type == proto_v1.MSG_SET_PARAM:
+            self._handle_set_param(f)
         elif self.model_version >= 1 and f.type in (
             codec.MSG_DSP_GET_CAPS,
             codec.MSG_DSP_GET_DESC,

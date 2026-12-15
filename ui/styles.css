@@ -864,6 +864,11 @@ select, .btn, button {
   opacity: 0.55;
   pointer-events: none;
 }
+.prow input[type="range"].live {
+  cursor: pointer;
+  opacity: 1;
+  pointer-events: auto;
+}
 .prow input[type="range"]:disabled { opacity: 0.55; }
 .prow input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .prow input[type="range"]:disabled::-webkit-slider-runnable-track {
@@ -891,6 +896,7 @@ select, .btn, button {
   cursor: not-allowed; user-select: none;
   opacity: 0.62;
 }
+.prow .pchip.live { cursor: pointer; }
 .prow .pchip.on { color: var(--green); border-color: #2a5a40; background: #14241c; }
 .prow .pchip.off { color: #8b93a3; }
 .prow .pchip.enum { color: var(--text); }

@@ -7,8 +7,10 @@ JS polling of get_state() / get_meters().
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
@@ -18,6 +20,7 @@ import meters as meters_registry
 import presets as device_presets
 import proto_v1
 import load_poll as lp
+import param_write
 import transport as tr
 import ui_model
 from demo_module import FakeModule, DemoConsoleReader, make_demo_transport_hooks
@@ -137,6 +140,7 @@ class PultBridge:
             on_device_presets=self._on_device_presets,
             on_load=self._on_load,
             on_load_diag=self._on_load_diag,
+            on_param=self._on_param,
         )
 
     def _fresh_state(self) -> Dict[str, Any]:
@@ -621,6 +625,7 @@ class PultBridge:
             st["volume"] = None if self._vol_reported is None else dict(self._vol_reported)
             st["volume_ui"] = self._volume_ui_unlocked()
             st["user_seq"] = self._user_seq
+            st["param_live"] = self._param_live_unlocked()
             st["log_meta"] = {
                 "last_seq": self._log_seq,
                 "dropped": self._log_dropped,
@@ -714,6 +719,60 @@ class PultBridge:
         ok = save_settings(data, self._settings_path)
         return {"ok": ok, "settings": load_settings(self._settings_path)}
 
+    def set_param(self, param_id: Any, value: Any) -> dict:
+        """Queue one §10 write. The module's PARAM, not this call, is the value."""
+        try:
+            pid = str(param_id)
+            number = float(value)
+        except (TypeError, ValueError):
+            return {"ok": False, "reason": "bad_arg"}
+        if not math.isfinite(number):
+            return {"ok": False, "reason": "bad_arg"}
+        with self._lock:
+            model = self._model
+            link = self._state.get("link") or {}
+            role = int(link.get("role") or 0)
+            can_write = bool(link.get("can_write"))
+            if model is None:
+                return {"ok": False, "reason": "no_model"}
+            param = model.by_id().get(pid)
+            if param is None:
+                return {"ok": False, "reason": "unknown"}
+            reason = param_write.rejection(
+                pid, int(param.flags), role=role, can_write=can_write,
+            )
+            if reason:
+                return {"ok": False, "reason": reason, "id": pid}
+            number = param_write.clamp_value(number, param.min, param.max)
+            if int(param.type) == 2:
+                number = 1.0 if number >= 0.5 else 0.0
+            index = int(param.index)
+            layout = int(model.layout_fp)
+        transport = self._transport
+        if transport is None:
+            return {"ok": False, "reason": "offline"}
+        transport.queue_set_param(index, number, layout)
+        return {"ok": True, "id": pid, "index": index, "value": number}
+
+    def _param_live_unlocked(self) -> Optional[dict]:
+        model = self._model
+        if model is None:
+            return None
+        by_id = {}
+        for param in model.params:
+            value = model.value(param.index)
+            by_id[param.param_id] = {
+                "value": None if value is None else float(value),
+                "text": ui_model.format_value(param, value),
+            }
+        rev = getattr(model, "state_revision", None)
+        return {
+            "epoch": int(model.epoch),
+            "revision": None if rev is None else int(rev),
+            "layout_fp": int(model.layout_fp),
+            "by_id": by_id,
+        }
+
     def get_model(self, epoch: Any = -1) -> Optional[dict]:
         """The column model for the current epoch, or None when there is none.
 
@@ -746,7 +805,11 @@ class PultBridge:
                 "name": model.caps.name,
                 "core_version": model.caps.core_version,
                 "fw_version": model.caps.fw_version,
-                "read_only": True,
+                "read_only": not any(
+                    not p.get("read_only")
+                    for col in columns
+                    for p in (col.get("params") or [])
+                ),
                 "columns": columns,
             }
 
@@ -1196,9 +1259,12 @@ class PultBridge:
         poll. The full column model is built once per epoch here and handed out
         by ``get_model`` — that is what keeps the model off the poll path.
 
-        Nothing here can write: this step has no SET_PARAM at all.
+        Controls stay locked unless the agreed link may change sound. The
+        write itself is ``set_param``; this callback only publishes the model.
         """
-        columns = ui_model.build_columns(model)
+        link = self._state.get("link") or {}
+        can_write = bool(link.get("can_write")) and int(link.get("role") or 0) >= proto_v1.ROLE_CONTROLLER
+        columns = ui_model.build_columns(model, can_write=can_write)
         summary = {
             "proto": int(model.caps.dsp_proto_version),
             "layout_fp": int(model.layout_fp),
@@ -1236,6 +1302,47 @@ class PultBridge:
                     + ", ".join(missing[:6])
                     + (" …" if len(missing) > 6 else ""),
                 )
+
+    def _on_param(self, ev: dict) -> None:
+        """Authoritative DSP_PARAM. External origin and our own echo both land here."""
+        with self._lock:
+            model = self._model
+            if model is None:
+                return
+            if int(ev.get("layout_fp") or 0) != int(model.layout_fp):
+                return
+            index = int(ev.get("index") or 0)
+            if not 0 <= index < len(model.values):
+                return
+            values = list(model.values)
+            values[index] = float(ev["value"])
+            self._model = replace(
+                model,
+                values=tuple(values),
+                state_revision=int(ev.get("state_revision") or 0),
+            )
+            self._patch_column_value_unlocked(index, float(ev["value"]))
+            summary = self._state.get("model")
+            if isinstance(summary, dict):
+                summary["state_revision"] = int(ev.get("state_revision") or 0)
+            origin = int(ev.get("origin_session_id") or 0)
+            if origin == 0:
+                self._append_log("EVENT", "PARAM от модуля (не от этого пульта)")
+
+    def _patch_column_value_unlocked(self, index: int, value: float) -> None:
+        model = self._model
+        columns = self._model_columns
+        if model is None or not columns:
+            return
+        param = next((p for p in model.params if int(p.index) == int(index)), None)
+        if param is None:
+            return
+        text = ui_model.format_value(param, value)
+        for col in columns:
+            for entry in col.get("params") or []:
+                if int(entry.get("index") or -1) == int(index):
+                    entry["value"] = float(value)
+                    entry["text"] = text
 
     def _on_volume(self, v: dict) -> None:
         with self._lock:
