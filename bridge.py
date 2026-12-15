@@ -42,6 +42,7 @@ from volume_ui import (
 
 METERS_STALE_S = 2.0
 LOAD_STALE_AFTER_S = lp.LOAD_STALE_AFTER_S
+EQ_CURVE_STALE_AFTER_S = 2.0
 NO_REPLY_S = 3.0
 LOG_KEEP = 2000
 _PARAM_ERROR_TEXT = {
@@ -153,6 +154,7 @@ class PultBridge:
         self._param_write: Dict[str, dict] = {}
         self._blocks_catalog: Optional[dict] = None
         self._block_write: Dict[str, dict] = {}
+        self._bypass_write: Dict[str, Any] = {}
 
         self._cbs = tr.TransportCallbacks(
             on_connection=self._on_connection,
@@ -176,6 +178,9 @@ class PultBridge:
             on_blocks=self._on_blocks,
             on_block=self._on_block,
             on_block_ack=self._on_block_ack,
+            on_eq_curve=self._on_eq_curve,
+            on_eq_curve_diag=self._on_eq_curve_diag,
+            on_bypass_ack=self._on_bypass_ack,
         )
 
     def _fresh_state(self) -> Dict[str, Any]:
@@ -208,6 +213,10 @@ class PultBridge:
             "meter_list": None,
             # §16 bypass: None = unknown; dict with available/on/… after a v1 read.
             "bypass": None,
+            "bypass_write": {},
+            "eq_curve": None,
+            "eq_curve_at": 0.0,
+            "eq_curve_diag": {},
             "load": None,
             "load_at": 0.0,
             "load_diag": self._fresh_load_diag(),
@@ -512,6 +521,11 @@ class PultBridge:
         self._state["link_at"] = 0.0
         self._state["meter_list"] = None
         self._state["bypass"] = None
+        self._state["bypass_write"] = {}
+        self._bypass_write = {}
+        self._state["eq_curve"] = None
+        self._state["eq_curve_at"] = 0.0
+        self._state["eq_curve_diag"] = {}
         self._state["load"] = None
         self._state["load_at"] = 0.0
         self._state["load_diag"] = self._fresh_load_diag()
@@ -711,6 +725,23 @@ class PultBridge:
             status = "waiting"
         st["load"] = load
         st["load_status"] = status
+        eq = st.get("eq_curve")
+        eq_at = st.get("eq_curve_at")
+        eq_has_at = isinstance(eq_at, (int, float)) and not isinstance(eq_at, bool)
+        eq_diag = st.get("eq_curve_diag") or {}
+        eq_status = "unavailable"
+        if eq is not None and eq_has_at and (now - float(eq_at)) >= EQ_CURVE_STALE_AFTER_S:
+            eq = None
+            eq_status = "stale"
+        elif eq is not None:
+            eq_status = "live"
+        elif eq_diag.get("outstanding") or eq_diag.get("pending_final"):
+            eq_status = "pending"
+        elif eq_diag.get("available"):
+            eq_status = "waiting"
+        st["eq_curve"] = eq
+        st["eq_curve_status"] = eq_status
+        st["bypass_write"] = dict(self._bypass_write)
         st["link_status"] = link
         # Keep legacy "connected" aligned with online for older UI bits/tests.
         st["connected"] = link == "online"
@@ -874,6 +905,47 @@ class PultBridge:
             "known": known,
         })
         return {"ok": True, "name": name, "slot": slot, "enabled": on}
+
+    def set_bypass(self, on: Any) -> dict:
+        """Queue §16 BYPASS write (global DSP bypass)."""
+        try:
+            want = 1 if int(on) else 0
+        except (TypeError, ValueError):
+            return {"ok": False, "reason": "bad_arg"}
+        with self._lock:
+            link = self._state.get("link") or {}
+            role = int(link.get("role") or 0)
+            can_write = bool(link.get("can_write"))
+            model = self._model
+            bypass = self._state.get("bypass")
+            if model is None:
+                return {"ok": False, "reason": "no_model"}
+            if bypass is None or not bypass.get("available"):
+                return {"ok": False, "reason": "unavailable"}
+            import bypass_write as bp
+
+            reason = bp.rejection(role=role, can_write=can_write)
+            if reason:
+                return {"ok": False, "reason": reason}
+            layout = int(model.layout_fp)
+            epoch = int(model.epoch)
+            session_id = int(link.get("session_id") or 0)
+            boot_id = int(link.get("boot_id") or 0)
+            rev = int(bypass.get("state_revision") or 0)
+            known = int(bypass.get("on") or 0)
+        transport = self._transport
+        if transport is None:
+            return {"ok": False, "reason": "offline"}
+        transport.queue_set_bypass({
+            "on": want,
+            "layout_fp": layout,
+            "epoch": epoch,
+            "session_id": session_id,
+            "boot_id": boot_id,
+            "state_revision": rev,
+            "known": known,
+        })
+        return {"ok": True, "on": want}
 
     def _param_live_unlocked(self) -> Optional[dict]:
         model = self._model
@@ -1760,6 +1832,50 @@ class PultBridge:
                 out["state_revision"] = int(info.get("state_revision", 0))
                 out["origin_session_id"] = int(info.get("origin_session_id", 0))
             self._state["bypass"] = out
+
+    def _on_bypass_ack(self, info: dict) -> None:
+        with self._lock:
+            kind = str(info.get("kind") or "")
+            entry = {
+                "status": str(info.get("status") or kind or "rejected"),
+                "pending": info.get("pending"),
+                "on": info.get("on"),
+                "transitioning": info.get("transitioning"),
+                "error": "",
+                "error_text": "",
+            }
+            if kind == "confirmed" or (info.get("ok") and kind not in ("pending", "readback")):
+                entry["pending"] = None
+            elif kind == "readback":
+                entry["error"] = "ambiguous"
+                entry["error_text"] = _PARAM_ERROR_TEXT["ambiguous"]
+            elif kind == "unconfirmed":
+                entry["pending"] = None
+                entry["error"] = str(info.get("reason") or "unconfirmed")
+                entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
+            elif kind == "pending":
+                entry["status"] = "pending"
+            else:
+                entry["pending"] = None
+                entry["error"] = str(info.get("reason") or kind or "failed")
+                entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
+            self._bypass_write = entry
+            self._state["bypass_write"] = dict(entry)
+
+    def _on_eq_curve(self, snap: Optional[dict]) -> None:
+        with self._lock:
+            self._note_frame()
+            if snap is None:
+                self._state["eq_curve"] = None
+                self._state["eq_curve_at"] = 0.0
+            else:
+                self._state["eq_curve"] = dict(snap)
+                at = snap.get("at")
+                self._state["eq_curve_at"] = float(self._clock() if at is None else at)
+
+    def _on_eq_curve_diag(self, diag: dict) -> None:
+        with self._lock:
+            self._state["eq_curve_diag"] = dict(diag)
 
     def _on_meter_list(self, info: dict) -> None:
         """The module declared its meter list: keep the counters, warn on gaps."""

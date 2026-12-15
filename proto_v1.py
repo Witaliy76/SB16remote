@@ -2502,6 +2502,24 @@ def encode_get_load() -> bytes:
     return b""
 
 
+def encode_eq_curve(
+    slot: int,
+    f_min_hz: int,
+    f_max_hz: int,
+    points: Tuple[int, ...],
+) -> bytes:
+    """§22 reply form: header plus ``n × i16`` hundredths of a dB."""
+    n = len(points)
+    if not 1 <= n <= EQ_POINTS_MAX:
+        raise ValueError(f"point count must be 1..{EQ_POINTS_MAX}, got {n}")
+    out = bytearray()
+    out += struct.pack("<HHHB", _u16(slot, "slot"), _u16(f_min_hz, "f_min_hz"),
+                       _u16(f_max_hz, "f_max_hz"), n)
+    for i, p in enumerate(points):
+        out += struct.pack("<h", _i16(int(p), f"points[{i}]"))
+    return bytes(out)
+
+
 def encode_get_eq_curve(slot: int, n_points: int) -> bytes:
     """§22: ``u16 slot | u8 n_points (1..128)``."""
     if not isinstance(n_points, int) or isinstance(n_points, bool):

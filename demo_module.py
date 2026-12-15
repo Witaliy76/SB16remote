@@ -624,6 +624,7 @@ class FakeModule:
         elif self.v1_handshake:
             feature_bits = (
                 DEMO_FEATURES_V01
+                | proto_v1.FEAT_EQ_CURVE
                 | proto_v1.FEAT_LOAD
                 | proto_v1.FEAT_METER_DESC
                 | proto_v1.FEAT_BYPASS_RW
@@ -1129,14 +1130,54 @@ class FakeModule:
         self._queue_ack(f.seq, codec.ACK_OK)
 
     def _handle_bypass(self, f: codec.Frame) -> None:
-        """§16: empty payload reads bypass; a write is not emulated in the demo."""
-        if f.payload:
+        """§16: read bypass; emulate write with ACK + BYPASS_STATE."""
+        if not f.payload:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_OK)
+            self._queue_bypass_state()
+            return
+        if len(f.payload) < 1:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        on = f.payload[0]
+        if on not in (0, 1):
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
             return
         if f.flags & codec.FLAG_WANT_ACK:
             self._queue_ack(f.seq, codec.ACK_OK)
+        self._bypass_on = int(on)
+        self._bypass_transitioning = 1
         self._queue_bypass_state()
+        self._bypass_transitioning = 0
+        self._queue_bypass_state()
+
+    def _handle_get_eq_curve(self, f: codec.Frame) -> None:
+        if not self.v1_handshake:
+            return
+        if len(f.payload) < 3:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        slot = int.from_bytes(f.payload[0:2], "little")
+        n_req = f.payload[2]
+        if n_req < 1 or n_req > proto_v1.EQ_POINTS_MAX:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        tone_slot = next(
+            i for i, name in enumerate(demo_chain.slot_names()) if name == "tone"
+        )
+        if slot != tone_slot:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
+        # Flat 0 dB demo curve; may return fewer points than requested (§22).
+        n = min(int(n_req), 3)
+        pts = tuple(0 for _ in range(n))
+        payload = proto_v1.encode_eq_curve(tone_slot, 20, 20000, pts)
+        self._queue_frame(proto_v1.MSG_EQ_CURVE, payload)
 
     def _handle_volume_cmd(self, f: codec.Frame) -> None:
         """§17: empty payload reads; SET_VOLUME layout stays on codec.MSG_DSP_SET_VOLUME."""
@@ -1364,6 +1405,8 @@ class FakeModule:
             self._handle_bypass(f)
         elif self.v1_handshake and f.type == proto_v1.MSG_VOLUME:
             self._handle_volume_cmd(f)
+        elif self.v1_handshake and f.type == proto_v1.MSG_GET_EQ_CURVE:
+            self._handle_get_eq_curve(f)
         elif self.v1_handshake and f.type == proto_v1.MSG_GET_LOAD:
             self._handle_get_load(f)
         elif self.v1_handshake and f.type == proto_v1.MSG_SET_PARAM:

@@ -30,6 +30,7 @@ from test_pult4_fix2 import (  # noqa: E402
 
 GET_BLOCK_DESC = proto_v1.MSG_GET_BLOCK_DESC
 GET_LOAD = proto_v1.MSG_GET_LOAD
+GET_EQ_CURVE = proto_v1.MSG_GET_EQ_CURVE
 BLOCK_EVENT = proto_v1.MSG_BLOCK_EVENT
 
 
@@ -235,6 +236,11 @@ class TestInflightLoadParamBlock(unittest.TestCase):
             i, frame = hit
             self.b._served_set().add(i)
             self.b.answer_with_module(frame)
+            hit_eq = self.b._find_unserved({GET_EQ_CURVE})
+            if hit_eq:
+                ie, fe = hit_eq
+                self.b._served_set().add(ie)
+                self.b.answer_with_module(fe)
             self.b.wait(
                 lambda: _sets_param(self.b, mid) or _sets_block(self.b, mid),
                 "a write after LOAD",

@@ -96,6 +96,9 @@ class RecordingCallbacks:
         self.blocks: List[Optional[dict]] = []
         self.block_events: List[dict] = []
         self.block_acks: List[dict] = []
+        self.eq_curves: List[Optional[dict]] = []
+        self.eq_curve_diags: List[dict] = []
+        self.bypass_acks: List[dict] = []
         self.boom = False
 
     def as_callbacks(self) -> tr.TransportCallbacks:
@@ -116,6 +119,9 @@ class RecordingCallbacks:
             on_blocks=self._maybe_boom(self.blocks),
             on_block=self._maybe_boom(self.block_events),
             on_block_ack=self._maybe_boom(self.block_acks),
+            on_eq_curve=self._maybe_boom(self.eq_curves),
+            on_eq_curve_diag=self._maybe_boom(self.eq_curve_diags),
+            on_bypass_ack=self._maybe_boom(self.bypass_acks),
         )
 
     def _conn(self, ok: bool, port: str) -> None:

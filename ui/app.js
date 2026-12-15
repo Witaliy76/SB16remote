@@ -715,6 +715,78 @@
     return t;
   }
 
+  const BYPASS_WARN =
+    "Обход «как было»: вся обработка выключается, включая лимитер. Звук может стать громче.";
+
+  function applyBypassUi(st) {
+    const btn = document.querySelector(".btn.bypass");
+    if (!btn) return;
+    const bp = st.bypass;
+    const wr = st.bypass_write || {};
+    if (!st.port_open || st.link_status === "offline" || !bp || !bp.available) {
+      btn.disabled = true;
+      btn.className = "btn bypass unknown";
+      btn.textContent = "BYPASS";
+      btn.title = "нужен v1 link и CAPS bit 8 (BYPASS_RW)";
+      return;
+    }
+    const pending = wr.status === "pending" || wr.pending != null;
+    const on = Number(bp.on) === 1;
+    btn.disabled = pending || !!(st.model && st.model.read_only === true);
+    btn.className = "btn bypass " + (on ? "on" : "off") + (pending ? " pending" : "");
+    btn.textContent = on ? "BYPASS" : "DSP";
+    let tip = on ? ("Включён.\n" + BYPASS_WARN) : "Обработка DSP включена";
+    if (Number(bp.transitioning)) tip += "\nИдёт плавный переход";
+    btn.title = tip;
+    if (!btn.dataset.bypassBound) {
+      btn.dataset.bypassBound = "1";
+      btn.addEventListener("click", function () {
+        if (btn.disabled) return;
+        if (on && !window.confirm(BYPASS_WARN + "\n\nВыключить обработку?")) return;
+        call("set_bypass", on ? 0 : 1);
+      });
+    }
+  }
+
+  function applyEqCurve(st) {
+    const section = document.querySelector('section[data-strip="tone"]')
+      || document.querySelector('section[data-strip="eq"]');
+    if (!section) return;
+    const plot = section.querySelector(".eq-plot");
+    if (!plot) return;
+    const status = st.eq_curve_status || "";
+    plot.classList.toggle("eq-pending", status === "pending" || status === "waiting");
+    plot.classList.toggle("eq-stale", status === "stale");
+    let svg = plot.querySelector("svg.eq-line");
+    const curve = st.eq_curve;
+    if (!curve || !curve.points || !curve.points.length) {
+      if (svg) svg.remove();
+      return;
+    }
+    if (!svg) {
+      svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.classList.add("eq-line");
+      svg.setAttribute("viewBox", "0 0 100 100");
+      svg.setAttribute("preserveAspectRatio", "none");
+      plot.appendChild(svg);
+    }
+    const coords = curve.points.map(function (p) {
+      const x = Number(p.x) * 100;
+      const y = 50 - (Number(p.db) / 12) * 50;
+      const clamped = Math.max(2, Math.min(98, y));
+      return x.toFixed(1) + "," + clamped.toFixed(1);
+    }).join(" ");
+    let poly = svg.querySelector("polyline");
+    if (!poly) {
+      poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+      poly.setAttribute("fill", "none");
+      poly.setAttribute("stroke", "#5eb8ff");
+      poly.setAttribute("stroke-width", "1.5");
+      svg.appendChild(poly);
+    }
+    poly.setAttribute("points", coords);
+  }
+
   function applyLoadBadge(st) {
     const el = els.dspLoadBadge;
     if (!el) return;
@@ -1443,6 +1515,8 @@
     fillPorts(st);
     setConnection(st);
     applyLoadBadge(st);
+    applyBypassUi(st);
+    applyEqCurve(st);
     applyAuthoritativeParams(st);
     applyAuthoritativeBlocks(st);
     formatBadge(st.format);
@@ -1891,6 +1965,8 @@
       const col = model.columns[i];
       if (col.slot_name === "out" && outStrip) {
         els.strips.appendChild(buildOutputColumn(col, outStrip));
+      } else if (col.slot_name === "tone" && findNeutralStrip("eq")) {
+        els.strips.appendChild(buildToneColumn(col, findNeutralStrip("eq")));
       } else {
         els.strips.appendChild(buildColumn(col));
       }
@@ -1945,6 +2021,28 @@
    * A parameter the model has also REPLACES its step-4a placeholder toggle, so
    * "Нормализация" is shown once, from the model, in the placeholder's place.
    */
+  function buildToneColumn(col, node) {
+    node.classList.add("strip-model");
+    node.classList.remove("disabled-block");
+    node.dataset.slot = String(col.slot);
+    node.dataset.strip = "tone";
+    stripModelAdditions(node);
+    const need = node.querySelector(".need");
+    if (need) need.remove();
+    const head = node.querySelector(".strip-h");
+    if (head) {
+      const badge = document.createElement("span");
+      badge.className = "cpu-badge ro-badge";
+      badge.textContent = col.read_only ? "только чтение" : "управление";
+      head.appendChild(badge);
+    }
+    node.appendChild(buildParamList(col));
+    const adv = buildAdvancedToggle(col, node);
+    if (adv) node.appendChild(adv);
+    applyAdvancedVisibility(col.slot_name, node);
+    return node;
+  }
+
   function buildOutputColumn(col, node) {
     node.classList.add("strip-model");
     node.classList.toggle("strip-generic", !col.known);
