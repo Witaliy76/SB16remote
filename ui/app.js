@@ -715,35 +715,74 @@
     return t;
   }
 
-  const BYPASS_WARN =
-    "Обход «как было»: вся обработка выключается, включая лимитер. Звук может стать громче.";
+  function bypassWarning(st) {
+    let msg = "Обход «как было»: вся обработка выключается. Звук может стать громче.";
+    const blocks = st.block_live && st.block_live.by_name;
+    const limiter = blocks && blocks.limiter;
+    if (limiter && limiter.effective) {
+      msg += " Лимитер сейчас активен и тоже выключится.";
+    }
+    const params = st.param_live && st.param_live.by_id;
+    const loud = params && params["out.loud_on"];
+    if (loud && Number(loud.value) === 1) {
+      msg += " Тонкомпенсация (loudness) сейчас активна и тоже выключится.";
+    }
+    return msg;
+  }
 
   function applyBypassUi(st) {
     const btn = document.querySelector(".btn.bypass");
     if (!btn) return;
-    const bp = st.bypass;
+    const bp = st.bypass || null;
     const wr = st.bypass_write || {};
-    if (!st.port_open || st.link_status === "offline" || !bp || !bp.available) {
-      btn.disabled = true;
-      btn.className = "btn bypass unknown";
-      btn.textContent = "BYPASS";
-      btn.title = "нужен v1 link и CAPS bit 8 (BYPASS_RW)";
-      return;
-    }
+    const offline = !st.port_open || st.link_status === "offline" || !bp || !bp.available;
     const pending = wr.status === "pending" || wr.pending != null;
-    const on = Number(bp.on) === 1;
-    btn.disabled = pending || !!(st.model && st.model.read_only === true);
-    btn.className = "btn bypass " + (on ? "on" : "off") + (pending ? " pending" : "");
+    const rejected = wr.status === "rejected";
+    const transitioning = !!(bp && Number(bp.transitioning) === 1);
+    let phase = "confirmed";
+    if (offline) phase = "unavailable";
+    else if (pending) phase = "pending";
+    else if (rejected) phase = "rejected";
+    else if (transitioning) phase = "transitioning";
+    const on = !!(bp && Number(bp.on) === 1);
+    btn.dataset.bypassState = phase;
+    btn.disabled = phase === "unavailable" || phase === "pending"
+      || !!(st.model && st.model.read_only === true);
+    btn.className = "btn bypass " + (offline ? "unknown" : (on ? "on" : "off"))
+      + (phase === "pending" ? " pending" : "");
     btn.textContent = on ? "BYPASS" : "DSP";
-    let tip = on ? ("Включён.\n" + BYPASS_WARN) : "Обработка DSP включена";
-    if (Number(bp.transitioning)) tip += "\nИдёт плавный переход";
-    btn.title = tip;
+    if (phase === "unavailable") {
+      btn.title = "нужен v1 link и CAPS bit 8 (BYPASS_RW)";
+    } else if (phase === "rejected") {
+      btn.title = String(wr.error_text || wr.error || "отклонено");
+    } else if (on) {
+      btn.title = "Включён";
+    } else {
+      btn.title = "Обработка DSP включена";
+    }
+    if (phase === "transitioning") btn.title += "\nИдёт плавный переход";
     if (!btn.dataset.bypassBound) {
       btn.dataset.bypassBound = "1";
       btn.addEventListener("click", function () {
         if (btn.disabled) return;
-        if (on && !window.confirm(BYPASS_WARN + "\n\nВыключить обработку?")) return;
-        call("set_bypass", on ? 0 : 1);
+        const cur = lastState || {};
+        const curBp = cur.bypass || {};
+        const onNow = Number(curBp.on) === 1 ? 1 : 0;
+        const next = onNow ? 0 : 1;
+        // The warning is only before enabling. Returning to processed does not ask.
+        if (next === 1 && !window.confirm(bypassWarning(cur))) return;
+        const pendingCall = call("set_bypass", next);
+        if (pendingCall && typeof pendingCall.then === "function") {
+          pendingCall.then(function (res) {
+            if (res && res.ok === false) {
+              btn.dataset.bypassState = "rejected";
+              btn.title = String(res.reason || res.error || "rejected");
+            }
+          }, function (err) {
+            btn.dataset.bypassState = "rejected";
+            btn.title = String((err && err.message) || err || "rejected");
+          });
+        }
       });
     }
   }
@@ -754,9 +793,21 @@
     if (!section) return;
     const plot = section.querySelector(".eq-plot");
     if (!plot) return;
+    const bypassOn = !!(st.bypass && Number(st.bypass.on) === 1);
+    plot.dataset.eqMeaning = bypassOn ? "configured" : "effective";
+    let cap = plot.querySelector("span.eq-caption");
+    if (!cap) {
+      cap = document.createElement("span");
+      cap.className = "eq-caption";
+      plot.appendChild(cap);
+    }
+    cap.textContent = bypassOn
+      ? "кривая настроек, не эффективная"
+      : "эффективная АЧХ";
     const status = st.eq_curve_status || "";
-    plot.classList.toggle("eq-pending", status === "pending" || status === "waiting");
-    plot.classList.toggle("eq-stale", status === "stale");
+    const diag = st.eq_curve_diag || {};
+    plot.classList.toggle("eq-pending", status === "pending" || status === "waiting" || !!diag.outstanding);
+    plot.classList.toggle("eq-stale", status === "stale" || status === "outdated");
     let svg = plot.querySelector("svg.eq-line");
     const curve = st.eq_curve;
     if (!curve || !curve.points || !curve.points.length) {

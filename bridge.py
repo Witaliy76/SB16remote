@@ -42,7 +42,6 @@ from volume_ui import (
 
 METERS_STALE_S = 2.0
 LOAD_STALE_AFTER_S = lp.LOAD_STALE_AFTER_S
-EQ_CURVE_STALE_AFTER_S = 2.0
 NO_REPLY_S = 3.0
 LOG_KEEP = 2000
 _PARAM_ERROR_TEXT = {
@@ -155,6 +154,10 @@ class PultBridge:
         self._blocks_catalog: Optional[dict] = None
         self._block_write: Dict[str, dict] = {}
         self._bypass_write: Dict[str, Any] = {}
+        # EQ curve freshness is the config epoch and the session, not a timer.
+        self._eq_config_epoch = 0
+        self._eq_curve_epoch = 0
+        self._eq_curve_session: Optional[tuple] = None
 
         self._cbs = tr.TransportCallbacks(
             on_connection=self._on_connection,
@@ -726,17 +729,28 @@ class PultBridge:
         st["load"] = load
         st["load_status"] = status
         eq = st.get("eq_curve")
-        eq_at = st.get("eq_curve_at")
-        eq_has_at = isinstance(eq_at, (int, float)) and not isinstance(eq_at, bool)
         eq_diag = st.get("eq_curve_diag") or {}
+        link_now = st.get("link") or {}
+        session_now = (
+            int(link_now.get("session_id") or 0),
+            int(link_now.get("boot_id") or 0),
+        )
         eq_status = "unavailable"
-        if eq is not None and eq_has_at and (now - float(eq_at)) >= EQ_CURVE_STALE_AFTER_S:
+        if eq is not None and self._eq_curve_session is None:
+            self._eq_curve_session = session_now
+        if eq is not None and session_now != self._eq_curve_session:
             eq = None
-            eq_status = "stale"
+            self._state["eq_curve"] = None
+            self._eq_curve_session = None
+            eq_status = "unavailable"
+        elif eq is not None and self._eq_config_epoch != self._eq_curve_epoch:
+            eq_status = "outdated"
         elif eq is not None:
             eq_status = "live"
         elif eq_diag.get("outstanding") or eq_diag.get("pending_final"):
             eq_status = "pending"
+        elif eq_diag.get("exhausted"):
+            eq_status = "unavailable"
         elif eq_diag.get("available"):
             eq_status = "waiting"
         st["eq_curve"] = eq
@@ -908,9 +922,10 @@ class PultBridge:
 
     def set_bypass(self, on: Any) -> dict:
         """Queue §16 BYPASS write (global DSP bypass)."""
-        try:
-            want = 1 if int(on) else 0
-        except (TypeError, ValueError):
+        import bypass_write as bp
+
+        want = bp.strict_on(on)
+        if want is None:
             return {"ok": False, "reason": "bad_arg"}
         with self._lock:
             link = self._state.get("link") or {}
@@ -922,8 +937,6 @@ class PultBridge:
                 return {"ok": False, "reason": "no_model"}
             if bypass is None or not bypass.get("available"):
                 return {"ok": False, "reason": "unavailable"}
-            import bypass_write as bp
-
             reason = bp.rejection(role=role, can_write=can_write)
             if reason:
                 return {"ok": False, "reason": reason}
@@ -932,7 +945,7 @@ class PultBridge:
             session_id = int(link.get("session_id") or 0)
             boot_id = int(link.get("boot_id") or 0)
             rev = int(bypass.get("state_revision") or 0)
-            known = int(bypass.get("on") or 0)
+            known = bp.strict_on(bypass.get("on"))
         transport = self._transport
         if transport is None:
             return {"ok": False, "reason": "offline"}
@@ -1611,6 +1624,8 @@ class PultBridge:
                 entry["error"] = reason or kind or "failed"
                 entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
             self._param_write[str(pid)] = entry
+            if str(pid).startswith("tone.") and kind in ("confirmed", "readback"):
+                self._eq_config_epoch += 1
 
     def _on_blocks(self, info: Optional[dict]) -> None:
         with self._lock:
@@ -1716,6 +1731,13 @@ class PultBridge:
                 return
             values = list(model.values)
             values[index] = float(ev["value"])
+            param_id = ""
+            for param in model.params:
+                if int(param.index) == index:
+                    param_id = str(param.param_id)
+                    break
+            if param_id.startswith("tone.") and float(model.values[index]) != float(ev["value"]):
+                self._eq_config_epoch += 1
             self._model = replace(
                 model,
                 values=tuple(values),
@@ -1868,10 +1890,17 @@ class PultBridge:
             if snap is None:
                 self._state["eq_curve"] = None
                 self._state["eq_curve_at"] = 0.0
+                self._eq_curve_session = None
             else:
                 self._state["eq_curve"] = dict(snap)
                 at = snap.get("at")
                 self._state["eq_curve_at"] = float(self._clock() if at is None else at)
+                link = self._state.get("link") or {}
+                self._eq_curve_session = (
+                    int(link.get("session_id") or 0),
+                    int(link.get("boot_id") or 0),
+                )
+                self._eq_curve_epoch = int(self._eq_config_epoch)
 
     def _on_eq_curve_diag(self, diag: dict) -> None:
         with self._lock:

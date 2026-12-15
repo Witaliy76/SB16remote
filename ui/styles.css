@@ -341,6 +341,14 @@ select, .btn, button {
 }
 .eq-plot.eq-pending { opacity: 0.55; }
 .eq-plot.eq-stale { opacity: 0.35; }
+.eq-plot .eq-caption {
+  position: absolute;
+  left: 4px;
+  bottom: 2px;
+  font-size: 9px;
+  color: var(--muted);
+  pointer-events: none;
+}
 .eq-plot svg.eq-line {
   position: absolute;
   inset: 0;

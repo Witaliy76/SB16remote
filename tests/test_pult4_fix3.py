@@ -236,17 +236,40 @@ class TestInflightLoadParamBlock(unittest.TestCase):
             i, frame = hit
             self.b._served_set().add(i)
             self.b.answer_with_module(frame)
-            hit_eq = self.b._find_unserved({GET_EQ_CURVE})
-            if hit_eq:
-                ie, fe = hit_eq
-                self.b._served_set().add(ie)
-                self.b.answer_with_module(fe)
+
+            def _service_reads() -> None:
+                for types in ({GET_LOAD}, {GET_EQ_CURVE}):
+                    found = self.b._find_unserved(types)
+                    if not found:
+                        continue
+                    idx, req = found
+                    self.b._served_set().add(idx)
+                    self.b.answer_with_module(req)
+                    return
+                for idx, req in enumerate(self.b.frames()):
+                    if idx in self.b._served_set():
+                        continue
+                    if req.type != proto_v1.MSG_BYPASS or req.payload:
+                        continue
+                    if req.flags & codec.FLAG_IS_ACK:
+                        continue
+                    self.b._served_set().add(idx)
+                    self.b.answer_with_module(req)
+                    return
+
+            def _landed() -> bool:
+                _service_reads()
+                return bool(_sets_param(self.b, mid) or _sets_block(self.b, mid))
+
+            self.b.wait(_landed, "a write after LOAD")
             self.b.wait(
-                lambda: _sets_param(self.b, mid) or _sets_block(self.b, mid),
-                "a write after LOAD",
+                lambda: (_service_reads(), _sets_param(self.b, mid))[1],
+                "SET_PARAM still admitted",
             )
-            self.b.wait(lambda: _sets_param(self.b, mid), "SET_PARAM still admitted")
-            self.b.wait(lambda: _sets_block(self.b, mid), "SET_BLOCK still admitted")
+            self.b.wait(
+                lambda: (_service_reads(), _sets_block(self.b, mid))[1],
+                "SET_BLOCK still admitted",
+            )
         finally:
             self.b.t._max_inflight = original
 

@@ -55,6 +55,22 @@ def eq_curve_to_dict(frame: proto_v1.EqCurve) -> dict:
     }
 
 
+# One request plus two retries, then the curve is unavailable until a new reason.
+EQ_MAX_ATTEMPTS = 3
+
+
+def curve_bounds_ok(frame: proto_v1.EqCurve, requested: int) -> bool:
+    """Freq and count must be a real sweep. Zero points is a separate empty curve."""
+    if int(frame.f_min_hz) <= 0 or int(frame.f_max_hz) <= int(frame.f_min_hz):
+        return False
+    count = len(frame.points)
+    if count > proto_v1.EQ_POINTS_MAX:
+        return False
+    if requested > 0 and count > int(requested):
+        return False
+    return True
+
+
 @dataclass
 class EqCurveDiagnostics:
     available: bool = False
@@ -64,6 +80,7 @@ class EqCurveDiagnostics:
     requests_timeout: int = 0
     outstanding: bool = False
     pending_final: bool = False
+    exhausted: bool = False
 
     def as_dict(self) -> dict:
         return {
@@ -74,6 +91,7 @@ class EqCurveDiagnostics:
             "requests_timeout": int(self.requests_timeout),
             "outstanding": bool(self.outstanding),
             "pending_final": bool(self.pending_final),
+            "exhausted": bool(self.exhausted),
         }
 
 
@@ -102,10 +120,13 @@ class EqCurveFetcher:
         self._pending_final = False
         self._slot = -1
         self._n_points = EQ_POINTS_DEFAULT
+        self._attempts = 0
+        self._exhausted = False
         self._last_diag_key: Optional[tuple] = None
 
     def configure(self, *, slot: int, n_points: int = EQ_POINTS_DEFAULT) -> None:
-        if slot < 0:
+        # Slot 0 is a real chain position. Only a missing slot is negative.
+        if isinstance(slot, bool) or not isinstance(slot, int) or int(slot) < 0:
             return
         n = int(n_points)
         if not 1 <= n <= proto_v1.EQ_POINTS_MAX:
@@ -116,10 +137,12 @@ class EqCurveFetcher:
             self.mark_dirty()
 
     def mark_dirty(self) -> None:
+        self._exhausted = False
         if self._outstanding:
             self._pending_final = True
         else:
             self._dirty = True
+            self._attempts = 0
 
     def reset(self, *, clear_counters: bool = True) -> None:
         self._outstanding = False
@@ -129,6 +152,8 @@ class EqCurveFetcher:
         self._dirty = False
         self._pending_final = False
         self._slot = -1
+        self._attempts = 0
+        self._exhausted = False
         if self._snapshot_live:
             self._snapshot_live = False
             self._on_snapshot(None)
@@ -138,6 +163,7 @@ class EqCurveFetcher:
         else:
             self._diag.outstanding = False
             self._diag.pending_final = False
+            self._diag.exhausted = False
         self._emit_diag(available=False, gate_reason=self._diag.gate_reason)
 
     def tick(
@@ -149,7 +175,7 @@ class EqCurveFetcher:
         slot: int = -1,
         n_points: int = EQ_POINTS_DEFAULT,
     ) -> None:
-        if slot >= 0:
+        if isinstance(slot, int) and not isinstance(slot, bool) and slot >= 0:
             self.configure(slot=slot, n_points=n_points)
         if not gate_ok:
             if self._outstanding:
@@ -158,11 +184,22 @@ class EqCurveFetcher:
                 self._invalidate_snapshot()
             self._dirty = False
             self._pending_final = False
+            self._attempts = 0
+            self._exhausted = False
             self._gate_ok = False
             self._emit_diag(available=False, gate_reason=gate_reason)
             return
 
+        rising = not self._gate_ok
         self._gate_ok = True
+        if rising:
+            self._exhausted = False
+            self._attempts = 0
+            if not self._outstanding:
+                self._dirty = True
+        if self._exhausted:
+            self._emit_diag(available=False, gate_reason=self._diag.gate_reason or gate_reason)
+            return
         self._emit_diag(available=True, gate_reason="")
 
         if self._outstanding:
@@ -171,8 +208,15 @@ class EqCurveFetcher:
             self._outstanding = False
             self._diag.requests_timeout += 1
             self._next_at = now + EQ_MIN_INTERVAL_S
+            if self._attempts >= EQ_MAX_ATTEMPTS:
+                self._dirty = False
+                self._pending_final = False
+                self._exhausted = True
+                self._emit_diag(available=False, gate_reason="нет ответа EQ_CURVE")
+                return
             self._dirty = True
             self._emit_diag(available=True, gate_reason="")
+            return
 
         if not self._dirty and not self._pending_final:
             return
@@ -187,6 +231,7 @@ class EqCurveFetcher:
         self._outstanding = True
         self._outstanding_since = now
         self._dirty = False
+        self._attempts += 1
         self._diag.requests_sent += 1
         self._next_at = now + EQ_MIN_INTERVAL_S
         self._emit_diag(available=True, gate_reason="")
@@ -206,28 +251,36 @@ class EqCurveFetcher:
             self._gate_ok = True
             if gate_reason:
                 self._diag.gate_reason = gate_reason
-        if not self._gate_ok:
+        if not self._gate_ok or not self._outstanding:
+            return False
+        if self._slot < 0:
             return False
         try:
             frame = proto_v1.decode_eq_curve(payload)
         except proto_v1.ProtoDecodeError:
-            if self._outstanding:
-                self._outstanding = False
-                self._emit_diag(available=self._diag.available, gate_reason=self._diag.gate_reason)
-                return True
+            return False
+        if int(frame.slot) != int(self._slot):
             return False
         if expected_slot >= 0 and int(frame.slot) != int(expected_slot):
             return False
-        if count := len(frame.points):
-            if count > proto_v1.EQ_POINTS_MAX:
-                return False
-        elif not frame.points:
-            # §22 allows fewer points; zero-point curve is still a valid empty graph.
-            pass
-        was_outstanding = self._outstanding
-        if was_outstanding:
-            self._outstanding = False
-            self._diag.requests_ok += 1
+        if not curve_bounds_ok(frame, self._n_points):
+            return False
+        self._outstanding = False
+        self._diag.requests_ok += 1
+        self._attempts = 0
+        self._exhausted = False
+        if not frame.points:
+            # A zero-point reply is "no curve", not an empty graph to draw.
+            if self._snapshot_live:
+                self._invalidate_snapshot()
+            else:
+                self._on_snapshot(None)
+            if self._pending_final:
+                self._pending_final = False
+                self._dirty = True
+                self._next_at = now + EQ_MIN_INTERVAL_S
+            self._emit_diag(available=True, gate_reason="")
+            return True
         snap = eq_curve_to_dict(frame)
         snap["at"] = float(now)
         self._snapshot_live = True
@@ -236,8 +289,8 @@ class EqCurveFetcher:
             self._pending_final = False
             self._dirty = True
             self._next_at = now + EQ_MIN_INTERVAL_S
-        self._emit_diag(available=self._diag.available, gate_reason=self._diag.gate_reason)
-        return was_outstanding or self._snapshot_live
+        self._emit_diag(available=True, gate_reason="")
+        return True
 
     def _invalidate_snapshot(self) -> None:
         if not self._snapshot_live:
@@ -257,6 +310,7 @@ class EqCurveFetcher:
         self._diag.gate_reason = str(gate_reason)
         self._diag.outstanding = bool(self._outstanding)
         self._diag.pending_final = bool(self._pending_final)
+        self._diag.exhausted = bool(self._exhausted)
         key = tuple(self._diag.as_dict().items())
         if key == self._last_diag_key:
             return

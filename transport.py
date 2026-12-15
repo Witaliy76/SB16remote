@@ -322,8 +322,12 @@ class PultTransport:
         self._bypass_tx: Optional[tuple] = None
         self._bypass_read_wanted = False
         self._bypass_read_seq: Optional[int] = None
+        self._bypass_read_payload: bytes = b""
         self._bypass_read_at = 0.0
         self._bypass_read_tries = 0
+        # False until a fresh BYPASS_STATE. STATE and BLOCK_DESC do not set it.
+        self._bypass_state_valid = False
+        self._bypass_rev: Optional[int] = None
 
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
@@ -400,7 +404,8 @@ class PultTransport:
 
     def queue_set_bypass(self, intent: dict) -> None:
         with self._lock:
-            self._bypass_queue.append(dict(intent))
+            # One ingress slot: a newer click replaces the previous, it does not pile up.
+            self._bypass_queue = [dict(intent)]
 
     def drop_bypass_writes(self) -> None:
         with self._lock:
@@ -409,6 +414,7 @@ class PultTransport:
         self._bypass_tx = None
         self._bypass_read_wanted = False
         self._bypass_read_seq = None
+        self._bypass_read_payload = b""
 
     def drop_block_writes(self) -> None:
         with self._lock:
@@ -547,6 +553,8 @@ class PultTransport:
         self._publish_eq_diag(self._eq_curve.diagnostics())
 
     def _send_get_eq_curve(self, slot: int, n_points: int) -> Optional[int]:
+        if self._outstanding_requests() >= self._max_inflight():
+            return None
         try:
             payload = proto_v1.encode_get_eq_curve(int(slot), int(n_points))
         except ValueError:
@@ -573,19 +581,26 @@ class PultTransport:
         return True, ""
 
     def _eq_slot_from_catalog(self) -> Optional[int]:
+        """The EQ block is the descriptor type ``dfe.eq``, including slot 0."""
         cat = self._block_catalog
         if cat is None:
             return None
         for rec in cat.records:
-            if str(rec.type_id) == "dfe.eq" or str(rec.name) == "tone":
+            if str(rec.type_id) == "dfe.eq":
                 return int(rec.slot)
         return None
+
+    def _eq_request_slot(self) -> int:
+        slot = PultTransport._eq_slot_from_catalog(self)
+        if slot is None:
+            return -1
+        return int(slot)
 
     def _tick_eq_curve(self, now: float) -> None:
         if getattr(self._cb, "on_eq_curve", None) is None:
             return
         gate_ok, reason = self._eq_curve_gate()
-        slot = self._eq_slot_from_catalog() or -1
+        slot = self._eq_request_slot()
         self._eq_curve.tick(
             now, gate_ok=gate_ok, gate_reason=reason, slot=slot,
         )
@@ -684,6 +699,10 @@ class PultTransport:
         if self._load_poller.outstanding:
             count += 1
         if self._eq_curve.outstanding:
+            count += 1
+        if self._bypass.has_inflight:
+            count += 1
+        if self._bypass_read_seq is not None:
             count += 1
         return count
 
@@ -1506,11 +1525,21 @@ class PultTransport:
             return "unauthorized"
         if not self._bypass_advertised():
             return "unsupported"
+        if not self._bypass_state_valid:
+            return "unavailable"
         if not self._bypass.has_inflight and self._outstanding_requests() >= self._max_inflight():
             return "defer"
         live = self._live_model()
         if live is None:
             return "defer"
+        link = self._link
+        if link is not None:
+            if int(intent.get("session_id") or 0) != int(link.session_id):
+                return "stale_session"
+            if int(intent.get("boot_id") or 0) != int(link.device.boot_id):
+                return "stale_boot"
+        if int(intent.get("epoch") or 0) != int(live.epoch):
+            return "stale_epoch"
         if int(intent.get("layout_fp") or 0) != int(live.layout_fp):
             return "stale_layout"
         if bypass_write.intent_on(intent) is None:
@@ -1546,6 +1575,11 @@ class PultTransport:
         stored = self._bypass_tx
         if stored is None:
             return "not_sent"
+        inflight = self._bypass.inflight_intent()
+        if inflight is not None:
+            gate = self._admit_bypass(inflight)
+            if gate:
+                return gate
         seq, payload = stored
         sent = self._send_frame(
             proto_v1.MSG_BYPASS, payload, codec.FLAG_WANT_ACK, seq=int(seq),
@@ -1574,19 +1608,30 @@ class PultTransport:
     def _tick_bypass_readback(self, now: float) -> None:
         if not self._bypass_read_wanted:
             return
-        if not self._bypass.holding_readback and not self._bypass_read_wanted:
-            return
         if self._bypass_read_seq is not None and (now - self._bypass_read_at) < bypass_write.ACK_TIMEOUT_S:
             return
         if self._bypass_read_tries >= 3:
             self._abort_bypass_readback("unconfirmed")
             return
-        seq = self._send_frame(
-            proto_v1.MSG_BYPASS, proto_v1.encode_bypass_read(), codec.FLAG_WANT_ACK,
-        )
-        if seq is None:
-            return
-        self._bypass_read_seq = int(seq) & 0xFF
+        payload = self._bypass_read_payload or proto_v1.encode_bypass_read()
+        if self._bypass_read_seq is None:
+            if self._outstanding_requests() >= self._max_inflight():
+                return
+            seq = self._send_frame(
+                proto_v1.MSG_BYPASS, payload, codec.FLAG_WANT_ACK,
+            )
+            if seq is None:
+                return
+            self._bypass_read_seq = int(seq) & 0xFF
+            self._bypass_read_payload = payload
+        else:
+            # Same seq: a retry is not a second transaction.
+            sent = self._send_frame(
+                proto_v1.MSG_BYPASS, payload, codec.FLAG_WANT_ACK,
+                seq=int(self._bypass_read_seq),
+            )
+            if sent is None:
+                return
         self._bypass_read_at = float(now)
         self._bypass_read_tries += 1
 
@@ -1597,7 +1642,12 @@ class PultTransport:
             self._bypass_queue.clear()
         self._bypass_read_wanted = False
         self._bypass_read_seq = None
-        self._arm_write_recovery(self._clock())
+        self._bypass_read_payload = b""
+        # The last BYPASS_STATE is no longer trustworthy. DSP_STATE / BLOCK_DESC
+        # do not restore write readiness; only a newer BYPASS_STATE does.
+        self._bypass_state_valid = False
+        self._bypass_rev = None
+        self._safe_cb("on_bypass", {"available": False, "invalidated": True})
 
     def _reject_queued_bypass(self, reason: str) -> None:
         with self._lock:
@@ -1619,21 +1669,23 @@ class PultTransport:
         return intent
 
     def _tick_bypass(self, now: float) -> None:
-        self._tick_bypass_readback(now)
         if not self._connected or not self._link_ready:
-            if self._bypass_queue or self._bypass.pending:
+            if self._bypass_queue or self._bypass.pending or self._bypass_read_wanted:
                 self.drop_bypass_writes()
             return
         if self._write_recovery_failed:
-            if self._bypass_queue or self._bypass.pending:
+            if self._bypass_queue or self._bypass.pending or self._bypass_read_wanted:
                 self._reject_queued_bypass(self._write_recovery_error or "recovery_failed")
             return
         if self._write_recovery and not self._write_recovery_ready():
             return
+        if self._preset_job is not None:
+            return
         if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
-            if self._bypass_queue or self._bypass.pending:
+            if self._bypass_queue or self._bypass.pending or self._bypass_read_wanted:
                 self._reject_queued_bypass("unauthorized")
             return
+        self._tick_bypass_readback(now)
         context = self._bypass_context()
         if context is None:
             if self._bypass_queue or self._bypass.pending:
@@ -1767,6 +1819,8 @@ class PultTransport:
         self._reset_load_poll()
         self._reset_eq_curve()
         self.drop_bypass_writes()
+        self._bypass_state_valid = False
+        self._bypass_rev = None
 
     def _set_model_ready(self) -> None:
         """The model read is resolved (done, or known to be v0): traffic may start.
@@ -1914,6 +1968,8 @@ class PultTransport:
         self._device_read_deadline = 0.0
         self._device_read_attempts = 0
         self._bypass_unavailable_sent = False
+        self._bypass_state_valid = False
+        self._bypass_rev = None
 
     def _schedule_device_state_reads(self) -> None:
         if self._device_state_armed or not self._link_ready:
@@ -1940,7 +1996,42 @@ class PultTransport:
         self._bypass_unavailable_sent = True
         self._safe_cb("on_bypass", {"available": False})
 
-    def _bypass_state_dict(self, st: proto_v1.BypassState) -> dict:
+    def _bypass_origin_is_local(self, origin: int) -> bool:
+        """A pushed state is our write only when its origin is this channel.
+
+        Origin 0 is console, memory or automation (§2.1): authoritative for the
+        button, not proof that the write we sent is what landed.
+        """
+        origin = int(origin)
+        if origin == 0:
+            return False
+        ids = set()
+        link = self._link
+        if link is not None:
+            ids.add(int(link.session_id))
+            info = getattr(link, "info", None)
+            if info is not None:
+                ids.add(int(getattr(info, "session_id", 0) or 0))
+        ids.discard(0)
+        if not ids:
+            return True
+        return origin in ids
+
+    def _take_bypass_state(self, payload: bytes) -> Optional[dict]:
+        try:
+            st = proto_v1.decode_bypass_state(payload)
+        except proto_v1.ProtoDecodeError:
+            return None
+        if st.on not in (0, 1) or st.transitioning not in (0, 1):
+            return None
+        if (
+            self._bypass_state_valid
+            and self._bypass_rev is not None
+            and int(st.state_revision) < int(self._bypass_rev)
+        ):
+            return None
+        self._bypass_state_valid = True
+        self._bypass_rev = int(st.state_revision)
         self._bypass_unavailable_sent = True
         return {
             "available": True,
@@ -1951,27 +2042,27 @@ class PultTransport:
         }
 
     def _emit_bypass_state(self, payload: bytes) -> None:
-        try:
-            st = proto_v1.decode_bypass_state(payload)
-        except proto_v1.ProtoDecodeError:
+        info = self._take_bypass_state(payload)
+        if info is None:
             return
-        self._safe_cb("on_bypass", self._bypass_state_dict(st))
+        self._safe_cb("on_bypass", info)
 
     def _dispatch_bypass_state(self, payload: bytes) -> None:
-        try:
-            st = proto_v1.decode_bypass_state(payload)
-        except proto_v1.ProtoDecodeError:
+        info = self._take_bypass_state(payload)
+        if info is None:
             return
-        self._safe_cb("on_bypass", self._bypass_state_dict(st))
+        self._safe_cb("on_bypass", info)
         now = self._clock()
         if self._bypass_read_wanted:
             self._bypass_read_wanted = False
             self._bypass_read_seq = None
-            self._bypass.note_readback(int(st.on), int(st.transitioning), now)
+            self._bypass_read_payload = b""
+            self._bypass.note_readback(int(info["on"]), int(info["transitioning"]), now)
         else:
             self._bypass.note_bypass_state(
-                int(st.on), int(st.transitioning), now,
-                state_revision=int(st.state_revision),
+                int(info["on"]), int(info["transitioning"]), now,
+                state_revision=int(info["state_revision"]),
+                local=self._bypass_origin_is_local(int(info["origin_session_id"])),
             )
 
     def _finish_device_read(self, *, failed: bool = False) -> None:
@@ -2793,7 +2884,7 @@ class PultTransport:
                 self._safe_cb("on_log", lg)
         elif f.type == proto_v1.MSG_EQ_CURVE:
             gate_ok, reason = self._eq_curve_gate()
-            slot = self._eq_slot_from_catalog() or -1
+            slot = self._eq_request_slot()
             self._eq_curve.on_eq_curve(
                 f.payload,
                 self._clock(),

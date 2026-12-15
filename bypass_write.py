@@ -42,13 +42,19 @@ def rejection(*, role: int, can_write: bool) -> Optional[str]:
     return None
 
 
+def strict_on(value: object) -> Optional[int]:
+    """0 or 1 only. Booleans and any other number are not a bypass bit."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if value not in (0, 1):
+        return None
+    return int(value)
+
+
 def intent_on(intent: dict) -> Optional[int]:
     if "on" not in intent:
         return None
-    on = intent["on"]
-    if on in (0, 1) and not isinstance(on, bool):
-        return int(on)
-    return None
+    return strict_on(intent["on"])
 
 
 def _status(**fields) -> dict:
@@ -80,6 +86,8 @@ class BypassCoalescer:
         self._inflight: Optional[dict] = None
         self._awaiting: Optional[dict] = None
         self._hold = False
+        self._hold_on: Optional[int] = None
+        self._settling: Optional[dict] = None
         self._busy = 0
         self._last_send: Optional[float] = None
 
@@ -88,6 +96,8 @@ class BypassCoalescer:
         self._inflight = None
         self._awaiting = None
         self._hold = False
+        self._hold_on = None
+        self._settling = None
         self._busy = 0
         self._last_send = None
 
@@ -127,6 +137,11 @@ class BypassCoalescer:
     def holding_readback(self) -> bool:
         return self._hold
 
+    def inflight_intent(self) -> Optional[dict]:
+        if self._inflight is None:
+            return None
+        return dict(self._inflight)
+
     def note_ack(self, seq: int, result: int, now: float) -> bool:
         inf = self._inflight
         if inf is None or int(inf["seq"]) != (int(seq) & 0xFF):
@@ -134,14 +149,12 @@ class BypassCoalescer:
         self._inflight = None
         code = int(result)
         if code == int(proto_v1.AckResult.OK):
+            # ACK is not BYPASS_STATE. Same-value included: wait for the state
+            # or a bounded readback. Never invent transitioning=0.
             self._busy = 0
-            known = inf.get("known")
-            if known is not None and int(known) == int(inf["on"]):
-                self._confirm(inf, int(inf["on"]), 0, "unchanged")
-            else:
-                waiting = dict(inf)
-                waiting["until"] = float(now) + BYPASS_CONFIRM_S
-                self._awaiting = waiting
+            waiting = dict(inf)
+            waiting["until"] = float(now) + BYPASS_CONFIRM_S
+            self._awaiting = waiting
             return True
         if code == int(proto_v1.AckResult.BUSY):
             self._on_busy(inf)
@@ -153,28 +166,57 @@ class BypassCoalescer:
         return True
 
     def note_bypass_state(
-        self, on: int, transitioning: int, now: float, *, state_revision: int = 0,
+        self, on: int, transitioning: int, now: float, *,
+        state_revision: int = 0, local: bool = True,
     ) -> bool:
-        del state_revision
+        del state_revision, now
+        got = strict_on(on)
+        trans = strict_on(transitioning)
+        if got is None or trans is None or not local:
+            return False
         waiting = self._awaiting
-        if waiting is None:
-            return False
-        want = int(waiting["on"])
-        got = 1 if int(on) else 0
-        if got != want:
-            return False
-        self._awaiting = None
-        self._confirm(waiting, got, int(transitioning), "confirmed")
-        return True
+        if waiting is not None and got == int(waiting["on"]):
+            self._awaiting = None
+            if trans == 1:
+                self._settling = dict(waiting)
+                self._on_status(_status(
+                    ok=True, kind="transitioning", status="transitioning",
+                    on=got, pending=got, transitioning=1, reason="", result=None,
+                ))
+                return True
+            self._settling = None
+            self._confirm(waiting, got, 0, "confirmed")
+            return True
+        settling = self._settling
+        if settling is not None and got == int(settling["on"]) and trans == 0:
+            self._settling = None
+            self._confirm(settling, got, 0, "confirmed")
+            return True
+        return False
 
     def note_readback(self, on: int, transitioning: int, now: float) -> None:
         del now
         if not self._hold:
             return
+        got = strict_on(on)
+        trans = strict_on(transitioning)
         self._hold = False
+        want = self._hold_on
+        self._hold_on = None
+        if got is None or trans is None or want is None or got != int(want):
+            self.fail_readback("unconfirmed")
+            return
+        if trans == 1:
+            self._settling = {"on": got}
+            self._on_status(_status(
+                ok=True, kind="transitioning", status="transitioning",
+                on=got, pending=got, transitioning=1, reason="", result=None,
+            ))
+            return
+        self._settling = None
         self._on_status(_status(
-            ok=True, kind="confirmed", status="readback", on=int(on),
-            transitioning=int(transitioning), pending=None, result=None,
+            ok=True, kind="confirmed", status="readback", on=got,
+            transitioning=0, pending=None, result=None,
         ))
 
     def fail_readback(self, reason: str) -> None:
@@ -187,6 +229,8 @@ class BypassCoalescer:
         self._desired = None
         self._inflight = None
         self._awaiting = None
+        self._settling = None
+        self._hold_on = None
         self._busy = 0
         self._last_send = None
 
@@ -200,6 +244,11 @@ class BypassCoalescer:
             return
         if self._hold:
             return
+        if self._settling is not None:
+            # A confirmed crossfade is not retried. A new target may still be sent.
+            if self._desired is None or int(self._desired["on"]) == int(self._settling["on"]):
+                return
+            self._settling = None
         if self._awaiting is not None:
             if float(now) >= float(self._awaiting["until"]):
                 waiting = self._awaiting
@@ -265,7 +314,11 @@ class BypassCoalescer:
         ))
 
     def _tick_inflight(self, inf: dict, now: float) -> None:
-        started = float(inf.get("sent_at") or now)
+        # 0 is a real send time. ``or now`` would postpone the timeout forever.
+        if "sent_at" not in inf or inf.get("sent_at") is None:
+            started = float(now)
+        else:
+            started = float(inf["sent_at"])
         tries = int(inf.get("tries") or 0)
         if now - started < ACK_TIMEOUT_S:
             return
@@ -273,6 +326,14 @@ class BypassCoalescer:
             self._begin_readback(inf)
             return
         reason = self._retransmit()
+        if reason == "defer":
+            return
+        if reason in (
+            "unauthorized", "unsupported", "offline",
+            "stale_session", "stale_boot", "stale_layout", "stale_epoch",
+        ):
+            self._fail_one(inf, reason, None)
+            return
         if reason:
             self._begin_readback(inf)
             return
@@ -281,7 +342,9 @@ class BypassCoalescer:
 
     def _begin_readback(self, inf: dict) -> None:
         self._inflight = None
+        self._awaiting = None
         self._hold = True
+        self._hold_on = strict_on(inf.get("on"))
         self._on_status(_status(
             ok=True, kind="readback", status="readback",
             on=int(inf["on"]), pending=int(inf["on"]),

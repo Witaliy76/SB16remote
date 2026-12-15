@@ -318,6 +318,10 @@ class FakeModule:
     def reboot(self) -> None:
         """Drop subscription and emit EVENT BOOTED (host must resubscribe)."""
         with self._lock:
+            # A reboot returns the DSP to processed. The flag is cleared even
+            # when the cable is already out and no BOOTED frame can be sent.
+            self._bypass_on = 0
+            self._bypass_transitioning = 0
             if self._unplugged:
                 return
             self._streams = 0
@@ -1130,27 +1134,42 @@ class FakeModule:
         self._queue_ack(f.seq, codec.ACK_OK)
 
     def _handle_bypass(self, f: codec.Frame) -> None:
-        """§16: read bypass; emulate write with ACK + BYPASS_STATE."""
+        """§16: read bypass; a write is ACK plus BYPASS_STATE, not ACK alone."""
+        def fail(result: int) -> None:
+            if f.flags & codec.FLAG_WANT_ACK:
+                self._queue_ack(f.seq, result)
+
         if not f.payload:
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_OK)
             self._queue_bypass_state()
             return
-        if len(f.payload) < 1:
-            if f.flags & codec.FLAG_WANT_ACK:
-                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
-            return
         on = f.payload[0]
         if on not in (0, 1):
-            if f.flags & codec.FLAG_WANT_ACK:
-                self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            fail(codec.ACK_BAD_ARG)
             return
-        if f.flags & codec.FLAG_WANT_ACK:
-            self._queue_ack(f.seq, codec.ACK_OK)
+        try:
+            expected = _expected_revision(f.payload[1:])
+        except ValueError:
+            fail(codec.ACK_BAD_ARG)
+            return
+        if self._granted_role < proto_v1.ROLE_CONTROLLER:
+            fail(int(proto_v1.AckResult.UNAUTHORIZED))
+            return
+        if expected is not None and int(expected) != int(self._revision):
+            fail(int(proto_v1.AckResult.CONFLICT))
+            return
+        if int(on) == int(self._bypass_on) and int(self._bypass_transitioning) == 0:
+            # Same value is not a crossfade and does not bump the revision.
+            fail(codec.ACK_OK)
+            self._queue_bypass_state()
+            return
+        fail(codec.ACK_OK)
         self._bypass_on = int(on)
         self._bypass_transitioning = 1
         self._queue_bypass_state()
         self._bypass_transitioning = 0
+        self._revision = (self._revision + 1) & 0xFFFFFFFF
         self._queue_bypass_state()
 
     def _handle_get_eq_curve(self, f: codec.Frame) -> None:
@@ -1173,9 +1192,22 @@ class FakeModule:
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
             return
-        # Flat 0 dB demo curve; may return fewer points than requested (§22).
+        # Two fixtures from the EQ gains: a flat line, or a tilt around the
+        # largest shelf/band. Fewer points than requested are allowed (§22).
         n = min(int(n_req), 3)
-        pts = tuple(0 for _ in range(n))
+        peak = 0
+        for param, value in zip(self._params, self._values):
+            pid = str(param.param_id)
+            if not (pid.startswith("tone.") and pid.endswith("_gain")):
+                continue
+            cdeg = int(round(float(value) * 100.0))
+            if abs(cdeg) > abs(peak):
+                peak = cdeg
+        if peak == 0:
+            pts = tuple(0 for _ in range(n))
+        else:
+            shape = (peak, 0, -peak)
+            pts = tuple(shape[i] for i in range(n))
         payload = proto_v1.encode_eq_curve(tone_slot, 20, 20000, pts)
         self._queue_frame(proto_v1.MSG_EQ_CURVE, payload)
 
