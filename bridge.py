@@ -17,6 +17,7 @@ import labels
 import meters as meters_registry
 import presets as device_presets
 import proto_v1
+import load_poll as lp
 import transport as tr
 import ui_model
 from demo_module import FakeModule, DemoConsoleReader, make_demo_transport_hooks
@@ -37,6 +38,7 @@ from volume_ui import (
 )
 
 METERS_STALE_S = 2.0
+LOAD_STALE_AFTER_S = lp.LOAD_STALE_AFTER_S
 NO_REPLY_S = 3.0
 LOG_KEEP = 2000
 # Source tag for engineering-console lines (read-only UART, step 4b).
@@ -649,6 +651,11 @@ class PultBridge:
         if meters is not None and meters_at > 0 and (now - meters_at) >= METERS_STALE_S:
             meters = None
         st["meters"] = meters
+        load = st.get("load")
+        load_at = float(st.get("load_at") or 0.0)
+        if load is not None and load_at > 0 and (now - load_at) >= LOAD_STALE_AFTER_S:
+            load = None
+        st["load"] = load
         st["link_status"] = link
         # Keep legacy "connected" aligned with online for older UI bits/tests.
         st["connected"] = link == "online"

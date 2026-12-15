@@ -13,18 +13,21 @@ import proto_v1
 
 LOAD_POLL_INTERVAL_S = 0.5  # 2 Hz
 LOAD_RESPONSE_TIMEOUT_S = 1.0
+LOAD_STALE_AFTER_S = 2.0
 
 
 def load_frame_to_dict(frame: proto_v1.LoadFrame) -> dict:
     """JSON-safe LOAD snapshot for the bridge."""
+    measured = int(frame.window_ms) != 0
     out = {
         "flags": int(frame.flags),
         "mean_cdeg": int(frame.mean_cdeg),
         "peak_cdeg": int(frame.peak_cdeg),
-        "mean_pct": int(frame.mean_cdeg) / 100.0,
-        "peak_pct": int(frame.peak_cdeg) / 100.0,
+        "mean_pct": (int(frame.mean_cdeg) / 100.0) if measured else None,
+        "peak_pct": (int(frame.peak_cdeg) / 100.0) if measured else None,
         "overload_count": int(frame.overload_count),
         "window_ms": int(frame.window_ms),
+        "measured": measured,
         "has_slots": bool(frame.has_slots),
     }
     if frame.has_slots:
@@ -68,7 +71,7 @@ class LoadPoller:
     def __init__(
         self,
         send_get_load: Callable[[], Optional[int]],
-        on_snapshot: Callable[[dict], None],
+        on_snapshot: Callable[[Optional[dict]], None],
         on_diagnostics: Callable[[LoadDiagnostics], None],
     ) -> None:
         self._send = send_get_load
@@ -78,13 +81,21 @@ class LoadPoller:
         self._outstanding = False
         self._outstanding_since = 0.0
         self._next_poll_at = 0.0
+        self._gate_ok = False
+        self._snapshot_live = False
+        self._last_diag_key: Optional[tuple] = None
 
     def reset(self, *, clear_counters: bool = True) -> None:
         self._outstanding = False
         self._outstanding_since = 0.0
         self._next_poll_at = 0.0
+        self._gate_ok = False
+        if self._snapshot_live:
+            self._snapshot_live = False
+            self._on_snapshot(None)
         if clear_counters:
             self._diag = LoadDiagnostics()
+            self._last_diag_key = None
         else:
             self._diag.outstanding = False
         self._emit_diag(available=False, gate_reason=self._diag.gate_reason)
@@ -93,9 +104,13 @@ class LoadPoller:
         if not gate_ok:
             if self._outstanding:
                 self._outstanding = False
+            if self._gate_ok or self._snapshot_live:
+                self._invalidate_snapshot()
+            self._gate_ok = False
             self._emit_diag(available=False, gate_reason=gate_reason)
             return
 
+        self._gate_ok = True
         self._emit_diag(available=True, gate_reason="")
 
         if self._outstanding:
@@ -120,7 +135,7 @@ class LoadPoller:
 
     def on_load(self, payload: bytes, now: float) -> bool:
         """Return True if the frame was treated as a poll response."""
-        if not self._outstanding:
+        if not self._gate_ok or not self._outstanding:
             return False
         try:
             frame = proto_v1.decode_load(payload)
@@ -132,9 +147,16 @@ class LoadPoller:
         self._diag.polls_ok += 1
         snap = load_frame_to_dict(frame)
         snap["at"] = float(now)
+        self._snapshot_live = True
         self._on_snapshot(snap)
         self._emit_diag(available=self._diag.available, gate_reason=self._diag.gate_reason)
         return True
+
+    def _invalidate_snapshot(self) -> None:
+        if not self._snapshot_live:
+            return
+        self._snapshot_live = False
+        self._on_snapshot(None)
 
     @property
     def outstanding(self) -> bool:
@@ -147,4 +169,8 @@ class LoadPoller:
         self._diag.available = bool(available)
         self._diag.gate_reason = str(gate_reason)
         self._diag.outstanding = bool(self._outstanding)
+        key = tuple(self._diag.as_dict().items())
+        if key == self._last_diag_key:
+            return
+        self._last_diag_key = key
         self._on_diagnostics(self._diag)

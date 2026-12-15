@@ -393,7 +393,11 @@ class PultTransport:
             proto_v1.MSG_GET_LOAD, proto_v1.encode_get_load(), 0,
         )
 
-    def _publish_load_snapshot(self, snap: dict) -> None:
+    def _publish_load_snapshot(self, snap: Optional[dict]) -> None:
+        if snap is None:
+            self._load_snapshot = None
+            self._safe_cb("on_load", None)
+            return
         self._load_snapshot = dict(snap)
         self._safe_cb("on_load", self._load_snapshot)
 

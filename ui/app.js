@@ -712,7 +712,9 @@
     if (!el) return;
     const load = st.load;
     const diag = st.load_diag || {};
-    if (load && load.mean_cdeg != null) {
+    const measured =
+      load && load.measured !== false && Number(load.window_ms) > 0;
+    if (load && measured && load.mean_cdeg != null) {
       const mean = Number(load.mean_pct != null ? load.mean_pct : load.mean_cdeg / 100);
       const peak = Number(load.peak_pct != null ? load.peak_pct : load.peak_cdeg / 100);
       el.textContent = "DSP " + mean.toFixed(1) + "% / " + peak.toFixed(1) + "%";
@@ -720,6 +722,14 @@
       el.title =
         "DSP LOAD: средн " + load.mean_cdeg + " cdeg, пик " + load.peak_cdeg
         + " cdeg, окно " + load.window_ms + " мс, перегрузок "
+        + (load.overload_count != null ? load.overload_count : "—");
+      return;
+    }
+    if (load && !measured) {
+      el.textContent = "DSP —";
+      el.classList.remove("hot");
+      el.title =
+        "DSP LOAD: окно ещё не завершено; перегрузок "
         + (load.overload_count != null ? load.overload_count : "—");
       return;
     }
