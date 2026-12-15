@@ -67,6 +67,9 @@ _PARAM_ERROR_TEXT = {
     "unsupported": "не поддерживается",
     "protected": "нельзя отключить",
     "no_blocks": "нет каталога блоков",
+    "block_desc_unavailable": "нет каталога блоков",
+    "state_unavailable": "нет состояния модуля",
+    "recovery_failed": "запись заблокирована",
 }
 # Source tag for engineering-console lines (read-only UART, step 4b).
 CONSOLE_SRC = "UART"

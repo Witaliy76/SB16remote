@@ -294,6 +294,10 @@ class PultTransport:
         self._write_recovery = False
         self._write_recovery_need_state = False
         self._write_recovery_need_blocks = False
+        self._write_recovery_failed = False
+        self._write_recovery_error = ""
+        self._recovery_seq = 0
+        self._block_catalog_seq = 0
 
     @staticmethod
     def _default_serial_factory(port: str) -> serial.Serial:
@@ -748,6 +752,10 @@ class PultTransport:
             if self._param_queue or self._params.pending:
                 self.drop_param_writes()
             return
+        if self._write_recovery_failed:
+            if self._param_queue or self._params.pending:
+                self._reject_queued(self._write_recovery_error or "recovery_failed")
+            return
         if self._write_recovery and not self._write_recovery_ready():
             return
         if self._granted_role < proto_v1.ROLE_CONTROLLER or not self._can_write:
@@ -804,9 +812,16 @@ class PultTransport:
 
     def _arm_write_recovery(self, now: float) -> None:
         """Invalidate write readiness and start a bounded authoritative re-read."""
+        self._recovery_seq += 1
         self._write_recovery = True
+        self._write_recovery_failed = False
+        self._write_recovery_error = ""
         self._write_recovery_need_state = True
         self._write_recovery_need_blocks = self._block_desc_advertised()
+        # A catalog from before this pass is not fresh authoritative data.
+        self._block_catalog = None
+        self._block_catalog_seq = 0
+        self._stop_block_desc_read()
         self._refresh_after_uncertain_write(now)
 
     def _refresh_after_uncertain_write(self, now: float) -> None:
@@ -820,31 +835,57 @@ class PultTransport:
             self._param_queue.clear()
             self._block_queue.clear()
         self._blocks.reset()
-        if self._model is not None and self._model.phase in (ms.READY, ms.V0):
+        if self._model is not None:
             self._model.reset(now, "uncertain write")
             self._model.start(now)
-            if self._block_desc_advertised():
-                self._start_block_desc_read()
 
     def _write_recovery_ready(self) -> bool:
         if not self._write_recovery:
             return True
+        if self._write_recovery_failed:
+            return False
         if self._write_recovery_need_state:
             return False
         if self._write_recovery_need_blocks:
             return False
         return True
 
-    def _maybe_finish_write_recovery(self) -> None:
-        if not self._write_recovery:
+    def _fail_write_recovery(self, reason: str) -> None:
+        """Exhausted re-read stays write-disabled. Discarded intents are not replayed."""
+        if not self._write_recovery or self._write_recovery_failed:
             return
-        if self._write_recovery_need_state and self._model is not None:
-            if self._model.phase in (ms.READY, ms.V0) and not self._model.request_outstanding:
-                self._write_recovery_need_state = False
-        if self._write_recovery_need_blocks and self._block_catalog is not None:
+        self._write_recovery_failed = True
+        self._write_recovery_error = str(reason)
+        self._reject_queued(self._write_recovery_error)
+        self._reject_queued_blocks(self._write_recovery_error)
+        self._safe_cb("on_error", {"kind": "write_recovery", "detail": self._write_recovery_error})
+
+    def _note_failed_state_recovery(self) -> None:
+        if not self._write_recovery_need_state or self._write_recovery_failed:
+            return
+        model = self._model
+        if model is None:
+            return
+        if model.phase in (ms.V0, ms.FAILED):
+            self._fail_write_recovery("state_unavailable")
+
+    def _maybe_finish_write_recovery(self) -> None:
+        if not self._write_recovery or self._write_recovery_failed:
+            return
+        self._note_failed_state_recovery()
+        if self._write_recovery_failed:
+            return
+        fresh_blocks = (
+            self._write_recovery_need_blocks
+            and self._block_catalog is not None
+            and self._recovery_seq != 0
+            and self._block_catalog_seq == self._recovery_seq
+        )
+        if fresh_blocks:
             self._write_recovery_need_blocks = False
         if self._write_recovery_ready():
             self._write_recovery = False
+            self._write_recovery_error = ""
 
     def _accept_param_readback(self, payload: bytes) -> None:
         index = self._param_read_index
@@ -958,6 +999,8 @@ class PultTransport:
 
     def _emit_block_catalog(self, cat: block_read.BlockCatalog) -> None:
         self._block_catalog = cat
+        if self._write_recovery and not self._write_recovery_failed:
+            self._block_catalog_seq = self._recovery_seq
         records = [
             {
                 "slot": int(rec.slot),
@@ -986,10 +1029,15 @@ class PultTransport:
         if self._block_read_deadline and now >= self._block_read_deadline:
             self._block_read_attempts += 1
             if self._block_read_attempts >= METER_LIST_RETRIES:
+                recovering = (
+                    self._write_recovery
+                    and self._write_recovery_need_blocks
+                    and not self._write_recovery_failed
+                )
                 self._stop_block_desc_read()
-                self._write_recovery_need_blocks = False
-                self._maybe_finish_write_recovery()
                 self._safe_cb("on_blocks", None)
+                if recovering:
+                    self._fail_write_recovery("block_desc_unavailable")
                 return
             self._block_read_deadline = now + METER_LIST_TIMEOUT_S
             self._block_reader.request()
@@ -1278,6 +1326,10 @@ class PultTransport:
             if self._block_queue or self._blocks.pending:
                 self.drop_block_writes()
             return
+        if self._write_recovery_failed:
+            if self._block_queue or self._blocks.pending:
+                self._reject_queued_blocks(self._write_recovery_error or "recovery_failed")
+            return
         if self._write_recovery and not self._write_recovery_ready():
             return
         if self._block_catalog is None and self._block_reader.active:
@@ -1310,6 +1362,10 @@ class PultTransport:
             return
         enabled = 1 if ev.is_enabled else 0
         self._blocks.note_block_event(int(ev.slot), enabled, self._clock())
+        if self._block_reader.active:
+            self._block_reader.note_block_event(
+                int(ev.slot), int(ev.flags), int(ev.state_revision),
+            )
         self._apply_block_record_flags(int(ev.slot), int(ev.flags))
         if self._block_catalog is not None:
             self._block_catalog = block_read.BlockCatalog(
@@ -1398,6 +1454,10 @@ class PultTransport:
         self._write_recovery = False
         self._write_recovery_need_state = False
         self._write_recovery_need_blocks = False
+        self._write_recovery_failed = False
+        self._write_recovery_error = ""
+        self._recovery_seq = 0
+        self._block_catalog_seq = 0
         self._reset_load_poll()
 
     def _set_model_ready(self) -> None:
@@ -1497,8 +1557,10 @@ class PultTransport:
         )
 
     def _on_model_ready(self, model: object) -> None:
-        if self._write_recovery:
+        if self._write_recovery and not self._write_recovery_failed:
             self._write_recovery_need_state = False
+            if self._write_recovery_need_blocks:
+                self._start_block_desc_read()
             self._maybe_finish_write_recovery()
         self._safe_cb("on_model", model)
         if self._conn_enabled:

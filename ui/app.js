@@ -1275,26 +1275,109 @@
     return res || { ok: false };
   }
 
+  function blockWritesAllowed(st) {
+    if (!st || st.link_status !== "online" || !st.port_open) return false;
+    const link = st.link;
+    if (!link || !link.can_write) return false;
+    return Number(link.role || 0) >= 2;
+  }
+
+  function createBlockToggle(section, name) {
+    const head = section.querySelector(".strip-h");
+    if (!head) return null;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "block-toggle";
+    btn.addEventListener("click", function () {
+      if (btn.disabled) return;
+      const live = lastState && lastState.block_live;
+      const item = live && live.by_name && live.by_name[name];
+      if (!item || !item.can_disable || !item.present) return;
+      const pending = item.status === "pending" || item.status === "readback"
+        || item.status === "ambiguous";
+      const on = pending && item.pending != null
+        ? !!Number(item.pending)
+        : !!item.enabled;
+      call("set_block", name, on ? 0 : 1);
+    });
+    head.appendChild(btn);
+    return btn;
+  }
+
+  function paintBlockToggle(btn, item, catalogOk, authOk) {
+    btn.classList.remove("on", "off", "pending", "rejected", "auto-off");
+    if (!catalogOk || !item) {
+      btn.disabled = true;
+      btn.textContent = "н/д";
+      btn.title = "каталог блоков недоступен";
+      btn.dataset.blockState = "unavailable";
+      return;
+    }
+    if (!authOk) {
+      btn.disabled = true;
+      btn.textContent = "н/д";
+      btn.title = "нет права записи";
+      btn.dataset.blockState = "unavailable";
+      return;
+    }
+    const pending = (item.status === "pending" || item.status === "readback"
+      || item.status === "ambiguous") && item.pending != null;
+    const manualOn = pending ? !!Number(item.pending) : !!item.enabled;
+    if (item.auto_off) btn.classList.add("auto-off");
+    if (!item.present) {
+      btn.disabled = true;
+      btn.textContent = "нет";
+      btn.title = "блок отсутствует";
+      btn.dataset.blockState = "absent";
+      return;
+    }
+    if (!item.can_disable) {
+      btn.disabled = true;
+      btn.textContent = manualOn ? "вкл" : "выкл";
+      btn.title = item.auto_off ? "обязательный блок · автовыкл" : "обязательный блок";
+      btn.dataset.blockState = "mandatory";
+      btn.classList.add(manualOn ? "on" : "off");
+      return;
+    }
+    if (item.error_text && !pending) {
+      btn.disabled = false;
+      btn.dataset.blockState = "rejected";
+      btn.classList.add("rejected");
+      btn.classList.add(manualOn ? "on" : "off");
+      btn.textContent = manualOn ? "вкл" : "выкл";
+      btn.title = item.error_text;
+      return;
+    }
+    if (pending) {
+      btn.disabled = false;
+      btn.dataset.blockState = "pending";
+      btn.classList.add("pending");
+      btn.textContent = manualOn ? "вкл…" : "выкл…";
+      btn.title = item.error_text || (item.auto_off ? "ожидание · автовыкл" : "ожидание");
+      return;
+    }
+    btn.disabled = false;
+    btn.dataset.blockState = "live";
+    btn.textContent = manualOn ? "вкл" : "выкл";
+    btn.title = item.auto_off
+      ? "включено вручную · автовыкл"
+      : (manualOn ? "включено вручную" : "выключено вручную");
+    btn.classList.add(manualOn ? "on" : "off");
+  }
+
   function applyAuthoritativeBlocks(st) {
     const live = st && st.block_live;
-    if (!live || !live.by_name) return;
+    const catalogOk = !!(live && live.by_name);
+    const authOk = blockWritesAllowed(st);
     const sections = document.querySelectorAll(".strip-model[data-strip]");
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
       const name = section.dataset.strip;
-      const item = live.by_name[name];
-      const btn = section.querySelector(".block-toggle");
-      if (!item || !btn) continue;
-      const showPending = item.status === "pending" || item.status === "readback"
-        || item.status === "ambiguous";
-      const on = showPending && item.pending != null
-        ? !!Number(item.pending)
-        : !!item.enabled;
-      btn.classList.toggle("on", on);
-      btn.classList.toggle("off", !on);
-      btn.textContent = on ? "вкл" : "выкл";
-      btn.disabled = !item.can_disable;
-      if (item.error_text) btn.title = item.error_text;
+      const item = catalogOk ? live.by_name[name] : null;
+      let btn = section.querySelector(".block-toggle");
+      if (!btn && item) btn = createBlockToggle(section, name);
+      if (!btn) continue;
+      paintBlockToggle(btn, item, catalogOk, authOk);
     }
   }
 
@@ -1752,20 +1835,12 @@
     ro.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
     head.appendChild(ro);
     if (col.block && col.block.can_disable && !col.read_only) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "block-toggle " + (col.block.enabled ? "on" : "off");
-      btn.textContent = col.block.enabled ? "вкл" : "выкл";
-      btn.title = WRITE_TIP;
-      btn.addEventListener("click", function () {
-        const live = lastState && lastState.block_live;
-        const item = live && live.by_name && live.by_name[col.slot_name];
-        const on = item && item.status === "pending" && item.pending != null
-          ? !!Number(item.pending)
-          : !!(item ? item.enabled : col.block.enabled);
-        call("set_block", col.slot_name, on ? 0 : 1);
-      });
-      head.appendChild(btn);
+      const btn = createBlockToggle(section, col.slot_name);
+      if (btn) {
+        btn.classList.add(col.block.enabled ? "on" : "off");
+        btn.textContent = col.block.enabled ? "вкл" : "выкл";
+        btn.title = WRITE_TIP;
+      }
     }
     section.appendChild(head);
 
@@ -2789,4 +2864,10 @@
     opened_port: "",
   });
   updateLogTitle({ demo: false, opened_port: "" });
+
+  // DOM regression hook: the real render/apply functions, not a reimplementation.
+  window.__pultUi = {
+    renderModel: renderModel,
+    applyState: applyState,
+  };
 })();

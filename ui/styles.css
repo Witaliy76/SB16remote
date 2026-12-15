@@ -38,6 +38,8 @@
 }
 .strip-h .block-toggle.on { border-color: var(--green-dim); color: var(--green); }
 .strip-h .block-toggle.off { opacity: 0.85; }
+.strip-h .block-toggle.pending { color: var(--yellow); }
+.strip-h .block-toggle.rejected { color: var(--red); }
 .strip-h .block-toggle:disabled { opacity: 0.45; cursor: default; }
 
 * { box-sizing: border-box; }

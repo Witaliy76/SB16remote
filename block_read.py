@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Callable, List, Optional, Tuple
+from dataclasses import dataclass, replace
+from typing import Callable, Dict, List, Optional, Tuple
 
 import proto_v1
 
 SendFn = Callable[[bytes], Optional[int]]
 PAGE_MAX = 0
+
+
+def _rev_newer(revision: int, than: int) -> bool:
+    """True when ``revision`` is strictly newer than ``than`` (u32, §3.2)."""
+    rev = int(revision) & 0xFFFFFFFF
+    base = int(than) & 0xFFFFFFFF
+    if rev == base:
+        return False
+    return ((rev - base) & 0xFFFFFFFF) < 0x80000000
 
 
 @dataclass
@@ -28,6 +37,9 @@ class BlockDescSession:
         self._layout_fp = 0
         self._slot_count = 0
         self.catalog: Optional[BlockCatalog] = None
+        # slot -> (flags, revision, source). source is "page" or "event".
+        self._live: Dict[int, Tuple[int, int, str]] = {}
+        self._seen_revision: Optional[int] = None
 
     @property
     def active(self) -> bool:
@@ -41,6 +53,8 @@ class BlockDescSession:
         self._layout_fp = int(layout_fp) & 0xFFFFFFFF
         self._slot_count = max(0, int(slot_count))
         self.catalog = None
+        self._live = {}
+        self._seen_revision = None
 
     def stop(self) -> None:
         self._active = False
@@ -111,15 +125,58 @@ class BlockDescSession:
             self.stop()
             return True
         self._waiting_seq = None
+        page_rev = int(frame.state_revision) & 0xFFFFFFFF
+        self._note_revision(page_rev)
         if int(frame.count) > 0:
-            self._records.extend(frame.records)
+            for rec in frame.records:
+                kept = self._remember(int(rec.slot), int(rec.flags), page_rev, "page")
+                if kept != (int(rec.flags) & 0xFF):
+                    rec = replace(rec, flags=kept)
+                self._records.append(rec)
         if verdict == "complete" or int(frame.slots_left) == 0:
+            rev = self._seen_revision
+            if rev is None:
+                rev = page_rev
             self.catalog = BlockCatalog(
                 layout_fp=int(frame.layout_fp),
-                state_revision=int(frame.state_revision),
+                state_revision=int(rev) & 0xFFFFFFFF,
                 records=tuple(self._records),
             )
             self._active = False
             return True
         self._next_index = int(frame.first_index) + int(frame.count)
         return False
+
+    def note_block_event(self, slot: int, flags: int, state_revision: int) -> None:
+        """Keep a BLOCK_EVENT that arrives before the paged read has finished.
+
+        §3.2: pages and events are applied in receive order. A later page does
+        not bury an event whose revision is already at least as new.
+        """
+        if not self._active:
+            return
+        kept = self._remember(int(slot), int(flags), int(state_revision), "event")
+        for index, rec in enumerate(self._records):
+            if int(rec.slot) == int(slot):
+                self._records[index] = replace(rec, flags=kept)
+                return
+
+    def _remember(self, slot: int, flags: int, revision: int, source: str) -> int:
+        slot = int(slot)
+        rev = int(revision) & 0xFFFFFFFF
+        fl = int(flags) & 0xFF
+        prev = self._live.get(slot)
+        if prev is not None:
+            prev_flags, prev_rev, prev_source = prev
+            if source == "page" and prev_source == "event" and not _rev_newer(rev, int(prev_rev)):
+                return int(prev_flags)
+            if source == "event" and not _rev_newer(rev, int(prev_rev)):
+                return int(prev_flags)
+        self._live[slot] = (fl, rev, source)
+        self._note_revision(rev)
+        return fl
+
+    def _note_revision(self, revision: int) -> None:
+        rev = int(revision) & 0xFFFFFFFF
+        if self._seen_revision is None or _rev_newer(rev, int(self._seen_revision)):
+            self._seen_revision = rev
