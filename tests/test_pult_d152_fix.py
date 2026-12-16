@@ -479,16 +479,25 @@ class TestSharedInflight(unittest.TestCase):
         ]
 
     def _service_reads(self) -> bool:
-        for types in ({proto_v1.MSG_GET_LOAD}, {GET_EQ}, {BYPASS}):
+        for types in ({proto_v1.MSG_GET_LOAD}, {GET_EQ}):
             hit = self.b._find_unserved(types)
             if not hit:
                 continue
             i, frame = hit
-            if frame.type == BYPASS and frame.payload:
-                continue
             self.b._served_set().add(i)
             self.b.answer_with_module(frame)
             return True
+        for i, frame in enumerate(self.b.frames()):
+            if i in self.b._served_set():
+                continue
+            if (
+                frame.type == BYPASS
+                and not frame.payload
+                and not (frame.flags & codec.FLAG_IS_ACK)
+            ):
+                self.b._served_set().add(i)
+                self.b.answer_with_module(frame)
+                return True
         return False
 
     def test_bypass_holds_max_inflight_without_disabling_competitors(self) -> None:
@@ -622,10 +631,12 @@ class TestSharedInflight(unittest.TestCase):
         })
         self.b.quiet(0.25)
         self.assertEqual(self._writes(before), [])
-        origin = int(link.session_id)
-        payload = struct.pack("<BBII", 0, 0, 2, origin)
-        self.b.push_frame(proto_v1.MSG_BYPASS_STATE, payload)
-        self.b.quiet(0.1)
+
+        def _serve_recovery_bypass_read() -> bool:
+            self._service_reads()
+            return self.b.t._bypass_state_valid
+
+        self.b.wait(_serve_recovery_bypass_read, "recovery BYPASS read")
         self.assertTrue(self.b.t._bypass_state_valid)
         self.assertFalse(self.b.t._write_recovery_need_bypass)
         self.assertFalse(self.b.t._write_recovery)
@@ -647,6 +658,49 @@ class TestSharedInflight(unittest.TestCase):
             return bool(self._writes(before))
 
         self.b.wait(_bypass_after_recovery, "write after fresh BYPASS_STATE")
+
+    def test_bypass_recovery_fails_without_bypass_state(self) -> None:
+        self._ready()
+        live = self.b.t._live_model()
+        link = self.b.t._link
+        before = len(self.b.frames())
+        self.b.t.queue_set_bypass({
+            "on": 1,
+            "layout_fp": int(live.layout_fp),
+            "epoch": int(live.epoch),
+            "session_id": int(link.session_id),
+            "boot_id": int(link.device.boot_id),
+            "known": 0,
+            "state_revision": 1,
+        })
+        self.b.wait(lambda: self._writes(before), "SET_BYPASS")
+        for _ in range(3):
+            self.b.clock.advance(bp.ACK_TIMEOUT_S + 0.02)
+            self.b.quiet(0.05)
+        self.b.wait(lambda: self.b.t._bypass_read_wanted, "readback wanted")
+        for _ in range(3):
+            self.b.clock.advance(bp.ACK_TIMEOUT_S + 0.02)
+            self.b.quiet(0.05)
+        self.assertTrue(self.b.t._write_recovery_need_bypass)
+        _serve_state_only(self.b)
+        while self.b.t._write_recovery_need_blocks and not self.b.t._write_recovery_failed:
+            hit = self.b._find_unserved({GET_BLOCK_DESC})
+            if not hit:
+                self.b.clock.advance(0.15)
+                self.b.quiet(0.05)
+                continue
+            i, frame = hit
+            self.b._served_set().add(i)
+            self.b.answer_with_module(frame)
+            self.b.quiet(0.02)
+        self.assertTrue(self.b.t._bypass_read_wanted)
+        for _ in range(4):
+            self.b.clock.advance(bp.ACK_TIMEOUT_S + 0.05)
+            self.b.quiet(0.05)
+        self.assertTrue(self.b.t._write_recovery_failed)
+        self.assertEqual(self.b.t._write_recovery_error, "bypass_unavailable")
+        self.assertFalse(self.b.t._bypass_state_valid)
+        self.assertFalse(self.b.t._bypass_read_wanted)
 
 
 class TestBypassUiDom(unittest.TestCase):

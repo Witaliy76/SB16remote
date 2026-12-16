@@ -993,8 +993,13 @@ class PultTransport:
             return
         self._write_recovery_failed = True
         self._write_recovery_error = str(reason)
+        self._bypass_read_wanted = False
+        self._bypass_read_seq = None
+        self._bypass_read_payload = b""
+        self._bypass_read_tries = 0
         self._reject_queued(self._write_recovery_error)
         self._reject_queued_blocks(self._write_recovery_error)
+        self._reject_queued_bypass(self._write_recovery_error)
         self._safe_cb("on_error", {"kind": "write_recovery", "detail": self._write_recovery_error})
 
     def _note_failed_state_recovery(self) -> None:
@@ -1020,6 +1025,7 @@ class PultTransport:
         )
         if fresh_blocks:
             self._write_recovery_need_blocks = False
+        self._maybe_arm_recovery_bypass_read()
         if self._write_recovery_ready():
             self._write_recovery = False
             self._write_recovery_error = ""
@@ -1620,13 +1626,48 @@ class PultTransport:
             self._refresh_authoritative_state(self._clock())
         self._safe_cb("on_bypass_ack", ev)
 
+    def _recovery_bypass_read_due(self) -> bool:
+        return (
+            self._write_recovery
+            and not self._write_recovery_failed
+            and self._write_recovery_need_bypass
+            and not self._write_recovery_need_state
+            and not self._write_recovery_need_blocks
+        )
+
+    def _maybe_arm_recovery_bypass_read(self) -> None:
+        if not self._recovery_bypass_read_due():
+            return
+        if self._bypass_read_wanted:
+            return
+        self._bypass_read_wanted = True
+        self._bypass_read_seq = None
+        self._bypass_read_payload = b""
+        self._bypass_read_tries = 0
+        self._bypass_read_at = 0.0
+
+    def _tick_write_recovery_bypass(self, now: float) -> None:
+        if not self._recovery_bypass_read_due():
+            return
+        if not self._connected or not self._link_ready or not self._traffic_ready():
+            return
+        self._maybe_arm_recovery_bypass_read()
+        self._tick_bypass_readback(now)
+
     def _tick_bypass_readback(self, now: float) -> None:
         if not self._bypass_read_wanted:
             return
         if self._bypass_read_seq is not None and (now - self._bypass_read_at) < bypass_write.ACK_TIMEOUT_S:
             return
         if self._bypass_read_tries >= 3:
-            self._abort_bypass_readback("unconfirmed")
+            if self._recovery_bypass_read_due():
+                self._bypass_read_wanted = False
+                self._bypass_read_seq = None
+                self._bypass_read_payload = b""
+                self._bypass_read_tries = 0
+                self._fail_write_recovery("bypass_unavailable")
+            else:
+                self._abort_bypass_readback("unconfirmed")
             return
         payload = self._bypass_read_payload or proto_v1.encode_bypass_read()
         if self._bypass_read_seq is None:
@@ -2631,6 +2672,7 @@ class PultTransport:
         self._tick_eq_curve(now)
         self._tick_params(now)
         self._tick_blocks(now)
+        self._tick_write_recovery_bypass(now)
         self._tick_bypass(now)
         if now - self._last_stats_at >= 1.0:
             self._last_stats_at = now
