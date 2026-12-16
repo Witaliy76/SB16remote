@@ -715,19 +715,11 @@
     return t;
   }
 
+  var BYPASS_WARN_TEXT = "Полный обход DSP отключает обработку, включая Limiter. "
+    + "Громкость сравниваемых сигналов не выравнивается.";
+
   function bypassWarning(st) {
-    let msg = "Обход «как было»: вся обработка выключается. Звук может стать громче.";
-    const blocks = st.block_live && st.block_live.by_name;
-    const limiter = blocks && blocks.limiter;
-    if (limiter && limiter.effective) {
-      msg += " Лимитер сейчас активен и тоже выключится.";
-    }
-    const params = st.param_live && st.param_live.by_id;
-    const loud = params && params["out.loud_on"];
-    if (loud && Number(loud.value) === 1) {
-      msg += " Тонкомпенсация (loudness) сейчас активна и тоже выключится.";
-    }
-    return msg;
+    return BYPASS_WARN_TEXT;
   }
 
   function applyBypassUi(st) {
@@ -756,7 +748,7 @@
     } else if (phase === "rejected") {
       btn.title = String(wr.error_text || wr.error || "отклонено");
     } else if (on) {
-      btn.title = "Включён";
+      btn.title = BYPASS_WARN_TEXT;
     } else {
       btn.title = "Обработка DSP включена";
     }
@@ -1635,6 +1627,9 @@
         stripModelAdditions(node);
         node.classList.remove("strip-model", "strip-generic", "generic");
         delete node.dataset.slot;
+        if (node.dataset && node.dataset.strip === "tone") {
+          node.dataset.strip = "eq";
+        }
         strips.appendChild(node);
       }
     }

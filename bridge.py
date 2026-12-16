@@ -183,6 +183,7 @@ class PultBridge:
             on_block_ack=self._on_block_ack,
             on_eq_curve=self._on_eq_curve,
             on_eq_curve_diag=self._on_eq_curve_diag,
+            eq_config_revision=lambda: int(self._eq_config_epoch),
             on_bypass_ack=self._on_bypass_ack,
         )
 
@@ -1900,7 +1901,9 @@ class PultBridge:
                     int(link.get("session_id") or 0),
                     int(link.get("boot_id") or 0),
                 )
-                self._eq_curve_epoch = int(self._eq_config_epoch)
+                self._eq_curve_epoch = int(
+                    snap.get("config_revision", self._eq_curve_epoch)
+                )
 
     def _on_eq_curve_diag(self, diag: dict) -> None:
         with self._lock:

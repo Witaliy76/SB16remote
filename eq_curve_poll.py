@@ -96,6 +96,7 @@ class EqCurveDiagnostics:
 
 
 SendEqFn = Callable[[int, int], Optional[int]]
+ConfigRevisionFn = Callable[[], int]
 
 
 class EqCurveFetcher:
@@ -106,10 +107,12 @@ class EqCurveFetcher:
         send_get: SendEqFn,
         on_snapshot: Callable[[Optional[dict]], None],
         on_diagnostics: Callable[[EqCurveDiagnostics], None],
+        config_revision: Optional[ConfigRevisionFn] = None,
     ) -> None:
         self._send = send_get
         self._on_snapshot = on_snapshot
         self._on_diagnostics = on_diagnostics
+        self._config_revision = config_revision
         self._diag = EqCurveDiagnostics()
         self._outstanding = False
         self._outstanding_since = 0.0
@@ -122,7 +125,16 @@ class EqCurveFetcher:
         self._n_points = EQ_POINTS_DEFAULT
         self._attempts = 0
         self._exhausted = False
+        self._outstanding_revision = 0
         self._last_diag_key: Optional[tuple] = None
+
+    def _revision_at_send(self) -> int:
+        if self._config_revision is None:
+            return 0
+        try:
+            return int(self._config_revision())
+        except (TypeError, ValueError):
+            return 0
 
     def configure(self, *, slot: int, n_points: int = EQ_POINTS_DEFAULT) -> None:
         # Slot 0 is a real chain position. Only a missing slot is negative.
@@ -209,8 +221,17 @@ class EqCurveFetcher:
             self._diag.requests_timeout += 1
             self._next_at = now + EQ_MIN_INTERVAL_S
             if self._attempts >= EQ_MAX_ATTEMPTS:
-                self._dirty = False
+                need_final = bool(self._pending_final)
                 self._pending_final = False
+                self._invalidate_snapshot()
+                if need_final:
+                    self._dirty = True
+                    self._attempts = 0
+                    self._exhausted = False
+                    self._next_at = now
+                    self._emit_diag(available=True, gate_reason="")
+                    return
+                self._dirty = False
                 self._exhausted = True
                 self._emit_diag(available=False, gate_reason="нет ответа EQ_CURVE")
                 return
@@ -228,6 +249,7 @@ class EqCurveFetcher:
         seq = self._send(self._slot, self._n_points)
         if seq is None:
             return
+        self._outstanding_revision = self._revision_at_send()
         self._outstanding = True
         self._outstanding_since = now
         self._dirty = False
@@ -283,6 +305,7 @@ class EqCurveFetcher:
             return True
         snap = eq_curve_to_dict(frame)
         snap["at"] = float(now)
+        snap["config_revision"] = int(self._outstanding_revision)
         self._snapshot_live = True
         self._on_snapshot(snap)
         if self._pending_final:

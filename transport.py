@@ -115,6 +115,8 @@ class TransportCallbacks:
     # §22 device EQ curve (JSON-safe dict); ``None`` clears the bridge copy.
     on_eq_curve: Optional[Callable[[Optional[dict]], None]] = None
     on_eq_curve_diag: Optional[Callable[[dict], None]] = None
+    # Bridge EQ config generation stamped on each GET_EQ_CURVE reply.
+    eq_config_revision: Optional[Callable[[], int]] = None
     # §16 bypass write progress (JSON-safe dict).
     on_bypass_ack: Optional[Callable[[dict], None]] = None
 
@@ -301,6 +303,7 @@ class PultTransport:
         self._write_recovery = False
         self._write_recovery_need_state = False
         self._write_recovery_need_blocks = False
+        self._write_recovery_need_bypass = False
         self._write_recovery_failed = False
         self._write_recovery_error = ""
         self._recovery_seq = 0
@@ -310,6 +313,7 @@ class PultTransport:
             self._send_get_eq_curve,
             self._publish_eq_snapshot,
             self._publish_eq_diag,
+            config_revision=self._eq_config_revision,
         )
 
         self._bypass_queue: List[dict] = []
@@ -546,6 +550,15 @@ class PultTransport:
         self._load_poller.reset()
         self._safe_cb("on_load", None)
         self._publish_load_diag(self._load_poller.diagnostics())
+
+    def _eq_config_revision(self) -> int:
+        fn = getattr(self._cb, "eq_config_revision", None)
+        if fn is None:
+            return 0
+        try:
+            return int(fn())
+        except (TypeError, ValueError):
+            return 0
 
     def _reset_eq_curve(self) -> None:
         self._eq_curve.reset()
@@ -969,6 +982,8 @@ class PultTransport:
         if self._write_recovery_need_state:
             return False
         if self._write_recovery_need_blocks:
+            return False
+        if self._write_recovery_need_bypass:
             return False
         return True
 
@@ -1648,6 +1663,8 @@ class PultTransport:
         self._bypass_state_valid = False
         self._bypass_rev = None
         self._safe_cb("on_bypass", {"available": False, "invalidated": True})
+        self._arm_write_recovery(self._clock())
+        self._write_recovery_need_bypass = True
 
     def _reject_queued_bypass(self, reason: str) -> None:
         with self._lock:
@@ -1812,6 +1829,7 @@ class PultTransport:
         self._write_recovery = False
         self._write_recovery_need_state = False
         self._write_recovery_need_blocks = False
+        self._write_recovery_need_bypass = False
         self._write_recovery_failed = False
         self._write_recovery_error = ""
         self._recovery_seq = 0
@@ -1868,6 +1886,8 @@ class PultTransport:
         previous session cannot repopulate state mid-rehandshake.
         """
         if not self._conn_enabled:
+            return True
+        if self._write_recovery and self._write_recovery_need_bypass:
             return True
         return self._device_state_done
 
@@ -2033,6 +2053,10 @@ class PultTransport:
         self._bypass_state_valid = True
         self._bypass_rev = int(st.state_revision)
         self._bypass_unavailable_sent = True
+        if self._write_recovery_need_bypass:
+            self._write_recovery_need_bypass = False
+            if self._write_recovery and not self._write_recovery_failed:
+                self._maybe_finish_write_recovery()
         return {
             "available": True,
             "on": int(st.on),

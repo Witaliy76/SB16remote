@@ -355,10 +355,12 @@ async function main() {
   calls.length = 0;
   btn().click();
   assert(confirmLog.length === 1, "enable did not warn, confirms=" + confirmLog.length);
-  assert(confirmLog[0].indexOf("лимитер") !== -1 || confirmLog[0].indexOf("Лимитер") !== -1,
-    "active limiter missing from warning: " + confirmLog[0]);
-  assert(confirmLog[0].toLowerCase().indexOf("loudness") !== -1,
-    "active loudness missing from warning: " + confirmLog[0]);
+  assert(confirmLog[0].indexOf("Limiter") !== -1,
+    "limiter missing from warning: " + confirmLog[0]);
+  assert(confirmLog[0].indexOf("Громкость") !== -1,
+    "loudness-level warning missing: " + confirmLog[0]);
+  assert(confirmLog[0].toLowerCase().indexOf("loudness") === -1,
+    "confused with loudness feature: " + confirmLog[0]);
   assert(calls.length === 0, "cancel still transmitted " + JSON.stringify(calls));
 
   confirmAnswer = true;
@@ -367,6 +369,8 @@ async function main() {
 
   apply(state({ bypass: { on: 1, transitioning: 0 } }));
   assert(btn().classList.contains("on"), "authoritative ON did not light the button");
+  assert(btn().title.indexOf("Limiter") !== -1,
+    "active bypass tooltip missing warning: " + btn().title);
   assert(eqPlot().dataset.eqMeaning === "configured",
     "bypass EQ label is " + (eqPlot() && eqPlot().dataset.eqMeaning));
   const confirmsAfterEnable = confirmLog.length;

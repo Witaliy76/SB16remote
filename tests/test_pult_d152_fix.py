@@ -22,12 +22,14 @@ import eq_curve_poll as eqp  # noqa: E402
 import proto_v1  # noqa: E402
 import transport as tr  # noqa: E402
 from test_handshake_ordering import Bench, drain  # noqa: E402
+from test_pult4_fix3 import _serve_state_only  # noqa: E402
 from test_param_control import SET_PARAM, _index  # noqa: E402
 from test_block_control import SET_BLOCK  # noqa: E402
 from test_transport import FakeClock  # noqa: E402
 
 GET_EQ = proto_v1.MSG_GET_EQ_CURVE
 BYPASS = proto_v1.MSG_BYPASS
+GET_BLOCK_DESC = proto_v1.MSG_GET_BLOCK_DESC
 
 
 def _ctx():
@@ -78,6 +80,14 @@ class TestEqFreshness(unittest.TestCase):
         self.assertIsNotNone(st["eq_curve"])
         self.assertEqual(st["eq_curve_status"], "live")
         self.assertNotEqual(st["eq_curve_status"], "stale")
+
+    def test_stale_curve_revision_not_marked_live(self) -> None:
+        br, _clock = _bridge()
+        br._eq_config_epoch = 2
+        br._on_eq_curve({**_curve(), "config_revision": 1})
+        st = br.get_state()
+        self.assertIsNotNone(st["eq_curve"])
+        self.assertEqual(st["eq_curve_status"], "outdated")
 
     def test_confirmed_eq_param_marks_outdated_and_keeps_curve(self) -> None:
         br, _clock = _bridge()
@@ -196,6 +206,41 @@ class TestEqFetchRules(unittest.TestCase):
             clock.advance(1.0)
             fetcher.tick(clock(), gate_ok=True, slot=1)
         self.assertEqual(len(sent), 2, "idle poll")
+
+    def test_exhaustion_clears_live_snapshot(self) -> None:
+        clock = FakeClock()
+        fetcher, _sent, snaps = self._fetcher()
+        fetcher.configure(slot=0)
+        fetcher.mark_dirty()
+        fetcher.tick(clock(), gate_ok=True, slot=0)
+        payload = proto_v1.encode_eq_curve(0, 20, 20000, (0,))
+        fetcher.on_eq_curve(payload, clock(), expected_slot=0)
+        self.assertEqual(len(snaps), 1)
+        fetcher.mark_dirty()
+        fetcher.tick(clock(), gate_ok=True, slot=0)
+        for _ in range(6):
+            clock.advance(eqp.EQ_RESPONSE_TIMEOUT_S + eqp.EQ_MIN_INTERVAL_S + 0.01)
+            fetcher.tick(clock(), gate_ok=True, slot=0)
+        self.assertTrue(fetcher.diagnostics().exhausted)
+        self.assertEqual(snaps[-1], None)
+
+    def test_pending_final_survives_exhaustion(self) -> None:
+        clock = FakeClock()
+        fetcher, sent, snaps = self._fetcher()
+        fetcher.configure(slot=0)
+        fetcher.mark_dirty()
+        fetcher.tick(clock(), gate_ok=True, slot=0)
+        fetcher.mark_dirty()
+        for _ in range(8):
+            clock.advance(eqp.EQ_RESPONSE_TIMEOUT_S + eqp.EQ_MIN_INTERVAL_S + 0.01)
+            fetcher.tick(clock(), gate_ok=True, slot=0)
+        self.assertFalse(fetcher.diagnostics().exhausted)
+        self.assertTrue(fetcher.diagnostics().available)
+        self.assertGreater(len(sent), 3, sent)
+        payload = proto_v1.encode_eq_curve(0, 20, 20000, (50,))
+        fetcher.on_eq_curve(payload, clock(), expected_slot=0)
+        self.assertEqual(len(snaps), 1)
+        self.assertEqual(snaps[0]["points"][0]["cdeg"], 50)
 
     def test_gate_rearms_one_fetch(self) -> None:
         clock = FakeClock()
@@ -527,14 +572,46 @@ class TestSharedInflight(unittest.TestCase):
     def test_readback_failure_invalidates_until_bypass_state(self) -> None:
         self._ready()
         self.assertTrue(self.b.t._bypass_state_valid)
-        self.b.t._abort_bypass_readback("unconfirmed")
-        self.assertFalse(self.b.t._bypass_state_valid)
-        self.b.push_frame(codec.MSG_DSP_STATE, b"")
-        self.b.push_frame(proto_v1.MSG_BLOCK_DESC, b"")
-        self.b.quiet(0.1)
-        self.assertFalse(self.b.t._bypass_state_valid)
         live = self.b.t._live_model()
         link = self.b.t._link
+        before = len(self.b.frames())
+        self.b.t.queue_set_bypass({
+            "on": 1,
+            "layout_fp": int(live.layout_fp),
+            "epoch": int(live.epoch),
+            "session_id": int(link.session_id),
+            "boot_id": int(link.device.boot_id),
+            "known": 0,
+            "state_revision": 1,
+        })
+        self.b.wait(lambda: self._writes(before), "SET_BYPASS")
+        for _ in range(3):
+            self.b.clock.advance(bp.ACK_TIMEOUT_S + 0.02)
+            self.b.quiet(0.05)
+        self.b.wait(lambda: self.b.t._bypass_read_wanted, "readback wanted")
+        for _ in range(3):
+            self.b.clock.advance(bp.ACK_TIMEOUT_S + 0.02)
+            self.b.quiet(0.05)
+        self.assertFalse(self.b.t._bypass_read_wanted)
+        self.assertFalse(self.b.t._bypass_state_valid)
+        self.assertTrue(self.b.t._write_recovery)
+        self.assertTrue(self.b.t._write_recovery_need_bypass)
+        _serve_state_only(self.b)
+        self.assertFalse(self.b.t._write_recovery_failed)
+        self.assertFalse(self.b.t._write_recovery_need_state)
+        while self.b.t._write_recovery_need_blocks and not self.b.t._write_recovery_failed:
+            hit = self.b._find_unserved({GET_BLOCK_DESC})
+            if not hit:
+                self.b.clock.advance(0.15)
+                self.b.quiet(0.05)
+                continue
+            i, frame = hit
+            self.b._served_set().add(i)
+            self.b.answer_with_module(frame)
+            self.b.quiet(0.02)
+        self.assertFalse(self.b.t._write_recovery_failed)
+        self.assertFalse(self.b.t._bypass_state_valid)
+        self.assertTrue(self.b.t._write_recovery)
         before = len(self.b.frames())
         self.b.t.queue_set_bypass({
             "on": 1,
@@ -550,6 +627,10 @@ class TestSharedInflight(unittest.TestCase):
         self.b.push_frame(proto_v1.MSG_BYPASS_STATE, payload)
         self.b.quiet(0.1)
         self.assertTrue(self.b.t._bypass_state_valid)
+        self.assertFalse(self.b.t._write_recovery_need_bypass)
+        self.assertFalse(self.b.t._write_recovery)
+        live = self.b.t._live_model()
+        link = self.b.t._link
         before = len(self.b.frames())
         self.b.t.queue_set_bypass({
             "on": 1,
@@ -558,8 +639,14 @@ class TestSharedInflight(unittest.TestCase):
             "session_id": int(link.session_id),
             "boot_id": int(link.device.boot_id),
             "known": 0,
+            "state_revision": int(self.b.t._bypass_rev or 2),
         })
-        self.b.wait(lambda: self._writes(before), "write after fresh BYPASS_STATE")
+
+        def _bypass_after_recovery() -> bool:
+            self._service_reads()
+            return bool(self._writes(before))
+
+        self.b.wait(_bypass_after_recovery, "write after fresh BYPASS_STATE")
 
 
 class TestBypassUiDom(unittest.TestCase):
