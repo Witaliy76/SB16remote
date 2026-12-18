@@ -1848,7 +1848,9 @@
       row.classList.add("param-pending");
       const main = formatParamNumber(row, item.pending);
       val.textContent = "";
-      val.appendChild(document.createTextNode(main));
+      const mainNode = document.createElement("span");
+      mainNode.textContent = main;
+      val.appendChild(mainNode);
       if (unitCopy) {
         const unit = document.createElement("span");
         unit.className = "punit";
