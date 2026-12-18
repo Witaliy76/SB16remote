@@ -470,8 +470,9 @@ global.window = global;
 global.document = document;
 global.HTMLElement = El;
 
-function bootApp() {
-  vm.runInThisContext(fs.readFileSync(APP, "utf8"), { filename: APP });
+function bootApp(appPath) {
+  const p = appPath || process.env.PULT_APP_JS || APP;
+  vm.runInThisContext(fs.readFileSync(p, "utf8"), { filename: p });
 }
 
 module.exports = { bootApp };

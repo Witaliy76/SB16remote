@@ -1591,14 +1591,30 @@
     const chipCtl = row.querySelector(".pchip:not(.enum)");
     const enumChip = row.querySelector(".pchip.enum");
     const control = row.querySelector("input, select");
-    const editing = options.editing != null
+    let editing = options.editing != null
       ? options.editing
       : ((control && paramGesture === control) || (chipCtl && paramGesture === chipCtl));
-    const staleAuth = item && authoritativeIsStale(id, item);
     const loc = paramLocalById[id];
     const showPending = item && (
       item.status === "pending" || item.status === "readback" || item.status === "ambiguous"
     );
+    const authWins = !editing && item && item.generation != null && loc
+      && Number(item.generation) >= Number(loc.gen)
+      && !showPending
+      && (item.status === "live" || item.status === "confirmed");
+    if (authWins) {
+      if (control && paramGesture === control) {
+        disarmParamGesture(control, control._paramGestureToken);
+      }
+      if (chipCtl && paramGesture === chipCtl) {
+        disarmParamGesture(chipCtl, chipCtl._paramGestureToken);
+      }
+      delete paramLocalById[id];
+    }
+    editing = options.editing != null
+      ? options.editing
+      : ((control && paramGesture === control) || (chipCtl && paramGesture === chipCtl));
+    const staleAuth = item && authoritativeIsStale(id, item);
     let preview = options.preview;
     if (preview == null && editing && control) preview = previewValueFromControl(row, control);
     if (preview == null && staleAuth && loc && loc.preview != null) preview = loc.preview;
@@ -1614,13 +1630,19 @@
       control.value = String(pos);
     }
     if (!editing && control && control.tagName === "SELECT") {
-      const selVal = showPending && item.pending != null && !staleAuth
-        ? item.pending
-        : (staleAuth && preview != null ? preview : item.value);
+      let selVal = item.value;
+      if (showPending && item.pending != null && !staleAuth) {
+        selVal = item.pending;
+      } else if (staleAuth && preview != null) {
+        selVal = preview;
+      } else if (item.status === "rejected" || item.status === "live"
+        || item.status === "confirmed") {
+        selVal = item.value;
+      }
       if (selVal != null) control.value = String(Math.round(Number(selVal)));
     }
 
-    const inPreview = editing || (staleAuth && preview != null);
+    const inPreview = !authWins && (editing || (staleAuth && preview != null));
     if (chipCtl) {
       let chipVal = null;
       let metaMode = null;
@@ -2052,7 +2074,11 @@
       row.classList.remove("param-pending");
       if (meta) meta.textContent = "";
       if (item.text != null) {
-        val.textContent = item.text;
+        val.textContent = "";
+        const mainNode = document.createElement("span");
+        mainNode.className = "pnum";
+        mainNode.textContent = item.text;
+        val.appendChild(mainNode);
         if (unitCopy) {
           const unit = document.createElement("span");
           unit.className = "punit";
@@ -2079,6 +2105,10 @@
       res = await call("set_param", id, value);
     } catch (e) {
       res = { ok: false, reason: "exception" };
+    }
+    const cur = paramLocalById[id];
+    if (cur && (cur.token !== token || cur.gen > optimisticGen)) {
+      return res;
     }
     if (res && res.generation != null) {
       intent.gen = Math.max(optimisticGen, Number(res.generation));

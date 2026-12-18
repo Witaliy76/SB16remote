@@ -33,6 +33,35 @@ def _run_node(script_name: str) -> None:
 
 
 class TestParamFix2Dom(unittest.TestCase):
+    def test_red_probe_fails_on_d921_base(self) -> None:
+        node = shutil.which("node")
+        if node is None:
+            raise unittest.SkipTest("node missing")
+        script = pathlib.Path(__file__).with_name("pult_param_fix2_red_probe.js")
+        proc = subprocess.run(
+            [node, str(script)],
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+            cwd=str(_ROOT),
+        )
+        evidence = _ROOT / "docs" / "pult-param-fix2-red-evidence.txt"
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        evidence.write_text(
+            (proc.stdout or "") + (proc.stderr or ""),
+            encoding="utf-8",
+        )
+        store_ev = pathlib.Path(
+            r"C:\Users\plaks\AppData\Local\Cursor\AgentStores\cursor_agent_stores"
+            r"\bc-48ec48ed-9930-48de-9285-8e3a21aa36ea\files\docs"
+            r"\pult-param-fix2-red-evidence.txt"
+        )
+        store_ev.parent.mkdir(parents=True, exist_ok=True)
+        store_ev.write_text(evidence.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK red probe", proc.stdout)
+
     def test_fix2_dom_apply_state_path(self) -> None:
         _run_node("pult_param_fix2_dom.js")
 
