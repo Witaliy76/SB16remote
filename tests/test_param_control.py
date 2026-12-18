@@ -619,5 +619,37 @@ class TestWriteLifecycle(unittest.TestCase):
             self.b.t._device_read_seq = None
 
 
+class TestImmediateHostRejection(unittest.TestCase):
+    """set_param refusals must surface in param_live like async rejections."""
+
+    def test_offline_write_is_rejected_in_param_live(self) -> None:
+        from bridge import PultBridge
+        from pult_test_support import temp_settings_path
+
+        b = Bench()
+        try:
+            b.bring_up()
+            bridge = PultBridge(clock=b.clock, settings_path=temp_settings_path("imm"))
+            bridge._model = b.t._model.model
+            bridge._state["link"] = {
+                "can_write": True,
+                "role": proto_v1.ROLE_CONTROLLER,
+                "session_id": int(b.t._link.session_id),
+                "boot_id": int(b.t._link.device.boot_id),
+            }
+            hit = bridge.set_param("tone.ls_gain", -2.0)
+            self.assertFalse(hit.get("ok"))
+            self.assertEqual(hit.get("reason"), "offline")
+            live = bridge.get_state().get("param_live") or {}
+            entry = (live.get("by_id") or {}).get("tone.ls_gain") or {}
+            self.assertEqual(entry.get("status"), "rejected")
+            self.assertEqual(entry.get("error"), "offline")
+        finally:
+            b.stop()
+
+    def _sets(self, bench: Bench, since: int = 0):
+        return [f for f in bench.frames()[since:] if f.type == SET_PARAM]
+
+
 if __name__ == "__main__":
     unittest.main()

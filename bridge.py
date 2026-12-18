@@ -70,6 +70,7 @@ _PARAM_ERROR_TEXT = {
     "block_desc_unavailable": "нет каталога блоков",
     "state_unavailable": "нет состояния модуля",
     "recovery_failed": "запись заблокирована",
+    "no_model": "нет модели",
 }
 # Source tag for engineering-console lines (read-only UART, step 4b).
 CONSOLE_SRC = "UART"
@@ -803,6 +804,14 @@ class PultBridge:
         ok = save_settings(data, self._settings_path)
         return {"ok": ok, "settings": load_settings(self._settings_path)}
 
+    def _reject_param_write_unlocked(self, param_id: str, reason: str) -> None:
+        self._param_write[str(param_id)] = {
+            "status": "rejected",
+            "pending": None,
+            "error": reason,
+            "error_text": _PARAM_ERROR_TEXT.get(reason, reason),
+        }
+
     def set_param(self, param_id: Any, value: Any) -> dict:
         """Queue one §10 write. The module's PARAM, not this call, is the value."""
         try:
@@ -818,19 +827,23 @@ class PultBridge:
             role = int(link.get("role") or 0)
             can_write = bool(link.get("can_write"))
             if model is None:
+                self._reject_param_write_unlocked(pid, "no_model")
                 return {"ok": False, "reason": "no_model"}
             param = model.by_id().get(pid)
             if param is None:
+                self._reject_param_write_unlocked(pid, "unknown")
                 return {"ok": False, "reason": "unknown"}
             reason = param_write.rejection(
                 pid, int(param.flags), role=role, can_write=can_write,
             )
             if reason:
+                self._reject_param_write_unlocked(pid, reason)
                 return {"ok": False, "reason": reason, "id": pid}
             number = param_write.normalize_value(
                 number, type_code=int(param.type), low=float(param.min), high=float(param.max),
             )
             if number is None:
+                self._reject_param_write_unlocked(pid, "bad_arg")
                 return {"ok": False, "reason": "bad_arg"}
             index = int(param.index)
             layout = int(model.layout_fp)
@@ -840,6 +853,8 @@ class PultBridge:
             boot_id = int(link.get("boot_id") or 0)
         transport = self._transport
         if transport is None:
+            with self._lock:
+                self._reject_param_write_unlocked(pid, "offline")
             return {"ok": False, "reason": "offline"}
         transport.queue_set_param({
             "param_id": pid,
