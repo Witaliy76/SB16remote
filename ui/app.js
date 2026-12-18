@@ -1528,13 +1528,20 @@
       const id = row.dataset.id;
       const item = live.by_id[id];
       if (!item) continue;
+      const chipCtl = row.querySelector(".pchip:not(.enum)");
       const control = row.querySelector("input, select");
-      const editing = control && paramGesture === control;
+      const editing = (control && paramGesture === control)
+        || (chipCtl && paramGesture === chipCtl);
       const showPending = item.status === "pending" || item.status === "readback"
         || item.status === "ambiguous";
       const shown = showPending && item.pending != null ? item.pending : item.value;
       if (!editing && control && control.type === "range" && shown != null) {
-        control.value = String(shown);
+        const meta = paramMetaFromRow(row);
+        const metaP = {
+          min: meta.min, max: meta.max, step: meta.step, scale: meta.scale,
+        };
+        const pos = sliderPositionFromValue(shown, metaP);
+        control.value = String(pos);
       }
       if (!editing && control && control.tagName === "SELECT" && shown != null) {
         control.value = String(Math.round(Number(shown)));
@@ -1545,12 +1552,12 @@
         val.textContent = item.text;
         if (unit) val.appendChild(unit);
       }
-      const chip = row.querySelector(".pchip");
-      if (chip && item.text != null) {
+      const chip = chipCtl || row.querySelector(".pchip");
+      if (!editing && chip && item.text != null) {
         chip.textContent = item.text;
-        if (item.value != null && !chip.classList.contains("enum")) {
-          chip.classList.toggle("on", Number(item.value) >= 0.5);
-          chip.classList.toggle("off", Number(item.value) < 0.5);
+        if (shown != null && !chip.classList.contains("enum")) {
+          chip.classList.toggle("on", Number(shown) >= 0.5);
+          chip.classList.toggle("off", Number(shown) < 0.5);
         }
       }
       let err = row.querySelector(".perr");
@@ -1676,6 +1683,10 @@
         node.classList.remove("strip-model", "strip-generic", "generic");
         delete node.dataset.slot;
         if (node.dataset.neutralKey) node.dataset.strip = node.dataset.neutralKey;
+        const nk = node.dataset.neutralKey || node.dataset.strip || "";
+        if (nk === "eq" || nk === "agc2" || nk === "mb" || nk === "lim") {
+          node.classList.add("disabled-block");
+        }
         strips.appendChild(node);
       }
     }
@@ -1759,6 +1770,73 @@
     return t;
   }
 
+  const PARAM_SCALE_LOG = 1;
+
+  function logScaleOk(min, max) {
+    const lo = Number(min);
+    const hi = Number(max);
+    return lo > 0 && hi > 0 && hi > lo && isFinite(lo) && isFinite(hi);
+  }
+
+  function paramUsesLogScale(p) {
+    return Number(p.scale) === PARAM_SCALE_LOG && logScaleOk(p.min, p.max);
+  }
+
+  function quantizeParamValue(v, min, max, step) {
+    let n = Number(v);
+    if (!isFinite(n)) return Number(min);
+    const st = Number(step);
+    if (st > 0) {
+      const lo = Number(min);
+      n = lo + Math.round((n - lo) / st) * st;
+    }
+    return Math.max(Number(min), Math.min(Number(max), n));
+  }
+
+  /** Normalized 0..1 for log sliders; physical value for linear sliders. */
+  function sliderPositionFromValue(value, p) {
+    const min = Number(p.min);
+    const max = Number(p.max);
+    if (value === null || value === undefined || !isFinite(Number(value))) {
+      return paramUsesLogScale(p) ? 0 : min;
+    }
+    const v = quantizeParamValue(Number(value), min, max, p.step);
+    if (paramUsesLogScale(p)) {
+      return Math.log(v / min) / Math.log(max / min);
+    }
+    return v;
+  }
+
+  function valueFromSliderPosition(pos, p) {
+    const min = Number(p.min);
+    const max = Number(p.max);
+    let t = Number(pos);
+    if (!isFinite(t)) t = 0;
+    t = Math.max(0, Math.min(1, t));
+    let v = paramUsesLogScale(p) ? min * Math.pow(max / min, t) : t;
+    return quantizeParamValue(v, min, max, p.step);
+  }
+
+  function paramMetaFromRow(row) {
+    return {
+      min: Number(row.dataset.min),
+      max: Number(row.dataset.max),
+      step: Number(row.dataset.step || 0),
+      scale: Number(row.dataset.scale || 0),
+    };
+  }
+
+  async function sendParam(id, value) {
+    const res = await call("set_param", id, value);
+    if (res && res.ok === false) {
+      try {
+        const st = await call("get_state");
+        if (st) applyState(st);
+      } catch (e) { /* survive */ }
+    }
+    return res;
+  }
+
   function paramDecimals(p) {
     if (p.step > 0) {
       let d = 0;
@@ -1781,6 +1859,10 @@
     row.className = "prow";
     row.dataset.id = p.id;
     row.dataset.advanced = p.advanced ? "1" : "0";
+    row.dataset.scale = String(p.scale == null ? 0 : p.scale);
+    row.dataset.min = String(p.min);
+    row.dataset.max = String(p.max);
+    row.dataset.step = String(p.step == null ? 0 : p.step);
     if (p.value === null || p.value === undefined) row.classList.add("unknown");
 
     const lab = document.createElement("span");
@@ -1808,9 +1890,22 @@
       chip.setAttribute("aria-disabled", locked ? "true" : "false");
       chip.tabIndex = locked ? -1 : 0;
       if (!locked) {
-        chip.addEventListener("click", function () {
+        function toggleBoolChip() {
           const currently = chip.classList.contains("on");
-          call("set_param", p.id, currently ? 0 : 1);
+          const next = currently ? 0 : 1;
+          paramGesture = chip;
+          chip.classList.toggle("on", next >= 0.5);
+          chip.classList.toggle("off", next < 0.5);
+          sendParam(p.id, next).finally(function () {
+            if (paramGesture === chip) paramGesture = null;
+          });
+        }
+        chip.addEventListener("click", toggleBoolChip);
+        chip.addEventListener("keydown", function (ev) {
+          if (ev.key === " " || ev.key === "Enter") {
+            ev.preventDefault();
+            toggleBoolChip();
+          }
         });
       }
       ctl.appendChild(chip);
@@ -1837,7 +1932,7 @@
         }
         sel.addEventListener("pointerdown", function () { paramGesture = sel; });
         sel.addEventListener("change", function () {
-          call("set_param", p.id, Number(sel.value));
+          sendParam(p.id, Number(sel.value));
           if (paramGesture === sel) paramGesture = null;
         });
         sel.addEventListener("blur", function () {
@@ -1853,10 +1948,15 @@
       input.tabIndex = locked ? -1 : 0;
       if (locked) input.setAttribute("aria-readonly", "true");
       else input.classList.add("live");
-      input.min = String(p.min);
-      input.max = String(p.max);
-      input.step = p.step > 0 ? String(p.step) : "any";
-      input.value = String(p.value === null || p.value === undefined ? p.min : p.value);
+      const useLog = paramUsesLogScale(p);
+      input.min = useLog ? "0" : String(p.min);
+      input.max = useLog ? "1" : String(p.max);
+      input.step = useLog ? "any" : (p.step > 0 ? String(p.step) : "any");
+      input.dataset.logScale = useLog ? "1" : "0";
+      const startPos = sliderPositionFromValue(
+        p.value === null || p.value === undefined ? p.min : p.value, p
+      );
+      input.value = String(startPos);
       if (!locked) {
         function endParamGesture() {
           if (paramGesture === input) paramGesture = null;
@@ -1867,7 +1967,11 @@
         input.addEventListener("change", endParamGesture);
         input.addEventListener("blur", endParamGesture);
         input.addEventListener("input", function () {
-          call("set_param", p.id, Number(input.value));
+          const raw = Number(input.value);
+          const sent = useLog ? valueFromSliderPosition(raw, p) : quantizeParamValue(
+            raw, p.min, p.max, p.step
+          );
+          sendParam(p.id, sent);
         });
       }
       ctl.appendChild(input);
@@ -2045,6 +2149,9 @@
 
   function renderModel(model) {
     if (!els.strips || !model || !model.columns) return;
+    if (model.epoch !== modelEpoch && modelEpoch >= 0) {
+      applyWidgetMeters(null);
+    }
     keepNeutralStrips();
     // Replace every column except the Output strip: that one owns the live meter
     // bars and the volume/balance controls, which are v0 features that keep
@@ -2122,8 +2229,9 @@
     function takeEl(el) {
       const par = el && (el.parentNode || el.parent);
       if (!par || !par.removeChild) return;
+      const next = el.nextSibling;
       par.removeChild(el);
-      stash.push(el);
+      stash.push({ el: el, parent: par, next: next });
     }
     // Walk direct body children: avoids relying on querySelectorAll quirks in
     // headless regressions; step-4a stubs are always immediate column children.
@@ -2154,10 +2262,14 @@
   function restoreNeutralChrome(node) {
     const stash = node && node._pultNeutralStash;
     if (!stash || !stash.length) return;
-    const sep = node.querySelector(".strip-sep");
     for (let i = 0; i < stash.length; i++) {
-      if (sep && sep.nextSibling) node.insertBefore(stash[i], sep.nextSibling);
-      else node.appendChild(stash[i]);
+      const item = stash[i];
+      const el = item.el || item;
+      const par = item.parent || node;
+      const next = item.next;
+      if (par && par.insertBefore) par.insertBefore(el, next);
+      else if (next && next.parent === node) node.insertBefore(el, next);
+      else node.appendChild(el);
     }
     delete node._pultNeutralStash;
   }
@@ -2586,9 +2698,10 @@
   async function pollMeters() {
     try {
       const m = await call("get_meters");
-      if (m) applyMeters(m);
-      else blankMeters();
-    } catch (e) { /* survive */ }
+      applyMeters(m);
+    } catch (e) {
+      applyMeters(null);
+    }
     scheduleMeters();
   }
 
@@ -3146,5 +3259,14 @@
     applyMeters: applyMeters,
     applyWidgetMeters: applyWidgetMeters,
     applyModelSummary: applyModelSummary,
+    pollMeters: pollMeters,
+    paramScale: {
+      PARAM_SCALE_LOG: PARAM_SCALE_LOG,
+      logScaleOk: logScaleOk,
+      paramUsesLogScale: paramUsesLogScale,
+      sliderPositionFromValue: sliderPositionFromValue,
+      valueFromSliderPosition: valueFromSliderPosition,
+      quantizeParamValue: quantizeParamValue,
+    },
   };
 })();

@@ -123,6 +123,27 @@ class El {
     if (child.parent === this) child.parent = null;
     return child;
   }
+  get nextSibling() {
+    if (!this.parent) return null;
+    const idx = this.parent.children.indexOf(this);
+    return idx >= 0 && idx < this.parent.children.length - 1
+      ? this.parent.children[idx + 1] : null;
+  }
+  insertBefore(newChild, refChild) {
+    if (newChild.parent && newChild.parent.removeChild) newChild.parent.removeChild(newChild);
+    if (!refChild) {
+      this.appendChild(newChild);
+      return newChild;
+    }
+    const idx = this.children.indexOf(refChild);
+    if (idx < 0) {
+      this.appendChild(newChild);
+      return newChild;
+    }
+    newChild.parent = this;
+    this.children.splice(idx, 0, newChild);
+    return newChild;
+  }
   remove() { if (this.parent) this.parent.removeChild(this); }
   querySelector(sel) {
     const all = this.querySelectorAll(sel);
@@ -401,7 +422,17 @@ global.window = global;
 global.document = document;
 global.HTMLElement = El;
 
-vm.runInThisContext(fs.readFileSync(APP, "utf8"), { filename: APP });
+function bootApp() {
+  vm.runInThisContext(fs.readFileSync(APP, "utf8"), { filename: APP });
+}
+
+module.exports = { bootApp };
+
+if (require.main !== module) {
+  /* loaded as harness */
+} else {
+
+bootApp();
 
 const ui = window.__pultUi;
 if (!ui || typeof ui.renderModel !== "function" || typeof ui.applyMeters !== "function"
@@ -591,9 +622,47 @@ ui.applyModelSummary(null);
 assert(findById("agcMeters") && isConnected(findById("agcMeters")), "neutral restore keeps meter nodes");
 neutralSectionsHaveStubs();
 
-ui.renderModel(model(6));
-assertWidgetsLive();
-ui.applyMeters(sampleMeters());
-assert(visibleAgcRead() === "+2.5 dB", "meters after disconnect/reconnect cycle");
+(function testRestoreChromeParents() {
+  const eq = stripWith("eq");
+  assert(eq && eq.classList.contains("disabled-block"), "neutral eq regains disabled-block");
+  const head = eq.querySelector(".strip-h");
+  assert(head && head.querySelector(".tog"), "strip header toggle restored in .strip-h");
+  assert(eq.querySelector(".chip-row"), "chip-row restored as direct column child");
+})();
 
-console.log("OK d164 meter display dom");
+async function runPollMetersTest() {
+  if (typeof ui.pollMeters !== "function") {
+    fail("pollMeters must be exported on __pultUi");
+    return;
+  }
+  ui.renderModel(model(7));
+  ui.applyMeters(sampleMeters());
+  assert(visibleMbRead() === "-4.0", "precondition for pollMeters test");
+  let metersReply = null;
+  global.pywebview = global.pywebview || {};
+  global.pywebview.api = global.pywebview.api || {};
+  global.pywebview.api.get_meters = function () { return Promise.resolve(metersReply); };
+  metersReply = null;
+  await ui.pollMeters();
+  assert(visibleMbRead().indexOf("—") >= 0, "pollMeters(null get_meters) clears widgets via applyMeters");
+  assert(visibleAgcRead().indexOf("—") >= 0, "pollMeters clears AGC widgets");
+  metersReply = sampleMeters();
+  await ui.pollMeters();
+  assert(visibleMbRead() === "-4.0", "pollMeters repaints after non-null get_meters");
+  global.pywebview.api.get_meters = function () { return Promise.reject(new Error("net")); };
+  await ui.pollMeters();
+  assert(visibleMbRead().indexOf("—") >= 0, "pollMeters exception must applyMeters(null)");
+}
+
+runPollMetersTest().then(function () {
+  ui.renderModel(model(8));
+  assertWidgetsLive();
+  ui.applyMeters(sampleMeters());
+  assert(visibleAgcRead() === "+2.5 dB", "meters after disconnect/reconnect cycle");
+  console.log("OK d164 meter display dom");
+}).catch(function (e) {
+  fail(String(e));
+  process.exit(1);
+});
+
+}
