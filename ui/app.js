@@ -6,6 +6,31 @@
   // Must match meter_scale.METER_MARKS_DB (piecewise-linear, equal label spacing).
   const METER_MARKS_DB = [0, -3, -6, -9, -12, -15, -18, -24, -30, -36, -42, -48];
   const STATE_MS = 250;
+  /** Match bridge._PARAM_ERROR_TEXT for immediate UI refuse when state lags. */
+  const PARAM_REASON_TEXT = {
+    busy: "модуль занят",
+    bad_arg: "отклонено",
+    unauthorized: "нет права",
+    conflict: "конфликт",
+    rate_limited: "слишком часто",
+    stale_layout: "модель устарела",
+    stale_epoch: "модель устарела",
+    stale_session: "сессия устарела",
+    stale_boot: "модуль перезагрузился",
+    read_only: "только чтение",
+    hidden: "скрытый параметр",
+    service: "служебный параметр",
+    timeout: "нет ответа",
+    unconfirmed: "нет подтверждения",
+    ambiguous: "уточнение",
+    not_sent: "не отправлено",
+    unknown: "нет в модели",
+    offline: "нет связи",
+    failed: "ошибка модуля",
+    unsupported: "не поддерживается",
+    exception: "ошибка вызова",
+    no_model: "нет модели",
+  };
   const METERS_MS = 40; // ~25 Hz
   const DEVICE_PRESETS_MS = 1000;
   const LOG_DOM_KEEP = 2000;
@@ -1543,10 +1568,35 @@
     return live && live.by_id ? live.by_id[id] : null;
   }
 
+  function snapshotFreshForLocal(item, loc) {
+    if (!loc || !item) return true;
+    if (item.epoch != null && loc.epoch != null && Number(item.epoch) !== Number(loc.epoch)) {
+      return false;
+    }
+    if (item.session_id != null && loc.session_id != null
+      && Number(item.session_id) !== Number(loc.session_id)) {
+      return false;
+    }
+    return true;
+  }
+
   function authoritativeIsStale(id, item) {
     const loc = paramLocalById[id];
     if (!loc || !item || item.generation == null) return false;
+    if (!snapshotFreshForLocal(item, loc)) return true;
     return Number(loc.gen) > Number(item.generation);
+  }
+
+  function paramContextForIntent(id) {
+    const liveRoot = lastState && lastState.param_live;
+    const liveItem = liveItemForId(id);
+    const link = lastState && lastState.link;
+    return {
+      epoch: liveRoot && liveRoot.epoch != null ? Number(liveRoot.epoch) : null,
+      session_id: liveItem && liveItem.session_id != null
+        ? Number(liveItem.session_id)
+        : (link && link.session_id != null ? Number(link.session_id) : null),
+    };
   }
 
   function previewValueFromControl(row, control) {
@@ -1599,6 +1649,7 @@
       item.status === "pending" || item.status === "readback" || item.status === "ambiguous"
     );
     const authWins = !editing && item && item.generation != null && loc
+      && snapshotFreshForLocal(item, loc)
       && Number(item.generation) >= Number(loc.gen)
       && !showPending
       && (item.status === "live" || item.status === "confirmed");
@@ -1648,9 +1699,14 @@
       let metaMode = null;
       if (inPreview && preview != null) {
         chipVal = preview;
-        metaMode = "preview";
+        const olderSnap = item && item.generation != null && loc
+          && Number(loc.gen) > Number(item.generation);
+        metaMode = (editing || !olderSnap) ? "preview" : "pending";
       } else if (showPending && item.pending != null && !staleAuth) {
         chipVal = item.pending;
+        metaMode = "pending";
+      } else if (staleAuth && loc && loc.preview != null && snapshotFreshForLocal(item, loc)) {
+        chipVal = loc.preview;
         metaMode = "pending";
       }
       if (chipVal != null) {
@@ -2093,11 +2149,14 @@
     const token = control && control._paramGestureToken;
     const prev = paramLocalById[id] || {};
     const optimisticGen = Number(prev.gen || 0) + 1;
+    const ctx = paramContextForIntent(id);
     const intent = {
       gen: optimisticGen,
       preview: value,
       control: control,
       token: token,
+      epoch: ctx.epoch,
+      session_id: ctx.session_id,
     };
     paramLocalById[id] = intent;
     let res;
@@ -2115,11 +2174,22 @@
       paramLocalById[id] = intent;
     }
     if (res && res.ok === false) {
+      disarmParamGesture(control, token);
+      delete paramLocalById[id];
       try {
         const st = await call("get_state");
         if (st) applyState(st);
       } catch (e) { /* survive */ }
-      disarmParamGesture(control, token);
+      const row = control && control.closest(".prow");
+      let item = liveItemForId(id);
+      if (row && item && item.status !== "rejected" && res.reason) {
+        item = Object.assign({}, item, {
+          status: "rejected",
+          error: res.reason,
+          error_text: PARAM_REASON_TEXT[res.reason] || res.reason,
+        });
+        paintParamRowDisplay(row, item, {});
+      }
     }
     return res;
   }
@@ -3567,6 +3637,8 @@
     applyAuthoritativeParams: applyAuthoritativeParams,
     applyState: applyState,
     getParamGesture: function () { return paramGesture; },
+    disarmParamGesture: disarmParamGesture,
+    pollState: pollState,
     paintParamValueCell: paintParamValueCell,
     pollMeters: pollMeters,
     paramScale: {

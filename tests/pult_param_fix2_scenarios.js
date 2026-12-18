@@ -1,32 +1,47 @@
 "use strict";
 
+const SCENARIO_IDS = [
+  "range_sequence",
+  "bool_late_first_set_param",
+  "enum_change_pending_reject",
+  "refuse_immediate_ok_false",
+  "refuse_api_exception",
+  "refuse_no_response_poll",
+  "freshness_epoch_session",
+  "disconnect_reconnect_late_result",
+];
+
+/**
+ * @param {{ softFail?: boolean }} opts
+ * @returns {Promise<Array<{ id: string, outcome: 'pass'|'fail'|'crash', detail: string }>>}
+ */
 async function runParamFix2Scenarios(opts) {
   opts = opts || {};
   const soft = !!opts.softFail;
-  const failures = [];
+  const results = [];
 
-  function hardFail(msg) {
-    if (soft) {
-      failures.push(msg);
-      return;
-    }
-    throw new Error(msg);
+  function record(id, outcome, detail) {
+    results.push({ id: id, outcome: outcome, detail: detail || "" });
   }
 
   function assert(cond, msg) {
-    if (!cond) hardFail(msg);
+    if (!cond) throw new Error(msg);
   }
 
   function sleep(ms) {
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
   }
 
-  async function step(_name, fn) {
+  async function runScenario(id, fn) {
     try {
       await fn();
+      record(id, "pass", "");
     } catch (e) {
-      if (soft) failures.push(String(e.message || e));
-      else throw e;
+      const msg = String(e.message || e);
+      if (soft) {
+        const crash = e instanceof TypeError || e instanceof ReferenceError;
+        record(id, crash ? "crash" : "fail", msg);
+      } else throw e;
     }
   }
 
@@ -34,9 +49,23 @@ async function runParamFix2Scenarios(opts) {
 
   function paramState(byId, extra) {
     extra = extra || {};
+    const epoch = extra.epoch != null ? extra.epoch : 1;
+    const sessionId = extra.session_id != null ? extra.session_id : 1;
+    const withCtx = {};
+    Object.keys(byId).forEach(function (k) {
+      const v = Object.assign({}, byId[k]);
+      if (v.epoch == null) v.epoch = epoch;
+      if (v.session_id == null) v.session_id = sessionId;
+      withCtx[k] = v;
+    });
     return Object.assign({
-      model: { epoch: 1, param_count: 1, slot_count: 1, layout_fp: 1, proto: 1 },
-      param_live: { epoch: 1, layout_fp: 1, by_id: byId },
+      model: {
+        epoch: epoch, param_count: 1, slot_count: 1, layout_fp: 1, proto: 1,
+      },
+      param_live: { epoch: epoch, layout_fp: 1, by_id: withCtx },
+      link: { session_id: sessionId, can_write: true, role: 3 },
+      port_open: extra.port_open !== false,
+      link_status: extra.link_status || "online",
     }, extra);
   }
 
@@ -92,15 +121,19 @@ async function runParamFix2Scenarios(opts) {
     return Promise.resolve({ ok: true, generation: setCalls.length });
   };
   let stateImpl = function () { return Promise.resolve({}); };
+  let stateClock = 0;
 
   window.pywebview = {
     api: {
       set_param: function (id, v) { return setParamImpl(id, v); },
-      get_state: function () { return stateImpl(); },
+      get_state: function () {
+        stateClock += 1;
+        return stateImpl(stateClock);
+      },
     },
   };
 
-  await step("range_sequence", async function () {
+  await runScenario("range_sequence", async function () {
     setCalls.length = 0;
     ui.renderModel({
       epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
@@ -157,7 +190,7 @@ async function runParamFix2Scenarios(opts) {
     assert(!rangeRow.classList.contains("param-pending"), "confirmed clears pending");
   });
 
-  await step("bool_late_first_set_param", async function () {
+  await runScenario("bool_late_first_set_param", async function () {
     setCalls.length = 0;
     document.getElementById("strips").innerHTML = "";
     let resolveFirst;
@@ -185,8 +218,25 @@ async function runParamFix2Scenarios(opts) {
     assert(setCalls[0] === 1 && setCalls[1] === 0, "OFF→ON→OFF wire order");
     assert(ui.getParamGesture() === chip, "second gesture survives first in flight");
     assert(chip.classList.contains("off") && chip.textContent === "выкл", "OFF preview");
+
     resolveFirst({ ok: true, generation: 1 });
     await sleep(25);
+    if (ui.disarmParamGesture) {
+      ui.disarmParamGesture(chip, chip._paramGestureToken);
+      assert(ui.getParamGesture() === null, "gesture ended before stale snapshot");
+    }
+
+    ui.applyState(paramState({
+      "tone.hpf_on": {
+        value: 0, text: "выкл", status: "pending", pending: 0, generation: 2,
+        error_text: "",
+      },
+    }, { session_id: 1 }));
+    assert(boolRow.classList.contains("param-pending"),
+      "second operation pending visible");
+    assert(chip.classList.contains("off") && chip.textContent === "выкл",
+      "pending second op still OFF");
+
     ui.applyState(paramState({
       "tone.hpf_on": {
         value: 0, text: "выкл", status: "pending", pending: 1, generation: 1,
@@ -194,16 +244,19 @@ async function runParamFix2Scenarios(opts) {
       },
     }));
     assert(chip.classList.contains("off") && chip.textContent === "выкл",
-      "stale snapshot must not restore first operation");
+      "stale gen1 snapshot must not restore first operation");
+    assert(boolRow.classList.contains("param-pending"),
+      "still pending on second operation after stale gen1");
   });
 
-  await step("enum_change_pending_reject", async function () {
+  await runScenario("enum_change_pending_reject", async function () {
     document.getElementById("strips").innerHTML = "";
     setCalls.length = 0;
     setParamImpl = function (_id, v) {
       setCalls.push(v);
       return Promise.resolve({ ok: true, generation: setCalls.length });
     };
+    stateImpl = function () { return Promise.resolve({}); };
     ui.renderModel({
       epoch: 3, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
       read_only: false, columns: [enumColumn()],
@@ -226,6 +279,11 @@ async function runParamFix2Scenarios(opts) {
       },
     }));
     assert(sel.value === "1", "pending shows target index");
+    assert(enumRow.classList.contains("param-pending"), "enum pending row mark");
+    const pendLbl = enumRow.querySelector(".pmeta .ppend");
+    assert(pendLbl && pendLbl.textContent.indexOf("ждём") >= 0,
+      "enum pending indication");
+
     setParamImpl = function () {
       return Promise.resolve({ ok: false, reason: "offline" });
     };
@@ -239,21 +297,26 @@ async function runParamFix2Scenarios(opts) {
     };
     sel.value = "2";
     sel.dispatchEvent({ type: "change" });
-    await sleep(30);
-    ui.applyState(paramState({
-      "tone.mode": {
-        value: 0, text: "A", status: "rejected", generation: 4,
-        error_text: "нет связи", error: "offline",
-      },
-    }));
+    await sleep(40);
     assert(sel.value === "0", "rollback to confirmed");
     assert(enumRow.querySelector(".perr").textContent.indexOf("нет связи") >= 0,
       "refusal reason visible");
+    assert(!enumRow.classList.contains("param-pending"), "reject clears pending");
   });
 
-  await step("refuse_exception_noresp", async function () {
-    if (opts.skipApiException) return;
+  await runScenario("refuse_immediate_ok_false", async function () {
     document.getElementById("strips").innerHTML = "";
+    setParamImpl = function () {
+      return Promise.resolve({ ok: false, reason: "offline" });
+    };
+    stateImpl = function () {
+      return Promise.resolve(paramState({
+        "tone.hpf_on": {
+          value: 0, text: "выкл", status: "rejected", generation: 2,
+          error_text: "нет связи", error: "offline",
+        },
+      }));
+    };
     ui.renderModel({
       epoch: 4, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
       read_only: false, columns: [boolColumn()],
@@ -265,53 +328,155 @@ async function runParamFix2Scenarios(opts) {
     }));
     const row = prow("tone.hpf_on");
     const chip = row.querySelector(".pchip:not(.enum)");
+    chip.click();
+    await sleep(40);
+    assert(chip.textContent === "выкл" && chip.classList.contains("off"),
+      "immediate refuse rolls back text/class before any test snapshot");
+    assert(row.querySelector(".perr").textContent.indexOf("нет связи") >= 0,
+      "refusal reason visible");
+    assert(row.classList.contains("param-bad"), "param-bad on refuse");
+  });
+
+  await runScenario("refuse_api_exception", async function () {
+    document.getElementById("strips").innerHTML = "";
+    setParamImpl = function () { return Promise.reject(new Error("api")); };
     stateImpl = function () {
       return Promise.resolve(paramState({
         "tone.hpf_on": {
-          value: 0, text: "выкл", status: "rejected", generation: 5,
-          error_text: "нет связи", error: "offline",
+          value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
         },
       }));
     };
-    setParamImpl = function () {
-      return Promise.resolve({ ok: false, reason: "offline" });
-    };
+    ui.renderModel({
+      epoch: 4, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
+      read_only: false, columns: [boolColumn()],
+    });
+    ui.applyState(paramState({
+      "tone.hpf_on": {
+        value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
+      },
+    }));
+    const row = prow("tone.hpf_on");
+    const chip = row.querySelector(".pchip:not(.enum)");
     chip.click();
-    await sleep(30);
+    await sleep(40);
     assert(chip.textContent === "выкл" && chip.classList.contains("off"),
-      "immediate refuse rolls back text/class");
-    assert(row.querySelector(".perr"), "refusal visible");
-
-    setParamImpl = function () { return Promise.reject(new Error("api")); };
-    chip.click();
-    await sleep(20);
-    ui.applyState(paramState({
-      "tone.hpf_on": {
-        value: 0, text: "выкл", status: "rejected", generation: 6,
-        error_text: "ошибка API", error: "exception",
-      },
-    }));
-    assert(chip.classList.contains("off"), "exception path not stuck ON");
-
-    setParamImpl = function () { return new Promise(function () {}); };
-    chip.click();
-    await sleep(10);
-    ui.applyState(paramState({
-      "tone.hpf_on": {
-        value: 0, text: "выкл", status: "rejected", generation: 7,
-        error_text: "таймаут", error: "unconfirmed",
-      },
-    }));
-    assert(!row.classList.contains("param-pending"), "no-response does not hang pending");
+      "exception rolls back text/class");
+    assert(row.querySelector(".perr").textContent.indexOf("ошибка вызова") >= 0,
+      "visible refusal from UI path");
+    assert(!row.classList.contains("param-pending"), "exception does not hang pending");
   });
 
-  await step("disconnect_reconnect_late_result", async function () {
+  await runScenario("refuse_no_response_poll", async function () {
+    document.getElementById("strips").innerHTML = "";
+    const writeStarted = { t: 0 };
+    setParamImpl = function () {
+      writeStarted.t = Date.now();
+      return new Promise(function () {});
+    };
+    stateImpl = function () {
+      const pending = paramState({
+        "tone.hpf_on": {
+          value: 0, text: "выкл", status: "pending", pending: 1, generation: 2,
+          error_text: "",
+        },
+      });
+      if (writeStarted.t && Date.now() - writeStarted.t > 30) {
+        return Promise.resolve(paramState({
+          "tone.hpf_on": {
+            value: 0, text: "выкл", status: "rejected", generation: 3,
+            error_text: "нет подтверждения", error: "unconfirmed",
+          },
+        }));
+      }
+      return Promise.resolve(pending);
+    };
+    ui.renderModel({
+      epoch: 4, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
+      read_only: false, columns: [boolColumn()],
+    });
+    ui.applyState(paramState({
+      "tone.hpf_on": {
+        value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
+      },
+    }));
+    const row = prow("tone.hpf_on");
+    const chip = row.querySelector(".pchip:not(.enum)");
+    chip.click();
+    await sleep(10);
+    assert(row.classList.contains("param-preview") || row.classList.contains("param-pending"),
+      "write in flight shows preview or bridge pending");
+    let st = await window.pywebview.api.get_state();
+    if (st) ui.applyState(st);
+    await sleep(50);
+    st = await window.pywebview.api.get_state();
+    if (st) ui.applyState(st);
+    assert(!row.classList.contains("param-pending"),
+      "poll get_state with bridge unconfirmed must clear pending");
+    assert(row.querySelector(".perr").textContent.indexOf("нет подтверждения") >= 0,
+      "unconfirmed reason visible via poll path");
+  });
+
+  await runScenario("freshness_epoch_session", async function () {
+    document.getElementById("strips").innerHTML = "";
+    setCalls.length = 0;
+    setParamImpl = function (_id, v) {
+      setCalls.push(v);
+      return Promise.resolve({ ok: true, generation: 2 });
+    };
+    stateImpl = function () { return Promise.resolve({}); };
+    ui.renderModel({
+      epoch: 10, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
+      read_only: false, columns: [floatColumn()],
+    });
+    ui.applyState(paramState({
+      "tone.ls_gain": {
+        value: 0, text: "0.00", status: "live", generation: 1, error_text: "",
+      },
+    }, { epoch: 10, session_id: 100 }));
+    const row = prow("tone.ls_gain");
+    const inp = row.querySelector("input[type=range]");
+    inp.dispatchEvent({ type: "pointerdown" });
+    inp.value = String(6);
+    inp.dispatchEvent({ type: "input" });
+    await sleep(10);
+    assert(row.querySelector(".pval").textContent.indexOf("6.0") >= 0, "preview armed");
+    assert(ui.getParamGesture() === inp, "gesture armed");
+
+    const foreignEpoch = paramState({
+      "tone.ls_gain": {
+        value: 0, text: "0.00", status: "live", generation: 99,
+        error_text: "", epoch: 11, session_id: 100,
+      },
+    }, { epoch: 11, session_id: 100 });
+    delete foreignEpoch.model;
+    ui.applyState(foreignEpoch);
+    assert(ui.getParamGesture() === inp, "foreign epoch must not disarm gesture");
+    assert(row.querySelector(".pval").textContent.indexOf("6.0") >= 0,
+      "foreign epoch must not roll back preview");
+    assert(Number(inp.value) === 6, "slider stays on preview");
+
+    const foreignSession = paramState({
+      "tone.ls_gain": {
+        value: 0, text: "0.00", status: "live", generation: 99,
+        error_text: "", epoch: 10, session_id: 200,
+      },
+    }, { epoch: 10, session_id: 200 });
+    delete foreignSession.model;
+    ui.applyState(foreignSession);
+    assert(ui.getParamGesture() === inp, "foreign session must not disarm gesture");
+    assert(row.querySelector(".pval").textContent.indexOf("6.0") >= 0,
+      "foreign session must not roll back preview");
+  });
+
+  await runScenario("disconnect_reconnect_late_result", async function () {
     document.getElementById("strips").innerHTML = "";
     setCalls.length = 0;
     setParamImpl = function (_id, v) {
       setCalls.push(v);
       return Promise.resolve({ ok: true, generation: setCalls.length });
     };
+    stateImpl = function () { return Promise.resolve({}); };
     ui.renderModel({
       epoch: 5, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
       read_only: false, columns: [floatColumn()],
@@ -355,16 +520,20 @@ async function runParamFix2Scenarios(opts) {
     }));
     assert(Number(inp.value) === 4, "late reconnect result must not overwrite new preview");
     assert(setCalls.length === n1, "stale must not trigger new set_param");
+    if (ui.disarmParamGesture) {
+      ui.disarmParamGesture(inp, inp._paramGestureToken);
+    }
     ui.applyState(paramState({
       "tone.ls_gain": {
         value: 4, text: "4.00", status: "live", generation: 4, error_text: "",
       },
     }));
-    assert(rRow.querySelector(".pval").textContent.indexOf("4.00") >= 0,
-      "authoritative device value wins");
+    const shown = rRow.querySelector(".pval").textContent;
+    assert(shown.indexOf("4.00") >= 0,
+      "authoritative device value wins, got: " + shown);
   });
 
-  return failures;
+  return results;
 }
 
-module.exports = { runParamFix2Scenarios };
+module.exports = { runParamFix2Scenarios, SCENARIO_IDS };

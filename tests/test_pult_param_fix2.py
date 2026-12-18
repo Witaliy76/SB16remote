@@ -59,8 +59,21 @@ class TestParamFix2Dom(unittest.TestCase):
         )
         store_ev.parent.mkdir(parents=True, exist_ok=True)
         store_ev.write_text(evidence.read_text(encoding="utf-8"), encoding="utf-8")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = (proc.stdout or "") + (proc.stderr or "")
+        self.assertEqual(proc.returncode, 0, out)
         self.assertIn("OK red probe", proc.stdout)
+        self.assertIn("RED per-scenario", proc.stdout)
+        for sid in (
+            "range_sequence",
+            "bool_late_first_set_param",
+            "enum_change_pending_reject",
+            "refuse_immediate_ok_false",
+            "refuse_api_exception",
+            "refuse_no_response_poll",
+            "freshness_epoch_session",
+            "disconnect_reconnect_late_result",
+        ):
+            self.assertIn(sid + ":", out, "missing per-scenario RED line for " + sid)
 
     def test_fix2_dom_apply_state_path(self) -> None:
         _run_node("pult_param_fix2_dom.js")
