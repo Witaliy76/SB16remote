@@ -3323,6 +3323,7 @@
     applyAuthoritativeParams: applyAuthoritativeParams,
     applyState: applyState,
     getParamGesture: function () { return paramGesture; },
+    paintParamValueCell: paintParamValueCell,
     pollMeters: pollMeters,
     paramScale: {
       PARAM_SCALE_LOG: PARAM_SCALE_LOG,
