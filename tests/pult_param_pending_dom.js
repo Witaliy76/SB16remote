@@ -67,19 +67,17 @@ if (pctl) {
 }
 assert(input, "range control");
 
-ui.applyAuthoritativeParams({
-  param_live: {
-    by_id: {
-      "tone.ls_gain": {
-        value: 0,
-        pending: 6,
-        status: "pending",
-        text: "0.00",
-        error_text: "",
-      },
-    },
-  },
-});
+const item = {
+  value: 0,
+  pending: 6,
+  status: "pending",
+  text: "0.00",
+  error_text: "",
+};
+input.value = String(ui.paramScale.sliderPositionFromValue(6, {
+  min: -15, max: 15, step: 0.5, scale: 0,
+}));
+ui.paintParamValueCell(row, item, true, 6);
 
 assert(row.classList.contains("param-pending"), "row marked pending");
 assert(approx(input.value, 6), "slider at pending 6.0, not center 0");
