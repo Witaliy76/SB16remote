@@ -120,6 +120,14 @@ class El {
       fns[i]({ preventDefault: function () {}, key: "Enter" });
     }
   }
+  blur() {
+    const fns = this._listeners.blur || [];
+    for (let i = 0; i < fns.length; i++) fns[i]({});
+  }
+  focus() {
+    const fns = this._listeners.focus || [];
+    for (let i = 0; i < fns.length; i++) fns[i]({});
+  }
   dispatchEvent(ev) {
     const t = ev && ev.type ? ev.type : "event";
     const fns = this._listeners[t] || [];

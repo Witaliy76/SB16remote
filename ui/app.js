@@ -1645,6 +1645,10 @@
       ? options.editing
       : ((control && paramGesture === control) || (chipCtl && paramGesture === chipCtl));
     const loc = paramLocalById[id];
+    const foreignSnap = !!(loc && item && !snapshotFreshForLocal(item, loc));
+    const metaItem = foreignSnap && loc && loc.confirmedText != null
+      ? Object.assign({}, item, { text: loc.confirmedText })
+      : item;
     const showPending = item && (
       item.status === "pending" || item.status === "readback" || item.status === "ambiguous"
     );
@@ -1715,7 +1719,7 @@
         chipCtl.classList.toggle("off", Number(chipVal) < 0.5);
         row.classList.toggle("param-preview", metaMode === "preview");
         row.classList.toggle("param-pending", metaMode === "pending");
-        paintParamMetaLine(row, item, { mode: metaMode, preview: chipVal });
+        paintParamMetaLine(row, metaItem, { mode: metaMode, preview: chipVal });
         valClearChipRow(row);
       } else if (item) {
         chipCtl.textContent = item.text;
@@ -1802,7 +1806,11 @@
       unit.textContent = unitCopy;
       val.appendChild(unit);
     }
-    paintParamMetaLine(row, item, { mode: "preview", preview: preview });
+    const locPv = paramLocalById[row && row.dataset.id];
+    const metaRow = locPv && locPv.confirmedText != null
+      ? Object.assign({}, item, { text: locPv.confirmedText })
+      : item;
+    paintParamMetaLine(row, metaRow, { mode: "preview", preview: preview });
   }
 
   function applyAuthoritativeParams(st) {
@@ -2150,6 +2158,7 @@
     const prev = paramLocalById[id] || {};
     const optimisticGen = Number(prev.gen || 0) + 1;
     const ctx = paramContextForIntent(id);
+    const liveAtSend = liveItemForId(id);
     const intent = {
       gen: optimisticGen,
       preview: value,
@@ -2157,6 +2166,7 @@
       token: token,
       epoch: ctx.epoch,
       session_id: ctx.session_id,
+      confirmedText: liveAtSend && liveAtSend.text != null ? liveAtSend.text : null,
     };
     paramLocalById[id] = intent;
     let res;
@@ -2264,6 +2274,9 @@
           sendParam(p.id, next, chip);
         }
         chip.addEventListener("click", toggleBoolChip);
+        chip.addEventListener("blur", function () {
+          disarmParamGesture(chip, chip._paramGestureToken);
+        });
         chip.addEventListener("keydown", function (ev) {
           if (ev.key === " " || ev.key === "Enter") {
             ev.preventDefault();

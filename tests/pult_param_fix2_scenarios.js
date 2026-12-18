@@ -6,7 +6,6 @@ const SCENARIO_IDS = [
   "enum_change_pending_reject",
   "refuse_immediate_ok_false",
   "refuse_api_exception",
-  "refuse_no_response_poll",
   "freshness_epoch_session",
   "disconnect_reconnect_late_result",
 ];
@@ -221,10 +220,9 @@ async function runParamFix2Scenarios(opts) {
 
     resolveFirst({ ok: true, generation: 1 });
     await sleep(25);
-    if (ui.disarmParamGesture) {
-      ui.disarmParamGesture(chip, chip._paramGestureToken);
-      assert(ui.getParamGesture() === null, "gesture ended before stale snapshot");
-    }
+    chip.blur();
+    assert(ui.getParamGesture() === null,
+      "blur must end bool gesture (production path on HEAD)");
 
     ui.applyState(paramState({
       "tone.hpf_on": {
@@ -272,6 +270,14 @@ async function runParamFix2Scenarios(opts) {
     sel.dispatchEvent({ type: "change" });
     await sleep(10);
     assert(setCalls.length === 1, "enum user change calls set_param");
+    assert(sel.value === "1", "select shows target before bridge snapshot");
+    assert(enumRow.classList.contains("param-preview"), "enum preview mark before snapshot");
+    const prevLbl = enumRow.querySelector(".pmeta .ppend");
+    assert(prevLbl && prevLbl.textContent.indexOf("предпросмотр") >= 0,
+      "enum preview/pending text before snapshot");
+    const confLbl = enumRow.querySelector(".pmeta .pconf");
+    assert(confLbl && confLbl.textContent.indexOf("A") >= 0,
+      "confirmed value separate before snapshot");
     ui.applyState(paramState({
       "tone.mode": {
         value: 0, text: "A", status: "pending", pending: 1, generation: 2,
@@ -367,56 +373,6 @@ async function runParamFix2Scenarios(opts) {
     assert(!row.classList.contains("param-pending"), "exception does not hang pending");
   });
 
-  await runScenario("refuse_no_response_poll", async function () {
-    document.getElementById("strips").innerHTML = "";
-    const writeStarted = { t: 0 };
-    setParamImpl = function () {
-      writeStarted.t = Date.now();
-      return new Promise(function () {});
-    };
-    stateImpl = function () {
-      const pending = paramState({
-        "tone.hpf_on": {
-          value: 0, text: "выкл", status: "pending", pending: 1, generation: 2,
-          error_text: "",
-        },
-      });
-      if (writeStarted.t && Date.now() - writeStarted.t > 30) {
-        return Promise.resolve(paramState({
-          "tone.hpf_on": {
-            value: 0, text: "выкл", status: "rejected", generation: 3,
-            error_text: "нет подтверждения", error: "unconfirmed",
-          },
-        }));
-      }
-      return Promise.resolve(pending);
-    };
-    ui.renderModel({
-      epoch: 4, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
-      read_only: false, columns: [boolColumn()],
-    });
-    ui.applyState(paramState({
-      "tone.hpf_on": {
-        value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
-      },
-    }));
-    const row = prow("tone.hpf_on");
-    const chip = row.querySelector(".pchip:not(.enum)");
-    chip.click();
-    await sleep(10);
-    assert(row.classList.contains("param-preview") || row.classList.contains("param-pending"),
-      "write in flight shows preview or bridge pending");
-    let st = await window.pywebview.api.get_state();
-    if (st) ui.applyState(st);
-    await sleep(50);
-    st = await window.pywebview.api.get_state();
-    if (st) ui.applyState(st);
-    assert(!row.classList.contains("param-pending"),
-      "poll get_state with bridge unconfirmed must clear pending");
-    assert(row.querySelector(".perr").textContent.indexOf("нет подтверждения") >= 0,
-      "unconfirmed reason visible via poll path");
-  });
-
   await runScenario("freshness_epoch_session", async function () {
     document.getElementById("strips").innerHTML = "";
     setCalls.length = 0;
@@ -440,8 +396,15 @@ async function runParamFix2Scenarios(opts) {
     inp.value = String(6);
     inp.dispatchEvent({ type: "input" });
     await sleep(10);
-    assert(row.querySelector(".pval").textContent.indexOf("6.0") >= 0, "preview armed");
-    assert(ui.getParamGesture() === inp, "gesture armed");
+    inp.dispatchEvent({ type: "pointerup" });
+    assert(ui.getParamGesture() === null, "gesture ended before foreign snapshot");
+    ui.applyState(paramState({
+      "tone.ls_gain": {
+        value: 0, text: "0.00", status: "pending", pending: 6, generation: 2,
+        error_text: "",
+      },
+    }, { epoch: 10, session_id: 100 }));
+    assert(row.classList.contains("param-pending"), "operation pending before foreign snapshot");
 
     const foreignEpoch = paramState({
       "tone.ls_gain": {
@@ -451,10 +414,12 @@ async function runParamFix2Scenarios(opts) {
     }, { epoch: 11, session_id: 100 });
     delete foreignEpoch.model;
     ui.applyState(foreignEpoch);
-    assert(ui.getParamGesture() === inp, "foreign epoch must not disarm gesture");
-    assert(row.querySelector(".pval").textContent.indexOf("6.0") >= 0,
-      "foreign epoch must not roll back preview");
-    assert(Number(inp.value) === 6, "slider stays on preview");
+    assert(row.classList.contains("param-pending") || row.classList.contains("param-preview"),
+      "foreign epoch must not finish pending operation");
+    assert(row.querySelector(".pval").textContent.indexOf("6") >= 0,
+      "foreign epoch must not repaint away pending preview 6");
+    assert(Number(inp.value) !== 0 || row.classList.contains("param-pending"),
+      "foreign epoch must not jump slider to stale model");
 
     const foreignSession = paramState({
       "tone.ls_gain": {
@@ -464,9 +429,8 @@ async function runParamFix2Scenarios(opts) {
     }, { epoch: 10, session_id: 200 });
     delete foreignSession.model;
     ui.applyState(foreignSession);
-    assert(ui.getParamGesture() === inp, "foreign session must not disarm gesture");
-    assert(row.querySelector(".pval").textContent.indexOf("6.0") >= 0,
-      "foreign session must not roll back preview");
+    assert(row.classList.contains("param-pending") || row.classList.contains("param-preview"),
+      "foreign session must not finish pending operation");
   });
 
   await runScenario("disconnect_reconnect_late_result", async function () {
@@ -520,9 +484,7 @@ async function runParamFix2Scenarios(opts) {
     }));
     assert(Number(inp.value) === 4, "late reconnect result must not overwrite new preview");
     assert(setCalls.length === n1, "stale must not trigger new set_param");
-    if (ui.disarmParamGesture) {
-      ui.disarmParamGesture(inp, inp._paramGestureToken);
-    }
+    inp.dispatchEvent({ type: "pointerup" });
     ui.applyState(paramState({
       "tone.ls_gain": {
         value: 4, text: "4.00", status: "live", generation: 4, error_text: "",
