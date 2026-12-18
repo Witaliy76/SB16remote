@@ -12,6 +12,12 @@
   const LOG_H_MIN = 100;
   const LOG_MAIN_RESERVE = 360; // strips + volume usable at ~700px window
 
+  /** Active slider/select/chip; pointer-down only — not focus. */
+  let paramGesture = null;
+  let paramGestureToken = 0;
+  /** Latest user intent per param id (preview + generation from bridge). */
+  const paramLocalById = {};
+
   const els = {
     demoBadge: document.getElementById("demoBadge"),
     demoPanel: document.getElementById("demoPanel"),
@@ -1519,6 +1525,208 @@
     }
   }
 
+  function armParamGesture(control) {
+    paramGesture = control;
+    const token = ++paramGestureToken;
+    control._paramGestureToken = token;
+    return token;
+  }
+
+  function disarmParamGesture(control, token) {
+    if (control && control._paramGestureToken === token && paramGesture === control) {
+      paramGesture = null;
+    }
+  }
+
+  function liveItemForId(id) {
+    const live = lastState && lastState.param_live;
+    return live && live.by_id ? live.by_id[id] : null;
+  }
+
+  function authoritativeIsStale(id, item) {
+    const loc = paramLocalById[id];
+    if (!loc || !item || item.generation == null) return false;
+    return Number(loc.gen) > Number(item.generation);
+  }
+
+  function previewValueFromControl(row, control) {
+    const meta = paramMetaFromRow(row);
+    const metaP = { min: meta.min, max: meta.max, step: meta.step, scale: meta.scale };
+    if (control.type === "range") {
+      const raw = Number(control.value);
+      return paramUsesLogScale(metaP)
+        ? valueFromSliderPosition(raw, metaP)
+        : quantizeParamValue(raw, meta.min, meta.max, meta.step);
+    }
+    if (control.tagName === "SELECT") return Number(control.value);
+    return null;
+  }
+
+  function boolChipText(chip, value) {
+    const off = chip.dataset.offText || "выкл";
+    const on = chip.dataset.onText || "вкл";
+    return Number(value) >= 0.5 ? on : off;
+  }
+
+  function paintParamError(row, item) {
+    let err = row.querySelector(".perr");
+    if (item && item.error_text) {
+      if (!err) {
+        err = document.createElement("span");
+        err.className = "perr";
+        row.appendChild(err);
+      }
+      err.textContent = item.error_text;
+      row.classList.add("param-bad");
+      row.classList.remove("param-pending", "param-preview");
+    } else if (err) {
+      err.remove();
+      row.classList.remove("param-bad");
+    }
+  }
+
+  function paintParamRowDisplay(row, item, options) {
+    options = options || {};
+    const id = row.dataset.id;
+    const chipCtl = row.querySelector(".pchip:not(.enum)");
+    const enumChip = row.querySelector(".pchip.enum");
+    const control = row.querySelector("input, select");
+    const editing = options.editing != null
+      ? options.editing
+      : ((control && paramGesture === control) || (chipCtl && paramGesture === chipCtl));
+    const staleAuth = item && authoritativeIsStale(id, item);
+    const loc = paramLocalById[id];
+    const showPending = item && (
+      item.status === "pending" || item.status === "readback" || item.status === "ambiguous"
+    );
+    let preview = options.preview;
+    if (preview == null && editing && control) preview = previewValueFromControl(row, control);
+    if (preview == null && staleAuth && loc && loc.preview != null) preview = loc.preview;
+
+    let sliderTarget = item ? item.value : null;
+    if (showPending && item.pending != null && !staleAuth) sliderTarget = item.pending;
+    if (staleAuth && preview != null) sliderTarget = preview;
+
+    if (!editing && control && control.type === "range" && sliderTarget != null) {
+      const meta = paramMetaFromRow(row);
+      const metaP = { min: meta.min, max: meta.max, step: meta.step, scale: meta.scale };
+      const pos = sliderPositionFromValue(Number(sliderTarget), metaP);
+      control.value = String(pos);
+    }
+    if (!editing && control && control.tagName === "SELECT") {
+      const selVal = showPending && item.pending != null && !staleAuth
+        ? item.pending
+        : (staleAuth && preview != null ? preview : item.value);
+      if (selVal != null) control.value = String(Math.round(Number(selVal)));
+    }
+
+    const inPreview = editing || (staleAuth && preview != null);
+    if (chipCtl) {
+      let chipVal = null;
+      let metaMode = null;
+      if (inPreview && preview != null) {
+        chipVal = preview;
+        metaMode = "preview";
+      } else if (showPending && item.pending != null && !staleAuth) {
+        chipVal = item.pending;
+        metaMode = "pending";
+      }
+      if (chipVal != null) {
+        chipCtl.textContent = boolChipText(chipCtl, chipVal);
+        chipCtl.classList.toggle("on", Number(chipVal) >= 0.5);
+        chipCtl.classList.toggle("off", Number(chipVal) < 0.5);
+        row.classList.toggle("param-preview", metaMode === "preview");
+        row.classList.toggle("param-pending", metaMode === "pending");
+        paintParamMetaLine(row, item, { mode: metaMode, preview: chipVal });
+        valClearChipRow(row);
+      } else if (item) {
+        chipCtl.textContent = item.text;
+        chipCtl.classList.toggle("on", Number(item.value) >= 0.5);
+        chipCtl.classList.toggle("off", Number(item.value) < 0.5);
+        row.classList.remove("param-preview", "param-pending");
+        clearParamMeta(row);
+      }
+    } else if (enumChip && item && showPending && item.pending != null && !staleAuth) {
+      const labels = (enumChip.title || "").split(" · ");
+      const idx = Math.round(Number(item.pending));
+      enumChip.textContent = labels[idx] || item.text;
+      row.classList.add("param-pending");
+    } else if (enumChip && item) {
+      enumChip.textContent = item.text;
+      row.classList.remove("param-pending", "param-preview");
+    } else if (!row.querySelector(".pchip")) {
+      if (inPreview && preview != null) {
+        paintParamPreviewCell(row, item, preview);
+      } else if (showPending && item.pending != null) {
+        paintParamValueCell(row, item, true, item.pending);
+      } else if (item) {
+        paintParamValueCell(row, item, false, item.value);
+      }
+    }
+
+    paintParamError(row, item);
+
+    if (item && !inPreview && !showPending && item.status !== "rejected") {
+      if (!loc || !staleAuth) delete paramLocalById[id];
+    }
+  }
+
+  function valClearChipRow(row) {
+    const val = row.querySelector(".pval");
+    if (val) val.textContent = "";
+  }
+
+  function clearParamMeta(row) {
+    const meta = row.querySelector(".pmeta");
+    if (meta) meta.textContent = "";
+    row.classList.remove("param-pending", "param-preview");
+  }
+
+  function paintParamMetaLine(row, item, info) {
+    const metaRow = ensureParamMetaRow(row);
+    metaRow.textContent = "";
+    const pend = document.createElement("span");
+    pend.className = "ppend";
+    if (info.mode === "preview") {
+      pend.textContent = "предпросмотр";
+      row.classList.add("param-preview");
+    } else {
+      pend.textContent = "ждём запись";
+      row.classList.add("param-pending");
+    }
+    metaRow.appendChild(pend);
+    if (item && item.text != null) {
+      const conf = document.createElement("span");
+      conf.className = "pconf";
+      const u0 = row.querySelector(".pval .punit");
+      const u = u0 ? " " + u0.textContent : "";
+      conf.textContent = " в модуле " + item.text + u;
+      metaRow.appendChild(conf);
+    }
+  }
+
+  function paintParamPreviewCell(row, item, preview) {
+    const val = row.querySelector(".pval");
+    if (!val) return;
+    const u0 = val.querySelector(".punit");
+    const unitCopy = u0 ? u0.textContent : "";
+    row.classList.add("param-preview");
+    row.classList.remove("param-pending");
+    const main = formatParamNumber(row, preview);
+    val.textContent = "";
+    const mainNode = document.createElement("span");
+    mainNode.className = "pnum";
+    mainNode.textContent = main;
+    val.appendChild(mainNode);
+    if (unitCopy) {
+      const unit = document.createElement("span");
+      unit.className = "punit";
+      unit.textContent = unitCopy;
+      val.appendChild(unit);
+    }
+    paintParamMetaLine(row, item, { mode: "preview", preview: preview });
+  }
+
   function applyAuthoritativeParams(st) {
     const live = st && st.param_live;
     if (!live || !live.by_id) return;
@@ -1528,48 +1736,7 @@
       const id = row.dataset.id;
       const item = live.by_id[id];
       if (!item) continue;
-      const chipCtl = row.querySelector(".pchip:not(.enum)");
-      const control = row.querySelector("input, select");
-      const editing = (control && paramGesture === control)
-        || (chipCtl && paramGesture === chipCtl);
-      const showPending = item.status === "pending" || item.status === "readback"
-        || item.status === "ambiguous";
-      const shown = showPending && item.pending != null ? item.pending : item.value;
-      if (!editing && control && control.type === "range" && shown != null) {
-        const meta = paramMetaFromRow(row);
-        const metaP = {
-          min: meta.min, max: meta.max, step: meta.step, scale: meta.scale,
-        };
-        const pos = sliderPositionFromValue(Number(shown), metaP);
-        control.value = String(pos);
-      }
-      if (!editing && control && control.tagName === "SELECT" && shown != null) {
-        control.value = String(Math.round(Number(shown)));
-      }
-      if (!editing && !row.querySelector(".pchip")) {
-        paintParamValueCell(row, item, showPending, shown);
-      }
-      const chip = chipCtl || row.querySelector(".pchip");
-      if (!editing && chip && item.text != null) {
-        chip.textContent = item.text;
-        if (shown != null && !chip.classList.contains("enum")) {
-          chip.classList.toggle("on", Number(shown) >= 0.5);
-          chip.classList.toggle("off", Number(shown) < 0.5);
-        }
-      }
-      let err = row.querySelector(".perr");
-      if (item.error_text) {
-        if (!err) {
-          err = document.createElement("span");
-          err.className = "perr";
-          row.appendChild(err);
-        }
-        err.textContent = item.error_text;
-        row.classList.add("param-bad");
-      } else if (err) {
-        err.remove();
-        row.classList.remove("param-bad");
-      }
+      paintParamRowDisplay(row, item, {});
     }
   }
 
@@ -1592,6 +1759,7 @@
     formatBadge(st.format);
     if (!st.port_open || st.link_status === "offline") {
       paramGesture = null;
+      Object.keys(paramLocalById).forEach(function (k) { delete paramLocalById[k]; });
       blankMeters();
       applyWidgetMeters(null);
     }
@@ -1600,15 +1768,15 @@
     updateConsoleUi(st);
     // The model itself is not in the polled state (only a summary), so this only
     // decides whether to ask for it; see pollModel().
-    applyModelSummary(st.model);
+    if (Object.prototype.hasOwnProperty.call(st, "model")) {
+      applyModelSummary(st.model);
+    }
   }
 
   // ---- columns from the v0.1 model (step 2-2, read-only) ----------------
 
   /** Highest model epoch already rendered. -1 = nothing rendered yet. */
   let modelEpoch = -1;
-  /** The slider or select the user is dragging. Focus alone does not freeze it. */
-  let paramGesture = null;
   /** Per-column "Показать дополнительно" state, by slot name. */
   let advShown = {};
   /** The strips element's step-4a children, kept to restore the neutral look. */
@@ -1895,13 +2063,33 @@
     }
   }
 
-  async function sendParam(id, value) {
-    const res = await call("set_param", id, value);
+  async function sendParam(id, value, control) {
+    const token = control && control._paramGestureToken;
+    const prev = paramLocalById[id] || {};
+    const optimisticGen = Number(prev.gen || 0) + 1;
+    const intent = {
+      gen: optimisticGen,
+      preview: value,
+      control: control,
+      token: token,
+    };
+    paramLocalById[id] = intent;
+    let res;
+    try {
+      res = await call("set_param", id, value);
+    } catch (e) {
+      res = { ok: false, reason: "exception" };
+    }
+    if (res && res.generation != null) {
+      intent.gen = Math.max(optimisticGen, Number(res.generation));
+      paramLocalById[id] = intent;
+    }
     if (res && res.ok === false) {
       try {
         const st = await call("get_state");
         if (st) applyState(st);
       } catch (e) { /* survive */ }
+      disarmParamGesture(control, token);
     }
     return res;
   }
@@ -1958,16 +2146,22 @@
       chip.textContent = p.text;
       chip.setAttribute("aria-disabled", locked ? "true" : "false");
       chip.tabIndex = locked ? -1 : 0;
+      chip.dataset.offText = on ? "выкл" : p.text;
+      chip.dataset.onText = on ? p.text : "вкл";
       if (!locked) {
         function toggleBoolChip() {
           const currently = chip.classList.contains("on");
           const next = currently ? 0 : 1;
-          paramGesture = chip;
+          armParamGesture(chip);
           chip.classList.toggle("on", next >= 0.5);
           chip.classList.toggle("off", next < 0.5);
-          sendParam(p.id, next).finally(function () {
-            if (paramGesture === chip) paramGesture = null;
-          });
+          chip.textContent = boolChipText(chip, next);
+          const row = chip.closest(".prow");
+          if (row) {
+            const item = liveItemForId(p.id);
+            paintParamRowDisplay(row, item, { editing: true, preview: next });
+          }
+          sendParam(p.id, next, chip);
         }
         chip.addEventListener("click", toggleBoolChip);
         chip.addEventListener("keydown", function (ev) {
@@ -1999,13 +2193,18 @@
           if (p.value != null && Math.round(Number(p.value)) === n) opt.selected = true;
           sel.appendChild(opt);
         }
-        sel.addEventListener("pointerdown", function () { paramGesture = sel; });
+        sel.addEventListener("pointerdown", function () { armParamGesture(sel); });
         sel.addEventListener("change", function () {
-          sendParam(p.id, Number(sel.value));
-          if (paramGesture === sel) paramGesture = null;
+          const v = Number(sel.value);
+          const row = sel.closest(".prow");
+          if (row) {
+            const item = liveItemForId(p.id);
+            paintParamRowDisplay(row, item, { editing: true, preview: v });
+          }
+          sendParam(p.id, v, sel);
         });
         sel.addEventListener("blur", function () {
-          if (paramGesture === sel) paramGesture = null;
+          disarmParamGesture(sel, sel._paramGestureToken);
         });
         ctl.appendChild(sel);
       }
@@ -2028,9 +2227,9 @@
       input.value = String(startPos);
       if (!locked) {
         function endParamGesture() {
-          if (paramGesture === input) paramGesture = null;
+          disarmParamGesture(input, input._paramGestureToken);
         }
-        input.addEventListener("pointerdown", function () { paramGesture = input; });
+        input.addEventListener("pointerdown", function () { armParamGesture(input); });
         input.addEventListener("pointerup", endParamGesture);
         input.addEventListener("pointercancel", endParamGesture);
         input.addEventListener("change", endParamGesture);
@@ -2040,7 +2239,12 @@
           const sent = useLog ? valueFromSliderPosition(raw, p) : quantizeParamValue(
             raw, p.min, p.max, p.step
           );
-          sendParam(p.id, sent);
+          const row = input.closest(".prow");
+          if (row) {
+            const item = liveItemForId(p.id);
+            paintParamRowDisplay(row, item, { editing: true, preview: sent });
+          }
+          sendParam(p.id, sent, input);
         });
       }
       ctl.appendChild(input);

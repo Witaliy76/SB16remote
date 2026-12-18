@@ -179,17 +179,44 @@ class El {
     }
     return null;
   }
+  contains(child) {
+    if (child === this) return true;
+  let hit = false;
+    walk(this, function (el) {
+      if (el === child) hit = true;
+    });
+    return hit;
+  }
 }
 
 function matches(el, sel) {
   if (!sel) return false;
   const chunks = sel.split(",").map(function (s) { return s.trim(); });
-  return chunks.some(function (one) { return matchOne(el, one); });
+  return chunks.some(function (one) { return matchSelector(el, one); });
+}
+
+function matchSelector(el, sel) {
+  const parts = sel.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return false;
+  if (!matchOne(el, parts[parts.length - 1])) return false;
+  if (parts.length === 1) return true;
+  const ancestorSel = parts.slice(0, -1).join(" ");
+  let anc = el.parent;
+  while (anc) {
+    if (matches(anc, ancestorSel)) return true;
+    anc = anc.parent;
+  }
+  return false;
 }
 
 function matchOne(el, sel) {
   if (!sel || sel.indexOf(":scope") !== -1) return false;
   let rest = sel;
+  const notM = rest.match(/:not\(\.([A-Za-z0-9_-]+)\)/);
+  if (notM) {
+    if (el.classList.contains(notM[1])) return false;
+    rest = rest.replace(/:not\(\.[^)]+\)/g, "");
+  }
   let tag = "";
   if (/^[A-Za-z]/.test(rest)) {
     const m = rest.match(/^([A-Za-z0-9-]+)/);
@@ -208,7 +235,12 @@ function matchOne(el, sel) {
       if (el.id !== rest.slice(1)) return false;
       rest = "";
     } else if (rest.charAt(0) === "[") {
-      const eq = rest.match(/^\[data-([A-Za-z0-9_-]+)="([^"]*)"\]/);
+      const typeEq = rest.match(/^\[type=([A-Za-z0-9_-]+)\]/);
+      if (typeEq) {
+        if (String(el.type).toLowerCase() !== typeEq[1].toLowerCase()) return false;
+        rest = rest.slice(typeEq[0].length);
+      } else {
+      const eq = rest.match(/^\[data-([A-Za-z0-9_-]+)=["']([^"']*)["']\]/);
       const bare = rest.match(/^\[data-([A-Za-z0-9_-]+)\]/);
       if (eq) {
         const camel = eq[1].replace(/-([a-z])/g, function (_a, c) { return c.toUpperCase(); });
@@ -219,6 +251,7 @@ function matchOne(el, sel) {
         if (el.dataset[camel] === undefined) return false;
         rest = rest.slice(bare[0].length);
       } else return false;
+      }
     } else return false;
   }
   if (tag && el.tagName !== tag) return false;

@@ -137,6 +137,7 @@ def _status(
 ) -> dict:
     index = None if intent is None else int(intent["index"])
     param_id = None if intent is None else str(intent.get("param_id") or "")
+    gen = None if intent is None else int(intent.get("generation") or 0)
     return {
         "ok": bool(ok),
         "kind": kind,
@@ -147,6 +148,8 @@ def _status(
         "pending": pending,
         "reason": reason,
         "result": result,
+        "generation": gen,
+        "intent": intent,
     }
 
 

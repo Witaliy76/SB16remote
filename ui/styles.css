@@ -922,6 +922,9 @@ select, .btn, button {
 .prow .pval .punit { color: var(--muted); font-size: 9px; margin-left: 2px; }
 .prow.param-pending .pval,
 .prow.param-pending .pval .pnum { color: var(--yellow); font-weight: 600; }
+.prow.param-preview .pval,
+.prow.param-preview .pval .pnum { color: var(--yellow); font-weight: 600; }
+.prow.param-preview .pmeta .ppend { color: var(--yellow); font-weight: 600; }
 .prow.param-pending input[type="range"]:not(:disabled)::-webkit-slider-thumb {
   box-shadow: 0 0 0 2px var(--yellow);
 }

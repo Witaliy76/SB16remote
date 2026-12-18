@@ -152,6 +152,7 @@ class PultBridge:
         self._user_seq = 0
         # Per-id write confirmation: confirmed value, pending target, error text.
         self._param_write: Dict[str, dict] = {}
+        self._param_write_gen: Dict[str, int] = {}
         self._blocks_catalog: Optional[dict] = None
         self._block_write: Dict[str, dict] = {}
         self._bypass_write: Dict[str, Any] = {}
@@ -541,6 +542,7 @@ class PultBridge:
         self._model_epoch = -1
         self._model_columns = None
         self._param_write = {}
+        self._param_write_gen = {}
         self._peak_acc = None
         self._last_meters_out = None
         self._lock_volume_unlocked()
@@ -805,9 +807,12 @@ class PultBridge:
         return {"ok": ok, "settings": load_settings(self._settings_path)}
 
     def _reject_param_write_unlocked(self, param_id: str, reason: str) -> None:
-        self._param_write[str(param_id)] = {
+        pid = str(param_id)
+        self._param_write_gen[pid] = int(self._param_write_gen.get(pid, 0)) + 1
+        self._param_write[pid] = {
             "status": "rejected",
             "pending": None,
+            "generation": self._param_write_gen[pid],
             "error": reason,
             "error_text": _PARAM_ERROR_TEXT.get(reason, reason),
         }
@@ -866,7 +871,23 @@ class PultBridge:
             "boot_id": boot_id,
             "known": None if known is None else float(known),
         })
-        return {"ok": True, "id": pid, "index": index, "value": number}
+        with self._lock:
+            self._param_write_gen[pid] = int(self._param_write_gen.get(pid, 0)) + 1
+            wgen = self._param_write_gen[pid]
+            self._param_write[pid] = {
+                "status": "pending",
+                "pending": float(number),
+                "generation": wgen,
+                "error": "",
+                "error_text": "",
+            }
+        return {
+            "ok": True,
+            "id": pid,
+            "index": index,
+            "value": number,
+            "generation": wgen,
+        }
 
     def set_block(self, slot_name: Any, enabled: Any) -> dict:
         """Queue SET_BLOCK for one chain slot. The module confirms in BLOCK_EVENT."""
@@ -984,13 +1005,17 @@ class PultBridge:
         for param in model.params:
             value = model.value(param.index)
             extra = self._param_write.get(param.param_id) or {}
+            link = self._state.get("link") or {}
             by_id[param.param_id] = {
                 "value": None if value is None else float(value),
                 "text": ui_model.format_value(param, value),
                 "pending": extra.get("pending"),
                 "status": extra.get("status") or "live",
+                "generation": extra.get("generation"),
                 "error": extra.get("error") or "",
                 "error_text": extra.get("error_text") or "",
+                "epoch": int(model.epoch),
+                "session_id": int(link.get("session_id") or 0),
             }
         rev = getattr(model, "state_revision", None)
         return {
@@ -1576,6 +1601,7 @@ class PultBridge:
             self._model_epoch = int(model.epoch)
             self._model_columns = columns
             self._param_write = {}
+            self._param_write_gen = {}
             self._block_write = {}
             self._state["model"] = summary
             self._state["model_at"] = self._clock()
@@ -1611,11 +1637,23 @@ class PultBridge:
                 pid = found
             if not pid:
                 return
+            spid = str(pid)
+            ack_gen = int(
+                info.get("generation")
+                or (info.get("intent") or {}).get("generation")
+                or 0
+            )
+            cur = self._param_write.get(spid) or {}
+            latest = int(self._param_write_gen.get(spid, 0))
+            if ack_gen and max(int(cur.get("generation") or 0), latest) > ack_gen:
+                return
             kind = str(info.get("kind") or "")
             reason = str(info.get("reason") or "")
+            wire_gen = ack_gen or int(self._param_write_gen.get(spid, 0))
             entry = {
                 "status": str(info.get("status") or kind or "rejected"),
                 "pending": info.get("pending"),
+                "generation": wire_gen,
                 "error": "",
                 "error_text": "",
             }
@@ -1639,8 +1677,10 @@ class PultBridge:
                 entry["pending"] = None
                 entry["error"] = reason or kind or "failed"
                 entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
-            self._param_write[str(pid)] = entry
-            if str(pid).startswith("tone.") and kind in ("confirmed", "readback"):
+            self._param_write[spid] = entry
+            if wire_gen >= int(self._param_write_gen.get(spid, 0)):
+                self._param_write_gen[spid] = wire_gen
+            if spid.startswith("tone.") and kind in ("confirmed", "readback"):
                 self._eq_config_epoch += 1
 
     def _on_blocks(self, info: Optional[dict]) -> None:
@@ -2034,6 +2074,7 @@ class PultBridge:
                 self._state["model"] = None
                 self._state["model_at"] = 0.0
                 self._param_write = {}
+                self._param_write_gen = {}
                 self._model = None
                 self._model_epoch = -1
                 self._model_columns = None
