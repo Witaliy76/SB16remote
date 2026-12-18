@@ -489,15 +489,34 @@ async function runParamFix2Scenarios(opts) {
     inp.dispatchEvent({ type: "input" });
     await sleep(5);
     const n1 = setCalls.length;
+    inp.dispatchEvent({ type: "pointerup" });
+    assert(ui.getParamGesture() === null, "second drag ended before late disconnect snapshot");
+    ui.applyState(paramState({
+      "tone.ls_gain": {
+        value: 0, text: "0.00", status: "pending", pending: 4, generation: 2,
+        error_text: "",
+      },
+    }));
+    const newerSliderPos = Number(inp.value);
+    const newerReadout = rRow.querySelector(".pval").textContent;
+    assert(newerReadout.indexOf("4") >= 0, "newer operation pending at 4 before late result");
+
     ui.applyState(paramState({
       "tone.ls_gain": {
         value: 0, text: "0.00", status: "pending", pending: 6, generation: 1,
         error_text: "",
       },
     }));
-    assert(Number(inp.value) === 4, "late reconnect result must not overwrite new preview");
-    assert(setCalls.length === n1, "stale must not trigger new set_param");
-    inp.dispatchEvent({ type: "pointerup" });
+    assert(Number(inp.value) === newerSliderPos,
+      "late disconnect write must not return slider to 6");
+    assert(rRow.querySelector(".pval").textContent.indexOf("4") >= 0,
+      "late disconnect write must not overwrite newer preview/pending at 4");
+    assert(rRow.querySelector(".pval").textContent.indexOf("6") < 0,
+      "late disconnect write must not show stale target 6 in readout");
+    assert(rRow.classList.contains("param-pending") || rRow.classList.contains("param-preview"),
+      "late disconnect write must not finish newer operation");
+    assert(setCalls.length === n1, "late disconnect result must not call set_param again");
+
     ui.applyState(paramState({
       "tone.ls_gain": {
         value: 4, text: "4.00", status: "live", generation: 4, error_text: "",
