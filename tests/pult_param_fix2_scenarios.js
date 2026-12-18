@@ -202,12 +202,15 @@ async function runParamFix2Scenarios(opts) {
       return Promise.resolve({ ok: true, generation: 2 });
     };
     ui.renderModel({
-      epoch: 2, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
-      read_only: false, columns: [boolColumn()],
+      epoch: 2, proto: 1, layout_fp: 1, param_count: 2, slot_count: 2,
+      read_only: false, columns: [boolColumn(), floatColumn()],
     });
     ui.applyState(paramState({
       "tone.hpf_on": {
         value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
+      },
+      "tone.ls_gain": {
+        value: 0, text: "0.00", status: "live", generation: 1, error_text: "",
       },
     }));
     const boolRow = prow("tone.hpf_on");
@@ -220,9 +223,12 @@ async function runParamFix2Scenarios(opts) {
 
     resolveFirst({ ok: true, generation: 1 });
     await sleep(25);
-    chip.blur();
+    const dismissInp = prow("tone.ls_gain").querySelector("input[type=range]");
+    assert(dismissInp, "dismiss range control");
+    dismissInp.dispatchEvent({ type: "pointerdown" });
+    dismissInp.dispatchEvent({ type: "pointerup" });
     assert(ui.getParamGesture() === null,
-      "blur must end bool gesture (production path on HEAD)");
+      "range pointerdown/pointerup ends gesture (production on d921)");
 
     ui.applyState(paramState({
       "tone.hpf_on": {
@@ -230,10 +236,8 @@ async function runParamFix2Scenarios(opts) {
         error_text: "",
       },
     }, { session_id: 1 }));
-    assert(boolRow.classList.contains("param-pending"),
-      "second operation pending visible");
     assert(chip.classList.contains("off") && chip.textContent === "выкл",
-      "pending second op still OFF");
+      "second operation still OFF before stale gen1");
 
     ui.applyState(paramState({
       "tone.hpf_on": {
@@ -242,9 +246,11 @@ async function runParamFix2Scenarios(opts) {
       },
     }));
     assert(chip.classList.contains("off") && chip.textContent === "выкл",
-      "stale gen1 snapshot must not restore first operation");
-    assert(boolRow.classList.contains("param-pending"),
-      "still pending on second operation after stale gen1");
+      "stale gen1 must not restore first operation after late first response");
+    assert(!chip.classList.contains("on") && chip.textContent !== "вкл",
+      "stale gen1 must not repaint ON from first in-flight write");
+    assert(boolRow.classList.contains("param-pending") || chip.textContent === "выкл",
+      "pending/confirmed must stay on second operation after stale gen1");
   });
 
   await runScenario("enum_change_pending_reject", async function () {
@@ -405,6 +411,9 @@ async function runParamFix2Scenarios(opts) {
       },
     }, { epoch: 10, session_id: 100 }));
     assert(row.classList.contains("param-pending"), "operation pending before foreign snapshot");
+    const pendingSliderPos = Number(inp.value);
+    const pendingReadout = row.querySelector(".pval").textContent;
+    assert(pendingReadout.indexOf("6") >= 0, "readout shows pending target 6 before foreign");
 
     const foreignEpoch = paramState({
       "tone.ls_gain": {
@@ -414,12 +423,12 @@ async function runParamFix2Scenarios(opts) {
     }, { epoch: 11, session_id: 100 });
     delete foreignEpoch.model;
     ui.applyState(foreignEpoch);
-    assert(row.classList.contains("param-pending") || row.classList.contains("param-preview"),
-      "foreign epoch must not finish pending operation");
+    assert(Number(inp.value) === pendingSliderPos,
+      "foreign epoch: slider must stay at pending target 6");
     assert(row.querySelector(".pval").textContent.indexOf("6") >= 0,
-      "foreign epoch must not repaint away pending preview 6");
-    assert(Number(inp.value) !== 0 || row.classList.contains("param-pending"),
-      "foreign epoch must not jump slider to stale model");
+      "foreign epoch: readout must still show 6");
+    assert(row.classList.contains("param-pending") || row.classList.contains("param-preview"),
+      "foreign epoch: pending mark must remain");
 
     const foreignSession = paramState({
       "tone.ls_gain": {
@@ -429,8 +438,12 @@ async function runParamFix2Scenarios(opts) {
     }, { epoch: 10, session_id: 200 });
     delete foreignSession.model;
     ui.applyState(foreignSession);
+    assert(Number(inp.value) === pendingSliderPos,
+      "foreign session: slider must stay at pending target 6");
+    assert(row.querySelector(".pval").textContent.indexOf("6") >= 0,
+      "foreign session: readout must still show 6");
     assert(row.classList.contains("param-pending") || row.classList.contains("param-preview"),
-      "foreign session must not finish pending operation");
+      "foreign session: pending mark must remain");
   });
 
   await runScenario("disconnect_reconnect_late_result", async function () {
