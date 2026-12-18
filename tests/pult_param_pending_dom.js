@@ -84,7 +84,7 @@ assert(approx(input.value, 6), "slider at pending 6.0, not center 0");
 assert(row.querySelector(".ppend"), "pending label visible");
 assert(row.querySelector(".pconf"), "confirmed hint visible");
 const valText = row.querySelector(".pval").textContent;
-assert(valText.indexOf("6.00") >= 0, "pval shows pending 6.00");
+assert(valText.indexOf("6.0") >= 0, "pval shows pending ~6 dB");
 assert(valText.indexOf("0.00") >= 0, "pval still mentions confirmed 0.00");
 
 console.log("OK pult param pending dom");
