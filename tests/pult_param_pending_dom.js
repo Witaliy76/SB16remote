@@ -81,10 +81,15 @@ ui.paintParamValueCell(row, item, true, 6);
 
 assert(row.classList.contains("param-pending"), "row marked pending");
 assert(approx(input.value, 6), "slider at pending 6.0, not center 0");
-assert(row.querySelector(".ppend"), "pending label visible");
-assert(row.querySelector(".pconf"), "confirmed hint visible");
+const pmeta = row.querySelector(".pmeta");
+assert(pmeta, "pmeta second line");
+assert(pmeta.querySelector(".ppend"), "pending label on pmeta");
+assert(pmeta.querySelector(".pconf"), "confirmed hint on pmeta");
+const metaText = pmeta.textContent;
+assert(metaText.indexOf("ждём запись") >= 0, "pending label text");
+assert(metaText.indexOf("в модуле") >= 0 && metaText.indexOf("0.00") >= 0, "module value");
 const valText = row.querySelector(".pval").textContent;
 assert(valText.indexOf("6.0") >= 0, "pval shows pending ~6 dB");
-assert(valText.indexOf("0.00") >= 0, "pval still mentions confirmed 0.00");
+assert(valText.indexOf("ждём") < 0, "pval no longer clips pending label");
 
 console.log("OK pult param pending dom");

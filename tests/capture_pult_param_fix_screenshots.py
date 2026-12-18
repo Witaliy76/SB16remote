@@ -71,16 +71,94 @@ PROBE_PENDING_ROW = r"""
   if(!row) return {ok:false, reason:'no row'};
   var inp = row.querySelector('input[type=range]');
   var pval = row.querySelector('.pval');
+  var pmeta = row.querySelector('.pmeta');
+  var pend = pmeta ? pmeta.querySelector('.ppend') : null;
+  var pconf = pmeta ? pmeta.querySelector('.pconf') : null;
+  function rect(el) {
+    if(!el || !el.getBoundingClientRect) return null;
+    var r = el.getBoundingClientRect();
+    return {x:r.x,y:r.y,w:r.width,h:r.height};
+  }
+  function color(el) {
+    if(!el || !window.getComputedStyle) return '';
+    return window.getComputedStyle(el).color;
+  }
   return {
     ok: true,
+    dpr: window.devicePixelRatio || 1,
     pendingClass: row.classList.contains('param-pending'),
     slider: inp ? parseFloat(inp.value) : null,
     pval: pval ? pval.textContent : '',
-    hasPpend: !!row.querySelector('.ppend'),
-    hasPconf: !!row.querySelector('.pconf'),
+    hasPmeta: !!pmeta,
+    pmetaText: pmeta ? pmeta.textContent : '',
+    hasPpend: !!pend,
+    hasPconf: !!pconf,
+    pmetaRect: rect(pmeta),
+    pvalColor: color(pval ? (pval.querySelector('.pnum') || pval) : null),
+    pendColor: color(pend),
   };
 })()
 """
+
+
+def _is_yellowish(r: int, g: int, b: int) -> bool:
+    return r >= 170 and g >= 115 and b <= 150 and r >= b + 40 and g >= b
+
+
+def validate_pending_probe(probe: dict) -> None:
+    if not probe.get("ok") or not probe.get("pendingClass"):
+        raise RuntimeError("pending row not painted: " + str(probe))
+    if probe.get("slider") is None or float(probe["slider"]) < 3.0:
+        raise RuntimeError("slider not at pending target: " + str(probe))
+    pmeta = probe.get("pmetaText") or ""
+    if "ждём запись" not in pmeta or "в модуле" not in pmeta or "0.00" not in pmeta:
+        raise RuntimeError("pmeta text incomplete: " + str(probe))
+    rect = probe.get("pmetaRect") or {}
+    if float(rect.get("h") or 0) < 6.0:
+        raise RuntimeError("pmeta row not laid out (zero height): " + str(probe))
+    if not probe.get("hasPpend") or not probe.get("hasPconf"):
+        raise RuntimeError("pending labels missing in pmeta: " + str(probe))
+
+
+def inspect_pending_bmp(bmp_path: pathlib.Path, probe: dict | None = None) -> dict:
+    """Sanity-check saved BMP for visible pending styling (yellow + pmeta region)."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return {"ok": True, "skipped": "PIL missing"}
+
+    im = Image.open(bmp_path).convert("RGB")
+    w, h = im.size
+    yellow = 0
+    for y in range(0, h, 2):
+        for x in range(0, w, 2):
+            if _is_yellowish(*im.getpixel((x, y))):
+                yellow += 1
+    out: dict = {"ok": yellow >= 25, "yellow_samples": yellow, "size": (w, h)}
+    if not out["ok"]:
+        raise RuntimeError("BMP has too few yellow pixels for pending style: " + str(out))
+
+    if probe and probe.get("pmetaRect"):
+        r = probe["pmetaRect"]
+        dpr = float(probe.get("dpr") or 1)
+        y0 = max(0, int(r["y"] * dpr) - 2)
+        y1 = min(h, int((r["y"] + r["h"]) * dpr) + 4)
+        if y1 > y0:
+            strip = im.crop((0, y0, w, y1))
+            px = list(strip.getdata())
+            yel = sum(1 for p in px if _is_yellowish(*p))
+            dark = sum(1 for p in px if sum(p) < 220 and sum(p) > 40)
+            out["pmeta_strip"] = {
+                "y0": y0,
+                "y1": y1,
+                "yellow_pixels": yel,
+                "ink_pixels": dark,
+            }
+            if yel < 8 or dark < 40:
+                raise RuntimeError(
+                    "BMP pmeta strip lacks pending yellow + ink (text): " + str(out)
+                )
+    return out
 
 def sync_state_js(st: dict) -> str:
     payload = __import__("json").dumps(st)
@@ -170,13 +248,10 @@ def run_session(out_dir: pathlib.Path) -> list[str]:
                 "live": (st.get("param_live") or {}).get("by_id", {}).get("tone.ls_gain"),
                 "probe": probe04,
             }
-            if not probe04.get("ok") or not probe04.get("pendingClass"):
-                raise RuntimeError("pending row not painted: " + str(probe04))
-            if probe04.get("slider") is None or float(probe04["slider"]) < 3.0:
-                raise RuntimeError("slider not at pending target: " + str(probe04))
-            if not probe04.get("hasPpend"):
-                raise RuntimeError("pending label missing: " + str(probe04))
-            cap_bmp(find_pult_window(hwnd_title), out_dir / "pult-param-fix-04-pending.bmp")
+            validate_pending_probe(probe04)
+            bmp04 = out_dir / "pult-param-fix-04-pending.bmp"
+            cap_bmp(find_pult_window(hwnd_title), bmp04)
+            meta["04"]["bmp"] = inspect_pending_bmp(bmp04, probe04)
 
             push_param_live(bridge, "tone.ls_gain", {
                 "status": "rejected",
@@ -265,10 +340,12 @@ def run_pending_only(out_dir: pathlib.Path) -> list[str]:
             time.sleep(0.4)
             probe04 = w.evaluate_js(PROBE_PENDING_ROW) or {}
             notes.append("probe04: " + str(probe04))
-            if not probe04.get("ok") or float(probe04.get("slider") or 0) < 3.0:
-                raise RuntimeError("pending UI not ready: " + str(probe04))
-            cap_bmp(find_pult_window(title), out_dir / "pult-param-fix-04-pending.bmp")
-            notes.append(f"rewrote {out_dir / 'pult-param-fix-04-pending.bmp'}")
+            validate_pending_probe(probe04)
+            bmp04 = out_dir / "pult-param-fix-04-pending.bmp"
+            cap_bmp(find_pult_window(title), bmp04)
+            bmp_meta = inspect_pending_bmp(bmp04, probe04)
+            notes.append("bmp inspect: " + str(bmp_meta))
+            notes.append(f"rewrote {bmp04}")
         finally:
             try:
                 webview.windows[0].destroy()

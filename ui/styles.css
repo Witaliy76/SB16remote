@@ -866,7 +866,10 @@ select, .btn, button {
 .prow {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "lab lab lab" "ctl ctl val";
+  grid-template-areas:
+    "lab lab lab"
+    "ctl ctl val"
+    "pmeta pmeta pmeta";
   gap: 1px 4px; align-items: center;
   padding: 1px 0; min-width: 0;
 }
@@ -917,12 +920,23 @@ select, .btn, button {
   opacity: 1;
 }
 .prow .pval .punit { color: var(--muted); font-size: 9px; margin-left: 2px; }
-.prow .pval .pconf { color: var(--muted); font-size: 9px; font-weight: 400; }
-.prow .pval .ppend { color: var(--yellow); font-size: 9px; font-weight: 500; }
-.prow.param-pending .pval { color: var(--yellow); }
+.prow.param-pending .pval,
+.prow.param-pending .pval .pnum { color: var(--yellow); font-weight: 600; }
 .prow.param-pending input[type="range"]:not(:disabled)::-webkit-slider-thumb {
   box-shadow: 0 0 0 2px var(--yellow);
 }
+.prow .pmeta {
+  grid-area: pmeta;
+  display: none;
+  font-size: 9px;
+  line-height: 1.25;
+  padding: 0 0 1px 0;
+  min-width: 0;
+  white-space: normal;
+}
+.prow.param-pending .pmeta { display: block; }
+.prow .pmeta .ppend { color: var(--yellow); font-weight: 600; }
+.prow .pmeta .pconf { color: var(--muted); margin-left: 0.35em; }
 .prow .perr { grid-column: 1 / -1; color: #d07070; font-size: 9px; line-height: 1.2; }
 .prow.param-bad .pval { color: #d07070; }
 

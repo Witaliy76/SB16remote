@@ -1837,18 +1837,28 @@
     return fmtNum(value, paramDecimalsFromRow(row));
   }
 
+  function ensureParamMetaRow(row) {
+    let meta = row.querySelector(".pmeta");
+    if (!meta) {
+      meta = document.createElement("div");
+      meta.className = "pmeta";
+      row.appendChild(meta);
+    }
+    return meta;
+  }
+
   function paintParamValueCell(row, item, showPending, shown) {
     const val = row.querySelector(".pval");
     if (!val || row.querySelector(".pchip")) return;
     const u0 = val.querySelector(".punit");
     const unitCopy = u0 ? u0.textContent : "";
-    let conf = row.querySelector(".pconf");
-    let pend = row.querySelector(".ppend");
+    const meta = row.querySelector(".pmeta");
     if (showPending && item.pending != null) {
       row.classList.add("param-pending");
       const main = formatParamNumber(row, item.pending);
       val.textContent = "";
       const mainNode = document.createElement("span");
+      mainNode.className = "pnum";
       mainNode.textContent = main;
       val.appendChild(mainNode);
       if (unitCopy) {
@@ -1857,24 +1867,22 @@
         unit.textContent = unitCopy;
         val.appendChild(unit);
       }
-      if (!pend) {
-        pend = document.createElement("span");
-        pend.className = "ppend";
-        val.appendChild(pend);
-      }
-      pend.textContent = " ждём запись";
+      const metaRow = ensureParamMetaRow(row);
+      metaRow.textContent = "";
+      const pend = document.createElement("span");
+      pend.className = "ppend";
+      pend.textContent = "ждём запись";
+      metaRow.appendChild(pend);
       if (item.text != null) {
-        if (!conf) {
-          conf = document.createElement("span");
-          conf.className = "pconf";
-          val.appendChild(conf);
-        }
-        conf.textContent = " · в модуле " + item.text;
-      } else if (conf) conf.remove();
+        const conf = document.createElement("span");
+        conf.className = "pconf";
+        const u = unitCopy ? " " + unitCopy : "";
+        conf.textContent = " в модуле " + item.text + u;
+        metaRow.appendChild(conf);
+      }
     } else {
       row.classList.remove("param-pending");
-      if (pend) pend.remove();
-      if (conf) conf.remove();
+      if (meta) meta.textContent = "";
       if (item.text != null) {
         val.textContent = item.text;
         if (unitCopy) {
