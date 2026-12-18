@@ -525,9 +525,14 @@
   }
 
   function applyMeters(m) {
-    if (!m || !m.out_peak_db) {
+    if (!m) {
       blankMeters();
-      applyWidgetMeters(m ? m.widgets : null);
+      applyWidgetMeters(null);
+      return;
+    }
+    if (!m.out_peak_db) {
+      blankMeters();
+      applyWidgetMeters(m.widgets);
       return;
     }
     setBar(els.peakL, m.out_peak_db[0]);
@@ -631,8 +636,27 @@
     }
   }
 
+  function blankMultiband() {
+    if (!els.mbMeters) return;
+    var cols = els.mbMeters.querySelectorAll(".gr-col");
+    for (var i = 0; i < cols.length; i++) {
+      var read = cols[i].querySelector(".m-read");
+      var bar = cols[i].querySelector(".seg-bar");
+      if (read) {
+        read.textContent = "—";
+        read.title = "";
+        read.classList.remove("live");
+      }
+      cols[i].classList.add("neutral");
+      if (bar) {
+        bar.classList.add("empty");
+        setBarDb(bar, null, 0, MB_GR_MAX_DB);
+      }
+    }
+  }
+
   function applyMultiband(w) {
-    if (!els.mbMeters || !w.bands) return;
+    if (!els.mbMeters || !w || !w.bands) return;
     // §19.1: the list is always six; the tail past the active count is neutral.
     renderMultibandBands(w.bands.length);
     var cols = els.mbMeters.querySelectorAll(".gr-col");
@@ -684,17 +708,16 @@
     if (els.lufsBox) els.lufsBox.classList.toggle("invalid", !w.station_valid);
   }
 
+  var EMPTY_AGC = { gain_low_db: null, gain_high_db: null, gain_s_low_db: null, gain_s_high_db: null };
+  var EMPTY_LIM = { gr_db: null, clips_total: null };
+  var EMPTY_LUFS = { m: null, s: null, station: null, station_valid: false };
+
   function applyWidgetMeters(w) {
-    if (!w) {
-      applyAgc({ gain_low_db: null, gain_high_db: null, gain_s_low_db: null, gain_s_high_db: null });
-      applyLimiter({ gr_db: null, clips_total: null });
-      applyLufs({ m: null, s: null, station: null, station_valid: false });
-      return;
-    }
-    if (w.agc2) applyAgc(w.agc2);
-    if (w.multiband) applyMultiband(w.multiband);
-    if (w.limiter) applyLimiter(w.limiter);
-    if (w.lufs) applyLufs(w.lufs);
+    applyAgc(w && w.agc2 ? w.agc2 : EMPTY_AGC);
+    if (w && w.multiband) applyMultiband(w.multiband);
+    else blankMultiband();
+    applyLimiter(w && w.limiter ? w.limiter : EMPTY_LIM);
+    applyLufs(w && w.lufs ? w.lufs : EMPTY_LUFS);
   }
 
   function formatBadge(fmt) {
@@ -1565,6 +1588,7 @@
     formatBadge(st.format);
     if (!st.port_open || st.link_status === "offline") {
       blankMeters();
+      applyWidgetMeters(null);
     }
     applyVolumeUi(st.volume_ui || null);
     updateLogTitle(st);
@@ -1622,6 +1646,18 @@
     const strips = els.strips;
     if (!strips) return;
     neutralStrips = Array.prototype.slice.call(strips.children);
+    stampNeutralKeys();
+  }
+
+  /** Frozen step-4a identity; `data-strip` may change while a model is shown. */
+  function stampNeutralKeys() {
+    if (!neutralStrips) return;
+    for (let i = 0; i < neutralStrips.length; i++) {
+      const node = neutralStrips[i];
+      if (!node.dataset.neutralKey) {
+        node.dataset.neutralKey = node.dataset.strip || "";
+      }
+    }
   }
 
   function restoreNeutralStrips() {
@@ -1636,15 +1672,10 @@
         // The Output strip gains the model's list/badge in place; strip that
         // back off so the neutral look is exactly step 4a again.
         stripModelAdditions(node);
+        restoreNeutralChrome(node);
         node.classList.remove("strip-model", "strip-generic", "generic");
         delete node.dataset.slot;
-        if (node.dataset && node.dataset.strip === "tone") {
-          node.dataset.strip = "eq";
-        } else if (node.dataset && node.dataset.strip === "multiband") {
-          node.dataset.strip = "mb";
-        } else if (node.dataset && node.dataset.strip === "limiter") {
-          node.dataset.strip = "lim";
-        }
+        if (node.dataset.neutralKey) node.dataset.strip = node.dataset.neutralKey;
         strips.appendChild(node);
       }
     }
@@ -1657,7 +1688,7 @@
   /** Remove the model-only parts a reused node may have gained. */
   function stripModelAdditions(node) {
     if (!node || !node.querySelectorAll) return;
-    const extra = node.querySelectorAll(".plist, .adv-toggle, .gen-note, .ro-badge");
+    const extra = node.querySelectorAll(".plist, .adv-toggle, .gen-note, .ro-badge, .block-toggle");
     for (let i = 0; i < extra.length; i++) extra[i].remove();
     // Unwrap .out-fixed so the step-4a flex layout applies again.
     const fixed = node.querySelectorAll(":scope > .out-fixed");
@@ -2071,11 +2102,64 @@
 
   function findNeutralStrip(slot) {
     if (!neutralStrips) return null;
+    stampNeutralKeys();
     for (let i = 0; i < neutralStrips.length; i++) {
       const s = neutralStrips[i];
-      if (s.dataset && s.dataset.strip === slot) return s;
+      if (s.dataset && s.dataset.neutralKey === slot) return s;
     }
     return null;
+  }
+
+  /**
+   * Step-4a placeholders (disabled sliders, chips, gear) are misleading once the
+   * model owns the column. They are detached into `_pultNeutralStash` and put back
+   * on restoreNeutralStrips(), so no duplicate controls remain on screen.
+   */
+  function takeNeutralChrome(node) {
+    if (!node) return;
+    if (node._pultNeutralStash && node._pultNeutralStash.length) return;
+    const stash = [];
+    function takeEl(el) {
+      const par = el && (el.parentNode || el.parent);
+      if (!par || !par.removeChild) return;
+      par.removeChild(el);
+      stash.push(el);
+    }
+    // Walk direct body children: avoids relying on querySelectorAll quirks in
+    // headless regressions; step-4a stubs are always immediate column children.
+    const bodyKids = node.children;
+    for (let i = bodyKids.length - 1; i >= 0; i--) {
+      const ch = bodyKids[i];
+      if (!ch.classList) continue;
+      if (ch.classList.contains("need") || ch.classList.contains("chip-row") ||
+          ch.classList.contains("eq-btns") || ch.classList.contains("hslider")) {
+        takeEl(ch);
+      }
+    }
+    const head = node.querySelector(".strip-h");
+    if (head) {
+      const headKids = head.children;
+      for (let h = headKids.length - 1; h >= 0; h--) {
+        const el = headKids[h];
+        if (!el.classList) continue;
+        if (el.classList.contains("tog") || el.classList.contains("gear")) takeEl(el);
+        else if (el.classList.contains("cpu-badge") && !el.classList.contains("ro-badge")) {
+          takeEl(el);
+        }
+      }
+    }
+    if (stash.length) node._pultNeutralStash = stash;
+  }
+
+  function restoreNeutralChrome(node) {
+    const stash = node && node._pultNeutralStash;
+    if (!stash || !stash.length) return;
+    const sep = node.querySelector(".strip-sep");
+    for (let i = 0; i < stash.length; i++) {
+      if (sep && sep.nextSibling) node.insertBefore(stash[i], sep.nextSibling);
+      else node.appendChild(stash[i]);
+    }
+    delete node._pultNeutralStash;
   }
 
   /**
@@ -2100,21 +2184,23 @@
     node.dataset.slot = String(col.slot);
     node.dataset.strip = col.slot_name;
     stripModelAdditions(node);
-    const need = node.querySelector(".need");
-    if (need) need.remove();
-    const head = node.querySelector(".strip-h");
-    if (head) {
-      const badge = document.createElement("span");
-      badge.className = "cpu-badge ro-badge";
-      badge.textContent = col.read_only ? "только чтение" : "управление";
-      badge.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
-      head.appendChild(badge);
-    }
+    takeNeutralChrome(node);
+    decorateModelStripHead(node, col);
     node.appendChild(buildParamList(col));
     const adv = buildAdvancedToggle(col, node);
     if (adv) node.appendChild(adv);
     applyAdvancedVisibility(col.slot_name, node);
     return node;
+  }
+
+  function decorateModelStripHead(node, col) {
+    const head = node.querySelector(".strip-h");
+    if (!head) return;
+    const badge = document.createElement("span");
+    badge.className = "cpu-badge ro-badge";
+    badge.textContent = col.read_only ? "только чтение" : "управление";
+    badge.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
+    head.appendChild(badge);
   }
 
   function buildToneColumn(col, node) {
@@ -2123,15 +2209,8 @@
     node.dataset.slot = String(col.slot);
     node.dataset.strip = "tone";
     stripModelAdditions(node);
-    const need = node.querySelector(".need");
-    if (need) need.remove();
-    const head = node.querySelector(".strip-h");
-    if (head) {
-      const badge = document.createElement("span");
-      badge.className = "cpu-badge ro-badge";
-      badge.textContent = col.read_only ? "только чтение" : "управление";
-      head.appendChild(badge);
-    }
+    takeNeutralChrome(node);
+    decorateModelStripHead(node, col);
     node.appendChild(buildParamList(col));
     const adv = buildAdvancedToggle(col, node);
     if (adv) node.appendChild(adv);
@@ -2146,6 +2225,7 @@
     // Drop a list left by a previous model before adding the new one: no stale
     // value may survive a rebuild.
     stripModelAdditions(node);
+    takeNeutralChrome(node);
 
     const head = node.querySelector(".strip-h");
     if (head) {
@@ -3064,6 +3144,7 @@
     renderModel: renderModel,
     applyState: applyState,
     applyMeters: applyMeters,
+    applyWidgetMeters: applyWidgetMeters,
     applyModelSummary: applyModelSummary,
   };
 })();

@@ -227,6 +227,30 @@ function agcCol(label) {
   return col;
 }
 
+function addStep4aChrome(sec) {
+  const head = sec.querySelector(".strip-h");
+  const badge = new El("span");
+  badge.className = "cpu-badge";
+  badge.textContent = "—";
+  head.appendChild(badge);
+  const tog = new El("label");
+  tog.className = "tog unknown";
+  head.appendChild(tog);
+  const gear = new El("button");
+  gear.className = "gear";
+  head.appendChild(gear);
+  const need = new El("div");
+  need.className = "need";
+  need.textContent = "stub";
+  sec.appendChild(need);
+  const chips = new El("div");
+  chips.className = "chip-row";
+  sec.appendChild(chips);
+  const slider = new El("label");
+  slider.className = "hslider";
+  sec.appendChild(slider);
+}
+
 function stripSection(stripKey, extras) {
   const section = new El("section");
   section.className = "strip disabled-block";
@@ -238,6 +262,7 @@ function stripSection(stripKey, extras) {
   const sep = new El("div");
   sep.className = "strip-sep";
   section.appendChild(sep);
+  addStep4aChrome(section);
   if (extras) extras(section);
   return section;
 }
@@ -268,11 +293,21 @@ function getElementById(id) {
   return reg(id);
 }
 
+reg("consoleSelect", "select");
+reg("portSelect", "select");
+
 const strips = getElementById("strips");
 strips.tagName = "MAIN";
 strips.className = "strips";
 
-strips.appendChild(stripSection("eq"));
+strips.appendChild(stripSection("eq", function (sec) {
+  const curve = new El("div");
+  curve.className = "eq-curve";
+  const plot = new El("div");
+  plot.className = "eq-plot";
+  curve.appendChild(plot);
+  sec.appendChild(curve);
+}));
 strips.appendChild(stripSection("agc2", function (sec) {
   const box = new El("div");
   box.id = "agcMeters";
@@ -465,58 +500,100 @@ function visibleLimRead() {
   return ro ? ro.textContent : null;
 }
 
-ui.renderModel(model(1));
+function assertWidgetsLive() {
+  assert(isConnected(document.getElementById("agcMeters")), "agcMeters must stay in #strips");
+  assert(isConnected(document.getElementById("mbMeters")), "mbMeters must stay in #strips");
+  assert(isConnected(document.getElementById("limReadout")), "limiter readout must stay in #strips");
+  const agcSec = stripWith("agc2");
+  const mbSec = stripWith("multiband");
+  const limSec = stripWith("limiter");
+  assert(agcSec && agcSec.querySelector(".agc-meters"), "AGC2 keeps bespoke meters");
+  assert(mbSec && mbSec.querySelector(".mb-meters"), "multiband keeps bespoke meters");
+  assert(limSec && limSec.querySelector(".lim-readout"), "limiter keeps bespoke meters");
+}
 
-const agcRoot = document.getElementById("agcMeters");
-assert(agcRoot, "agcMeters node missing");
-assert(isConnected(agcRoot), "agcMeters must stay under #strips after renderModel");
-let agcSection = null;
-walk(body, function (el) {
-  if (el.dataset && el.dataset.strip === "agc2") agcSection = el;
-});
-assert(agcSection && agcSection.querySelector(".agc-meters"), "AGC2 column must keep bespoke meters");
+function assertNoNeutralStubsInModel() {
+  ["agc2", "multiband", "limiter", "tone"].forEach(function (name) {
+    const sec = stripWith(name);
+    if (!sec) return;
+    assert(sec.querySelectorAll("label.hslider").length === 0, "no step-4a hslider in " + name);
+    assert(sec.querySelectorAll(".chip-row").length === 0, "no chip-row stub in " + name);
+    assert(sec.querySelectorAll(".need").length === 0, "no need stub in " + name);
+  });
+}
+
+function neutralSectionsHaveStubs() {
+  let eq = null;
+  walk(body, function (el) {
+    if (el.dataset && el.dataset.strip === "eq") eq = el;
+  });
+  assert(eq && eq.querySelectorAll("label.hslider").length > 0, "neutral eq regains hslider stub");
+}
+
+ui.renderModel(model(1));
+assertWidgetsLive();
+assertNoNeutralStubsInModel();
+const toneSec = stripWith("tone");
+assert(toneSec && toneSec.querySelector(".eq-plot"), "EQ curve widget preserved on tone column");
+assert(stripWith("tone").querySelectorAll(".adv-toggle").length <= 1, "single Advanced toggle on tone");
 
 ui.applyMeters(sampleMeters());
-
 assert(visibleAgcRead() === "+2.5 dB", "visible AGC low readout did not update");
 assert(visibleMbRead() === "-4.0", "visible multiband GR readout did not update");
 assert(visibleLimRead() === "-5.5 dB", "visible limiter readout did not update");
-assert(
-  document.getElementById("clipBox").textContent === "Клип: 42",
-  "clip counter must show clips_total on live node",
-);
+assert(document.getElementById("clipBox").textContent === "Клип: 42", "clip counter on live node");
+
+ui.applyMeters(null);
+assert(visibleMbRead().indexOf("—") >= 0, "applyMeters(null) must clear multiband (not stale -4.0)");
+assert(visibleAgcRead().indexOf("—") >= 0, "applyMeters(null) must clear AGC");
+assert(visibleLimRead().indexOf("—") >= 0, "applyMeters(null) must clear limiter");
+
+ui.applyMeters(sampleMeters());
+ui.applyMeters({ out_peak_db: [-6, -8], widgets: { agc2: sampleMeters().widgets.agc2, limiter: sampleMeters().widgets.limiter } });
+assert(visibleMbRead().indexOf("—") >= 0, "missing multiband block must blank widget");
 
 ui.applyMeters({
   out_peak_db: [-6, -8],
   widgets: {
-    agc2: { gain_low_db: null, gain_high_db: null, gain_s_low_db: null, gain_s_high_db: null },
-    limiter: { gr_db: null, clips_total: null },
+    agc2: { gain_low_db: 0, gain_high_db: 0, gain_s_low_db: 0, gain_s_high_db: 0 },
     multiband: {
-      active_bands: 3,
+      active_bands: 1,
       bands: [
-        { gr_db: null, in_db: null, out_db: null, neutral: false },
-        { gr_db: null, in_db: null, out_db: null, neutral: false },
-        { gr_db: null, in_db: null, out_db: null, neutral: false },
+        { gr_db: 0, in_db: -10, out_db: -10, neutral: false },
+        { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
+        { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
         { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
         { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
         { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
       ],
     },
+    limiter: { gr_db: 0, clips_total: 0 },
   },
 });
-assert(visibleAgcRead().indexOf("—") >= 0, "missing AGC data must draw em dash, not zero");
-assert(visibleLimRead().indexOf("—") >= 0, "missing limiter data must draw em dash");
+assert(visibleMbRead() === "0.0", "real zero multiband GR must not become em dash");
+assert(visibleLimRead().indexOf("0.0") >= 0, "real zero limiter GR must show 0.0");
 
-ui.renderModel(model(2));
-assert(isConnected(document.getElementById("agcMeters")), "model epoch change must keep meters connected");
-ui.applyMeters(sampleMeters());
-assert(visibleAgcRead() === "+2.5 dB", "meters must update after model rebuild");
+for (let epoch = 2; epoch <= 5; epoch++) {
+  ui.renderModel(model(epoch));
+  assertWidgetsLive();
+  assertNoNeutralStubsInModel();
+  ui.applyMeters(sampleMeters());
+  assert(visibleMbRead() === "-4.0", "multiband updates after consecutive rebuild epoch " + epoch);
+}
+
+if (typeof ui.applyWidgetMeters === "function") {
+  ui.applyMeters(sampleMeters());
+  ui.applyWidgetMeters(null);
+  assert(visibleMbRead().indexOf("—") >= 0, "widget blank path must clear multiband");
+}
 
 ui.applyModelSummary(null);
-assert(findById("agcMeters") && isConnected(findById("agcMeters")),
-  "neutral restore must keep agc meters in the strip row");
-ui.renderModel(model(2));
+assert(findById("agcMeters") && isConnected(findById("agcMeters")), "neutral restore keeps meter nodes");
+neutralSectionsHaveStubs();
+
+ui.renderModel(model(6));
+assertWidgetsLive();
 ui.applyMeters(sampleMeters());
-assert(visibleAgcRead() === "+2.5 dB", "meters must work after disconnect/reconnect cycle");
+assert(visibleAgcRead() === "+2.5 dB", "meters after disconnect/reconnect cycle");
 
 console.log("OK d164 meter display dom");

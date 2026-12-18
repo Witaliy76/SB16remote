@@ -56,10 +56,15 @@ METER_TICK_PROBE = """
       limiter:{gr_db:-5.5,clips_total:42},
     },
   });
+  var after = { agc: agc(), mb: mb(), lim: lim() };
+  window.__pultUi.applyMeters(null);
+  var cleared = { agc: agc(), mb: mb(), lim: lim() };
   return {
     before: before,
-    after: { agc: agc(), mb: mb(), lim: lim() },
+    after: after,
+    cleared: cleared,
     connected: { agc: conn('agcMeters'), mb: conn('mbMeters'), lim: conn('limReadout') },
+    stubs: document.querySelectorAll('#strips .strip-model label.hslider').length,
     model: window.__pultModel||null,
   };
 })()
@@ -129,6 +134,9 @@ class TestMeterDisplayDemoWebview(unittest.TestCase):
                 self.assertNotEqual(probe["before"]["agc"], probe["after"]["agc"])
                 self.assertIn("-4.0", probe["after"]["mb"])
                 self.assertIn("-5.5", probe["after"]["lim"])
+                self.assertIn("—", probe["cleared"]["mb"])
+                self.assertIn("—", probe["cleared"]["agc"])
+                self.assertEqual(probe["stubs"], 0)
             except Exception as exc:  # pragma: no cover
                 results["error"] = repr(exc)
             finally:
