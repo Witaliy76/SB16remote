@@ -21,11 +21,17 @@ function approx(a, b, eps) {
 bootApp();
 const ui = window.__pultUi;
 
-function lsGainColumn() {
-  return {
+ui.renderModel({
+  epoch: 1,
+  proto: 1,
+  layout_fp: 1,
+  param_count: 1,
+  slot_count: 1,
+  read_only: false,
+  columns: [{
     slot: 0,
-    slot_name: "custom",
-    title: "custom",
+    slot_name: "tone",
+    title: "tone",
     known: true,
     params: [{
       id: "tone.ls_gain",
@@ -45,26 +51,21 @@ function lsGainColumn() {
     expected: [],
     advanced_count: 0,
     read_only: false,
-    block: { can_disable: false, enabled: true },
-  };
-}
-
-// generic column (buildColumn) — full float range row in headless DOM
-
-ui.renderModel({
-  epoch: 1,
-  proto: 1,
-  layout_fp: 1,
-  param_count: 1,
-  slot_count: 1,
-  read_only: false,
-  columns: [lsGainColumn()],
+    block: { can_disable: true, enabled: true },
+  }],
 });
 
 const row = document.querySelector('.prow[data-id="tone.ls_gain"]');
 assert(row, "ls_gain row");
-const input = row.querySelector(".pctl input");
-assert(input && input.type === "range", "range control");
+let input = null;
+const pctl = row.querySelector(".pctl");
+if (pctl) {
+  const kids = pctl.children || [];
+  for (let i = 0; i < kids.length; i++) {
+    if (kids[i].type === "range") input = kids[i];
+  }
+}
+assert(input, "range control");
 
 ui.applyAuthoritativeParams({
   param_live: {
