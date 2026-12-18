@@ -64,7 +64,7 @@ METER_TICK_PROBE = """
     after: after,
     cleared: cleared,
     connected: { agc: conn('agcMeters'), mb: conn('mbMeters'), lim: conn('limReadout') },
-    stubs: document.querySelectorAll('#strips .strip-model label.hslider').length,
+    stubs: document.querySelectorAll('#strips .strip-model label.hslider:not(.bal-row)').length,
     model: window.__pultModel||null,
   };
 })()
