@@ -65,6 +65,23 @@ PROBE_LOG = r"""
 })()
 """
 
+PROBE_PENDING_ROW = r"""
+(function(){
+  var row = document.querySelector('.prow[data-id="tone.ls_gain"]');
+  if(!row) return {ok:false, reason:'no row'};
+  var inp = row.querySelector('input[type=range]');
+  var pval = row.querySelector('.pval');
+  return {
+    ok: true,
+    pendingClass: row.classList.contains('param-pending'),
+    slider: inp ? parseFloat(inp.value) : null,
+    pval: pval ? pval.textContent : '',
+    hasPpend: !!row.querySelector('.ppend'),
+    hasPconf: !!row.querySelector('.pconf'),
+  };
+})()
+"""
+
 def sync_state_js(st: dict) -> str:
     payload = __import__("json").dumps(st)
     return (
@@ -146,12 +163,20 @@ def run_session(out_dir: pathlib.Path) -> list[str]:
                 "var r=document.querySelector('.prow[data-id=\"tone.ls_gain\"]');"
                 "if(r) r.scrollIntoView({block:'center'});"
             )
-            time.sleep(0.3)
-            cap_bmp(find_pult_window(hwnd_title), out_dir / "pult-param-fix-04-pending.bmp")
+            time.sleep(0.35)
+            probe04 = w.evaluate_js(PROBE_PENDING_ROW) or {}
             meta["04"] = {
                 "source": "bridge._param_write pending → get_state → applyState",
                 "live": (st.get("param_live") or {}).get("by_id", {}).get("tone.ls_gain"),
+                "probe": probe04,
             }
+            if not probe04.get("ok") or not probe04.get("pendingClass"):
+                raise RuntimeError("pending row not painted: " + str(probe04))
+            if probe04.get("slider") is None or float(probe04["slider"]) < 3.0:
+                raise RuntimeError("slider not at pending target: " + str(probe04))
+            if not probe04.get("hasPpend"):
+                raise RuntimeError("pending label missing: " + str(probe04))
+            cap_bmp(find_pult_window(hwnd_title), out_dir / "pult-param-fix-04-pending.bmp")
 
             push_param_live(bridge, "tone.ls_gain", {
                 "status": "rejected",
@@ -200,6 +225,67 @@ def run_session(out_dir: pathlib.Path) -> list[str]:
     return notes
 
 
+def run_pending_only(out_dir: pathlib.Path) -> list[str]:
+    """Recapture scene 04 only (reuse existing 01–03,05–06 unless run full session)."""
+    ok, _ = detect_webview2_runtime()
+    if not ok:
+        return ["WebView2 runtime missing"]
+    from _capture_dpi import capture as cap_bmp, find_pult_window
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    bridge = PultBridge(
+        demo=True,
+        demo_model_version=1,
+        settings_path=temp_settings_path("paramfix_pending"),
+    )
+    notes: list[str] = []
+    title = "SB16 PULT demo"
+
+    def runner() -> None:
+        try:
+            time.sleep(1.5)
+            w = webview.windows[0]
+            assert wait_model(bridge), "demo model timeout"
+            for _ in range(150):
+                if w.evaluate_js("!!window.__pultModel"):
+                    break
+                time.sleep(0.1)
+            push_param_live(bridge, "tone.ls_gain", {
+                "status": "pending",
+                "pending": 6.0,
+                "error": "",
+                "error_text": "",
+            })
+            st = bridge.get_state()
+            w.evaluate_js(sync_state_js(st))
+            w.evaluate_js(
+                "var r=document.querySelector('.prow[data-id=\"tone.ls_gain\"]');"
+                "if(r) r.scrollIntoView({block:'center'});"
+            )
+            time.sleep(0.4)
+            probe04 = w.evaluate_js(PROBE_PENDING_ROW) or {}
+            notes.append("probe04: " + str(probe04))
+            if not probe04.get("ok") or float(probe04.get("slider") or 0) < 3.0:
+                raise RuntimeError("pending UI not ready: " + str(probe04))
+            cap_bmp(find_pult_window(title), out_dir / "pult-param-fix-04-pending.bmp")
+            notes.append(f"rewrote {out_dir / 'pult-param-fix-04-pending.bmp'}")
+        finally:
+            try:
+                webview.windows[0].destroy()
+            except Exception:
+                pass
+
+    webview.create_window(title, url=(UI / "index.html").as_uri(), js_api=bridge, width=1280, height=900)
+    bridge.start()
+    webview.start(lambda: threading.Thread(target=runner, daemon=True).start(), gui="edgechromium")
+    bridge.close()
+    return notes
+
+
 if __name__ == "__main__":
-    for line in run_session(MEDIA):
-        print(line)
+    if len(sys.argv) > 1 and sys.argv[1] == "--pending-only":
+        for line in run_pending_only(MEDIA):
+            print(line)
+    else:
+        for line in run_session(MEDIA):
+            print(line)

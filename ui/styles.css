@@ -917,6 +917,12 @@ select, .btn, button {
   opacity: 1;
 }
 .prow .pval .punit { color: var(--muted); font-size: 9px; margin-left: 2px; }
+.prow .pval .pconf { color: var(--muted); font-size: 9px; font-weight: 400; }
+.prow .pval .ppend { color: var(--yellow); font-size: 9px; font-weight: 500; }
+.prow.param-pending .pval { color: var(--yellow); }
+.prow.param-pending input[type="range"]:not(:disabled)::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--yellow);
+}
 .prow .perr { grid-column: 1 / -1; color: #d07070; font-size: 9px; line-height: 1.2; }
 .prow.param-bad .pval { color: #d07070; }
 

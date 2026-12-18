@@ -1540,17 +1540,14 @@
         const metaP = {
           min: meta.min, max: meta.max, step: meta.step, scale: meta.scale,
         };
-        const pos = sliderPositionFromValue(shown, metaP);
+        const pos = sliderPositionFromValue(Number(shown), metaP);
         control.value = String(pos);
       }
       if (!editing && control && control.tagName === "SELECT" && shown != null) {
         control.value = String(Math.round(Number(shown)));
       }
-      const val = row.querySelector(".pval");
-      if (val && item.text != null && !row.querySelector(".pchip")) {
-        const unit = val.querySelector(".punit");
-        val.textContent = item.text;
-        if (unit) val.appendChild(unit);
+      if (!editing && !row.querySelector(".pchip")) {
+        paintParamValueCell(row, item, showPending, shown);
       }
       const chip = chipCtl || row.querySelector(".pchip");
       if (!editing && chip && item.text != null) {
@@ -1825,6 +1822,67 @@
       step: Number(row.dataset.step || 0),
       scale: Number(row.dataset.scale || 0),
     };
+  }
+
+  function paramDecimalsFromRow(row) {
+    const meta = paramMetaFromRow(row);
+    return paramDecimals({
+      min: meta.min,
+      max: meta.max,
+      step: meta.step,
+    });
+  }
+
+  function formatParamNumber(row, value) {
+    return fmtNum(value, paramDecimalsFromRow(row));
+  }
+
+  function paintParamValueCell(row, item, showPending, shown) {
+    const val = row.querySelector(".pval");
+    if (!val || row.querySelector(".pchip")) return;
+    const u0 = val.querySelector(".punit");
+    const unitCopy = u0 ? u0.textContent : "";
+    let conf = row.querySelector(".pconf");
+    let pend = row.querySelector(".ppend");
+    if (showPending && item.pending != null) {
+      row.classList.add("param-pending");
+      const main = formatParamNumber(row, item.pending);
+      val.textContent = "";
+      val.appendChild(document.createTextNode(main));
+      if (unitCopy) {
+        const unit = document.createElement("span");
+        unit.className = "punit";
+        unit.textContent = unitCopy;
+        val.appendChild(unit);
+      }
+      if (!pend) {
+        pend = document.createElement("span");
+        pend.className = "ppend";
+        val.appendChild(pend);
+      }
+      pend.textContent = " ждём запись";
+      if (item.text != null) {
+        if (!conf) {
+          conf = document.createElement("span");
+          conf.className = "pconf";
+          val.appendChild(conf);
+        }
+        conf.textContent = " · в модуле " + item.text;
+      } else if (conf) conf.remove();
+    } else {
+      row.classList.remove("param-pending");
+      if (pend) pend.remove();
+      if (conf) conf.remove();
+      if (item.text != null) {
+        val.textContent = item.text;
+        if (unitCopy) {
+          const unit = document.createElement("span");
+          unit.className = "punit";
+          unit.textContent = unitCopy;
+          val.appendChild(unit);
+        }
+      }
+    }
   }
 
   async function sendParam(id, value) {
