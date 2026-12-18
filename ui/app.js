@@ -1594,6 +1594,7 @@
     applyAuthoritativeBlocks(st);
     formatBadge(st.format);
     if (!st.port_open || st.link_status === "offline") {
+      paramGesture = null;
       blankMeters();
       applyWidgetMeters(null);
     }
@@ -3259,6 +3260,7 @@
     applyMeters: applyMeters,
     applyWidgetMeters: applyWidgetMeters,
     applyModelSummary: applyModelSummary,
+    applyAuthoritativeParams: applyAuthoritativeParams,
     pollMeters: pollMeters,
     paramScale: {
       PARAM_SCALE_LOG: PARAM_SCALE_LOG,

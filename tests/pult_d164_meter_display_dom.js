@@ -109,8 +109,23 @@ class El {
     }
   }
   getAttribute(name) { return this._attr[name]; }
-  addEventListener() {}
+  addEventListener(type, fn) {
+    if (!this._listeners[type]) this._listeners[type] = [];
+    this._listeners[type].push(fn);
+  }
   removeEventListener() {}
+  click() {
+    const fns = this._listeners.click || [];
+    for (let i = 0; i < fns.length; i++) {
+      fns[i]({ preventDefault: function () {}, key: "Enter" });
+    }
+  }
+  dispatchEvent(ev) {
+    const t = ev && ev.type ? ev.type : "event";
+    const fns = this._listeners[t] || [];
+    for (let i = 0; i < fns.length; i++) fns[i](ev || { preventDefault: function () {} });
+    return true;
+  }
   appendChild(child) {
     if (child.parent && child.parent.removeChild) child.parent.removeChild(child);
     child.parent = this;

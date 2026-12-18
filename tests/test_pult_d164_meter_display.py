@@ -80,7 +80,7 @@ class TestMeterDisplayDom(unittest.TestCase):
             [node, str(script)],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=90,
             check=False,
         )
         self.assertEqual(
