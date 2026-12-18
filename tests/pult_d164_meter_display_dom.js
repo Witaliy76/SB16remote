@@ -329,7 +329,7 @@ function getElementById(id) {
   return reg(id);
 }
 
-reg("consoleSelect", "select");
+reg("consoleSelect", "select").options = [{ value: "all", text: "all" }];
 reg("portSelect", "select");
 
 const strips = getElementById("strips");
@@ -675,6 +675,7 @@ runPollMetersTest().then(function () {
   ui.applyMeters(sampleMeters());
   assert(visibleAgcRead() === "+2.5 dB", "meters after disconnect/reconnect cycle");
   console.log("OK d164 meter display dom");
+  process.exit(0);
 }).catch(function (e) {
   fail(String(e));
   process.exit(1);

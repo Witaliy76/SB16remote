@@ -1,4 +1,4 @@
-"""Demo-mode GUI screenshots for PULT-PARAM-FIX acceptance."""
+"""Real demo GUI screenshots for PULT-PARAM-FIX (no fake .perr injection)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,57 @@ MEDIA = pathlib.Path(
     r"\bc-48ec48ed-9930-48de-9285-8e3a21aa36ea\files\media"
 )
 
+SET_LOG_200 = r"""
+(function(){
+  var row = document.querySelector('.prow[data-id="tone.p1_freq"]');
+  if(!row) return {ok:false, reason:'no row'};
+  var inp = row.querySelector('input[type=range]');
+  var ps = window.__pultUi && window.__pultUi.paramScale;
+  if(!inp || !ps) return {ok:false, reason:'no slider'};
+  var p = {scale:1, min:20, max:20000, step:0};
+  var pos = ps.sliderPositionFromValue(200, p);
+  inp.value = String(pos);
+  window.__pultUi.applyAuthoritativeParams({
+    param_live: { by_id: { 'tone.p1_freq': {
+      value: 200, text: '200 Hz', status: 'live', error_text: ''
+    }}}
+  });
+  row.scrollIntoView({block:'center'});
+  return {
+    ok: true,
+    pos: parseFloat(inp.value),
+    text: row.querySelector('.pval') ? row.querySelector('.pval').textContent : '',
+    expectPos: 1/3
+  };
+})()
+"""
+
+PROBE_ADV = r"""
+(function(){
+  var btn = document.querySelector('#strips .adv-toggle');
+  if(!btn) return {ok:false, reason:'no adv-toggle'};
+  btn.click();
+  return {ok:true, expanded: btn.getAttribute('aria-expanded')};
+})()
+"""
+
+PROBE_LOG = r"""
+(function(){
+  var d = document.getElementById('logDrawer');
+  if(!d) return {ok:false};
+  d.classList.remove('collapsed');
+  return {ok:true, collapsed: d.classList.contains('collapsed')};
+})()
+"""
+
+def sync_state_js(st: dict) -> str:
+    payload = __import__("json").dumps(st)
+    return (
+        "(function(){var st=" + payload + ";"
+        "if(window.__pultUi&&window.__pultUi.applyState)window.__pultUi.applyState(st);"
+        "return true;})()"
+    )
+
 
 def wait_model(bridge: PultBridge) -> bool:
     for _ in range(200):
@@ -29,6 +80,11 @@ def wait_model(bridge: PultBridge) -> bool:
             return True
         time.sleep(0.05)
     return False
+
+
+def push_param_live(bridge: PultBridge, param_id: str, entry: dict) -> None:
+    with bridge._lock:
+        bridge._param_write[str(param_id)] = dict(entry)
 
 
 def run_session(out_dir: pathlib.Path) -> list[str]:
@@ -42,11 +98,13 @@ def run_session(out_dir: pathlib.Path) -> list[str]:
     bridge = PultBridge(
         demo=True,
         demo_model_version=1,
-        settings_path=temp_settings_path("paramfix_shot"),
+        settings_path=temp_settings_path("paramfix_shot2"),
     )
     notes: list[str] = []
+    meta: dict = {}
 
     def runner() -> None:
+        hwnd_title = "SB16 PULT demo"
         try:
             time.sleep(1.5)
             w = webview.windows[0]
@@ -55,73 +113,72 @@ def run_session(out_dir: pathlib.Path) -> list[str]:
                 if w.evaluate_js("!!window.__pultModel"):
                     break
                 time.sleep(0.1)
-            time.sleep(0.8)
+            time.sleep(0.6)
 
-            bridge.get_meters()
+            meters = bridge.get_meters()
+            if meters:
+                w.evaluate_js(
+                    "window.__pultUi.applyMeters(" + __import__("json").dumps(meters) + ")"
+                )
+            time.sleep(0.35)
+            cap_bmp(find_pult_window(hwnd_title), out_dir / "pult-param-fix-01-overview.bmp")
+            meta["01"] = {"meters": bool(meters)}
+
+            adv = w.evaluate_js(PROBE_ADV) or {}
+            time.sleep(0.4)
+            cap_bmp(find_pult_window(hwnd_title), out_dir / "pult-param-fix-02-tone-eq-expanded.bmp")
+            meta["02"] = adv
+
+            log200 = w.evaluate_js(SET_LOG_200) or {}
+            time.sleep(0.35)
+            cap_bmp(find_pult_window(hwnd_title), out_dir / "pult-param-fix-03-log-freq.bmp")
+            meta["03"] = log200
+
+            push_param_live(bridge, "tone.ls_gain", {
+                "status": "pending",
+                "pending": 6.0,
+                "error": "",
+                "error_text": "",
+            })
+            st = bridge.get_state()
+            w.evaluate_js(sync_state_js(st))
             w.evaluate_js(
-                "if(window.__pultUi&&window.__pultUi.applyMeters)"
-                "{window.__pultUi.applyMeters({out_peak_db:[-5,-7],out_rms_db:[-12,-14],"
-                "widgets:{agc2:{gain_low_db:1.2,gain_high_db:-0.5,gain_s_low_db:0,gain_s_high_db:0},"
-                "multiband:{active_bands:2,bands:["
-                "{gr_db:-3,in_db:-10,out_db:-13,neutral:false},"
-                "{gr_db:-2,in_db:-9,out_db:-11,neutral:false}]}," 
-                "limiter:{gr_db:-4,clips_total:7}}});}"
+                "var r=document.querySelector('.prow[data-id=\"tone.ls_gain\"]');"
+                "if(r) r.scrollIntoView({block:'center'});"
             )
             time.sleep(0.3)
-            cap_bmp(find_pult_window("SB16"), out_dir / "pult-param-fix-01-overview.bmp")
+            cap_bmp(find_pult_window(hwnd_title), out_dir / "pult-param-fix-04-pending.bmp")
+            meta["04"] = {
+                "source": "bridge._param_write pending → get_state → applyState",
+                "live": (st.get("param_live") or {}).get("by_id", {}).get("tone.ls_gain"),
+            }
 
+            push_param_live(bridge, "tone.ls_gain", {
+                "status": "rejected",
+                "pending": None,
+                "error": "offline",
+                "error_text": "нет связи",
+            })
+            st2 = bridge.get_state()
+            w.evaluate_js(sync_state_js(st2))
             w.evaluate_js(
-                "(function(){"
-                "var s=document.querySelector('[data-strip=eq]');"
-                "if(s){var a=s.querySelector('.adv-toggle');if(a)a.click();}"
-                "})()"
-            )
-            time.sleep(0.35)
-            cap_bmp(find_pult_window("SB16"), out_dir / "pult-param-fix-02-tone-eq-expanded.bmp")
-
-            w.evaluate_js(
-                "(function(){"
-                "var row=[].slice.call(document.querySelectorAll('.prow')).find("
-                "function(r){return r.dataset.id==='tone.p1_freq';});"
-                "if(row){row.scrollIntoView();row.classList.add('param-focus');"
-                "var inp=row.querySelector('input');if(inp){inp.focus();inp.value='0.3333333';"
-                "inp.dispatchEvent(new Event('input',{bubbles:true}));}}"
-                "})()"
-            )
-            time.sleep(0.35)
-            cap_bmp(find_pult_window("SB16"), out_dir / "pult-param-fix-03-log-freq.bmp")
-
-            w.evaluate_js(
-                "(function(){"
-                "var row=[].slice.call(document.querySelectorAll('.prow')).find("
-                "function(r){return r.dataset.id==='tone.ls_gain';});"
-                "if(row){row.classList.add('param-bad');"
-                "var e=row.querySelector('.perr')||document.createElement('span');"
-                "e.className='perr';e.textContent='ожидание PARAM…';if(!e.parentNode)row.appendChild(e);}"
-                "})()"
-            )
-            time.sleep(0.25)
-            cap_bmp(find_pult_window("SB16"), out_dir / "pult-param-fix-04-pending.bmp")
-
-            w.evaluate_js(
-                "(function(){"
-                "var row=[].slice.call(document.querySelectorAll('.prow')).find("
-                "function(r){return r.dataset.id==='tone.ls_gain';});"
-                "if(row){row.classList.add('param-bad');"
-                "var e=row.querySelector('.perr')||document.createElement('span');"
-                "e.className='perr';e.textContent='нет права';if(!e.parentNode)row.appendChild(e);}"
-                "})()"
-            )
-            time.sleep(0.25)
-            cap_bmp(find_pult_window("SB16"), out_dir / "pult-param-fix-05-refusal.bmp")
-
-            w.evaluate_js(
-                "(function(){var d=document.getElementById('logDrawer');"
-                "if(d){d.classList.add('open');}})()"
+                "var r=document.querySelector('.prow[data-id=\"tone.ls_gain\"]');"
+                "if(r) r.scrollIntoView({block:'center'});"
             )
             time.sleep(0.3)
-            cap_bmp(find_pult_window("SB16"), out_dir / "pult-param-fix-06-log-panel.bmp")
+            cap_bmp(find_pult_window(hwnd_title), out_dir / "pult-param-fix-05-refusal.bmp")
+            meta["05"] = {
+                "source": "bridge._param_write rejected",
+                "live": (st2.get("param_live") or {}).get("by_id", {}).get("tone.ls_gain"),
+            }
+
+            logd = w.evaluate_js(PROBE_LOG) or {}
+            time.sleep(0.35)
+            cap_bmp(find_pult_window(hwnd_title), out_dir / "pult-param-fix-06-log-panel.bmp")
+            meta["06"] = logd
+
             notes.append(f"screenshots in {out_dir}")
+            notes.append("meta: " + str(meta))
         except Exception as exc:  # pragma: no cover
             notes.append(f"capture failed: {exc}")
         finally:

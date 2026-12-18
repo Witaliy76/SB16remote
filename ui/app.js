@@ -2240,6 +2240,7 @@
     for (let i = bodyKids.length - 1; i >= 0; i--) {
       const ch = bodyKids[i];
       if (!ch.classList) continue;
+      if (ch.classList.contains("bal-row")) continue;
       if (ch.classList.contains("need") || ch.classList.contains("chip-row") ||
           ch.classList.contains("eq-btns") || ch.classList.contains("hslider")) {
         takeEl(ch);
@@ -2338,6 +2339,7 @@
     // Drop a list left by a previous model before adding the new one: no stale
     // value may survive a rebuild.
     stripModelAdditions(node);
+    restoreNeutralChrome(node);
     takeNeutralChrome(node);
 
     const head = node.querySelector(".strip-h");
@@ -3261,6 +3263,8 @@
     applyWidgetMeters: applyWidgetMeters,
     applyModelSummary: applyModelSummary,
     applyAuthoritativeParams: applyAuthoritativeParams,
+    applyState: applyState,
+    getParamGesture: function () { return paramGesture; },
     pollMeters: pollMeters,
     paramScale: {
       PARAM_SCALE_LOG: PARAM_SCALE_LOG,

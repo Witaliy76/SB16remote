@@ -74,4 +74,12 @@ chip.click();
 assert(chip.classList.contains("off"), "second click previews OFF before confirmation");
 assert(sent.length === 2 && sent[0] === 1 && sent[1] === 0, "device gets physical 1 then 0, not stale 1");
 
+sent.length = 0;
+chip.classList.remove("on");
+chip.classList.add("off");
+chip.dispatchEvent({ type: "keydown", key: " ", preventDefault: function () {} });
+assert(chip.classList.contains("on"), "Space toggles BOOL preview");
+chip.dispatchEvent({ type: "keydown", key: "Enter", preventDefault: function () {} });
+assert(chip.classList.contains("off"), "Enter toggles BOOL preview back");
+
 console.log("OK pult param bool dom");
