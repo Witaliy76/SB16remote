@@ -1,0 +1,522 @@
+"use strict";
+
+/**
+ * D-164: widget meters must update visible DOM after renderModel / reconnect.
+ * Loads the real ui/app.js (not a copy).
+ */
+
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const APP = path.join(__dirname, "..", "ui", "app.js");
+
+function fail(msg) {
+  console.error("FAIL " + msg);
+  process.exitCode = 1;
+}
+
+function assert(cond, msg) {
+  if (!cond) {
+    fail(msg);
+    throw new Error(msg);
+  }
+}
+
+class ClassList {
+  constructor(el) {
+    this.el = el;
+  }
+  _parts() {
+    return String(this.el.className || "").split(/\s+/).filter(Boolean);
+  }
+  _write(parts) {
+    this.el.className = parts.join(" ");
+  }
+  add() {
+    const s = new Set(this._parts());
+    for (let i = 0; i < arguments.length; i++) s.add(arguments[i]);
+    this._write(Array.from(s));
+  }
+  remove() {
+    const drop = new Set();
+    for (let i = 0; i < arguments.length; i++) drop.add(arguments[i]);
+    this._write(this._parts().filter(function (n) { return !drop.has(n); }));
+  }
+  toggle(name, force) {
+    const has = this.contains(name);
+    const on = force === undefined ? !has : !!force;
+    if (on) this.add(name);
+    else this.remove(name);
+    return on;
+  }
+  contains(name) {
+    return this._parts().indexOf(name) !== -1;
+  }
+}
+
+class El {
+  constructor(tag) {
+    this.tagName = String(tag || "div").toUpperCase();
+    this.id = "";
+    this.className = "";
+    this.classList = new ClassList(this);
+    this.children = [];
+    this.parent = null;
+    this.dataset = {};
+    this._attr = {};
+    this._text = "";
+    this._listeners = {};
+    this.style = {};
+    const self = this;
+    this.style.setProperty = function (k, v) { self.style[k] = v; };
+    this.disabled = false;
+    this.title = "";
+    this.value = "";
+    this.type = "";
+    this.tabIndex = 0;
+  }
+  set textContent(v) {
+    this._text = v == null ? "" : String(v);
+    this.children = [];
+  }
+  get textContent() {
+    if (this.children.length) {
+      return this.children.map(function (c) { return c.textContent; }).join("");
+    }
+    return this._text;
+  }
+  set innerHTML(v) {
+    if (v === "" || v == null) {
+      this.children = [];
+      this._text = "";
+    }
+  }
+  get innerHTML() {
+    return "";
+  }
+  get firstElementChild() {
+    return this.children[0] || null;
+  }
+  get lastElementChild() {
+    return this.children.length ? this.children[this.children.length - 1] : null;
+  }
+  setAttribute(name, value) {
+    this._attr[name] = String(value);
+    const m = /^data-(.+)$/.exec(name);
+    if (m) {
+      this.dataset[m[1].replace(/-([a-z])/g, function (_a, c) { return c.toUpperCase(); })] = String(value);
+    }
+  }
+  getAttribute(name) { return this._attr[name]; }
+  addEventListener() {}
+  removeEventListener() {}
+  appendChild(child) {
+    if (child.parent && child.parent.removeChild) child.parent.removeChild(child);
+    child.parent = this;
+    this.children.push(child);
+    return child;
+  }
+  removeChild(child) {
+    const i = this.children.indexOf(child);
+    if (i >= 0) this.children.splice(i, 1);
+    if (child.parent === this) child.parent = null;
+    return child;
+  }
+  remove() { if (this.parent) this.parent.removeChild(this); }
+  querySelector(sel) {
+    const all = this.querySelectorAll(sel);
+    return all[0] || null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    walk(this, function (el) {
+      if (el !== this && matches(el, sel)) out.push(el);
+    }.bind(this));
+    return out;
+  }
+  closest(sel) {
+    let el = this;
+    while (el) {
+      if (matches(el, sel)) return el;
+      el = el.parent;
+    }
+    return null;
+  }
+}
+
+function matches(el, sel) {
+  if (!sel) return false;
+  const chunks = sel.split(",").map(function (s) { return s.trim(); });
+  return chunks.some(function (one) { return matchOne(el, one); });
+}
+
+function matchOne(el, sel) {
+  if (!sel || sel.indexOf(":scope") !== -1) return false;
+  let rest = sel;
+  let tag = "";
+  if (/^[A-Za-z]/.test(rest)) {
+    const m = rest.match(/^([A-Za-z0-9-]+)/);
+    if (!m) return false;
+    tag = m[1].toUpperCase();
+    rest = rest.slice(m[0].length);
+  }
+  const classes = [];
+  while (rest.length) {
+    if (rest.charAt(0) === ".") {
+      const m = rest.match(/^\.([A-Za-z0-9_-]+)/);
+      if (!m) return false;
+      classes.push(m[1]);
+      rest = rest.slice(m[0].length);
+    } else if (rest.charAt(0) === "#") {
+      if (el.id !== rest.slice(1)) return false;
+      rest = "";
+    } else if (rest.charAt(0) === "[") {
+      const eq = rest.match(/^\[data-([A-Za-z0-9_-]+)="([^"]*)"\]/);
+      const bare = rest.match(/^\[data-([A-Za-z0-9_-]+)\]/);
+      if (eq) {
+        const camel = eq[1].replace(/-([a-z])/g, function (_a, c) { return c.toUpperCase(); });
+        if (String(el.dataset[camel]) !== eq[2]) return false;
+        rest = rest.slice(eq[0].length);
+      } else if (bare) {
+        const camel = bare[1].replace(/-([a-z])/g, function (_a, c) { return c.toUpperCase(); });
+        if (el.dataset[camel] === undefined) return false;
+        rest = rest.slice(bare[0].length);
+      } else return false;
+    } else return false;
+  }
+  if (tag && el.tagName !== tag) return false;
+  for (let i = 0; i < classes.length; i++) {
+    if (!el.classList.contains(classes[i])) return false;
+  }
+  return !!(tag || classes.length || rest === "");
+}
+
+function walk(el, fn) {
+  fn(el);
+  const kids = el.children.slice();
+  for (let i = 0; i < kids.length; i++) walk(kids[i], fn);
+}
+
+function isConnected(el) {
+  let p = el;
+  while (p) {
+    if (p.id === "strips") return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+function agcCol(label) {
+  const col = new El("div");
+  col.className = "agc-col";
+  const read = new El("div");
+  read.className = "m-read";
+  read.textContent = "—";
+  col.appendChild(read);
+  const body = new El("div");
+  body.className = "agc-body";
+  const bar = new El("div");
+  bar.className = "bidir-bar";
+  body.appendChild(bar);
+  col.appendChild(body);
+  const lab = new El("div");
+  lab.className = "m-lab";
+  lab.textContent = label;
+  col.appendChild(lab);
+  return col;
+}
+
+function stripSection(stripKey, extras) {
+  const section = new El("section");
+  section.className = "strip disabled-block";
+  section.dataset.strip = stripKey;
+  section.setAttribute("data-strip", stripKey);
+  const head = new El("header");
+  head.className = "strip-h";
+  section.appendChild(head);
+  const sep = new El("div");
+  sep.className = "strip-sep";
+  section.appendChild(sep);
+  if (extras) extras(section);
+  return section;
+}
+
+const byId = {};
+const body = new El("body");
+
+function reg(id, tag) {
+  if (byId[id]) return byId[id];
+  const el = new El(tag || "div");
+  el.id = id;
+  body.appendChild(el);
+  byId[id] = el;
+  return el;
+}
+
+function findById(id) {
+  let found = null;
+  walk(body, function (el) {
+    if (el.id === id) found = el;
+  });
+  return found;
+}
+
+function getElementById(id) {
+  const hit = findById(id);
+  if (hit) return hit;
+  return reg(id);
+}
+
+const strips = getElementById("strips");
+strips.tagName = "MAIN";
+strips.className = "strips";
+
+strips.appendChild(stripSection("eq"));
+strips.appendChild(stripSection("agc2", function (sec) {
+  const box = new El("div");
+  box.id = "agcMeters";
+  box.className = "agc-meters";
+  box.appendChild(agcCol("НЧ"));
+  box.appendChild(agcCol("ВЧ"));
+  sec.appendChild(box);
+}));
+function grCol(n) {
+  const col = new El("div");
+  col.className = "gr-col";
+  const read = new El("div");
+  read.className = "m-read";
+  read.textContent = "—";
+  col.appendChild(read);
+  const body = new El("div");
+  body.className = "gr-body";
+  const bar = new El("div");
+  bar.className = "seg-bar empty";
+  body.appendChild(bar);
+  col.appendChild(body);
+  const lab = new El("div");
+  lab.className = "m-lab";
+  lab.textContent = String(n);
+  col.appendChild(lab);
+  return col;
+}
+
+strips.appendChild(stripSection("mb", function (sec) {
+  const box = new El("div");
+  box.id = "mbMeters";
+  box.className = "mb-meters";
+  for (let i = 1; i <= 6; i++) box.appendChild(grCol(i));
+  sec.appendChild(box);
+}));
+strips.appendChild(stripSection("lim", function (sec) {
+  const ro = new El("div");
+  ro.id = "limReadout";
+  ro.className = "lim-readout";
+  ro.textContent = "— dB";
+  sec.appendChild(ro);
+  const bar = new El("div");
+  bar.id = "limBar";
+  bar.className = "seg-bar lim-bar";
+  sec.appendChild(bar);
+  const clip = new El("div");
+  clip.id = "clipBox";
+  clip.className = "clip-box";
+  clip.textContent = "Клип: —";
+  sec.appendChild(clip);
+}));
+strips.appendChild(stripSection("out", function (sec) {
+  const peakL = new El("div");
+  peakL.id = "peakL";
+  sec.appendChild(peakL);
+  const peakR = new El("div");
+  peakR.id = "peakR";
+  sec.appendChild(peakR);
+  const rmsL = new El("div");
+  rmsL.id = "rmsL";
+  sec.appendChild(rmsL);
+  const rmsR = new El("div");
+  rmsR.id = "rmsR";
+  sec.appendChild(rmsR);
+}));
+
+const document = {
+  body: body,
+  activeElement: null,
+  getElementById: getElementById,
+  createElement: function (tag) { return new El(tag); },
+  querySelector: function (sel) {
+    const all = document.querySelectorAll(sel);
+    return all[0] || null;
+  },
+  querySelectorAll: function (sel) {
+    const out = [];
+    walk(body, function (el) {
+      if (matches(el, sel)) out.push(el);
+    });
+    return out;
+  },
+  addEventListener: function () {},
+};
+
+const global = globalThis;
+function listen() {}
+global.addEventListener = listen;
+global.removeEventListener = listen;
+global.window = global;
+global.document = document;
+global.HTMLElement = El;
+
+vm.runInThisContext(fs.readFileSync(APP, "utf8"), { filename: APP });
+
+const ui = window.__pultUi;
+if (!ui || typeof ui.renderModel !== "function" || typeof ui.applyMeters !== "function"
+    || typeof ui.applyModelSummary !== "function") {
+  fail("window.__pultUi hooks missing (renderModel / applyMeters / applyModelSummary)");
+  process.exit(1);
+}
+
+function column(name) {
+  return {
+    slot: 1,
+    slot_name: name,
+    title: name,
+    known: true,
+    params: [{
+      id: name + ".x",
+      name: "X",
+      has_label: true,
+      advanced: false,
+      value: 0,
+      text: "0",
+      type: 0,
+      min: 0,
+      max: 1,
+      step: 0.1,
+      read_only: false,
+    }],
+    expected: [],
+    advanced_count: 0,
+    read_only: false,
+    block: { can_disable: true, enabled: true },
+  };
+}
+
+const chain = ["tone", "agc2", "multiband", "limiter", "out"].map(column);
+
+function model(epoch) {
+  return {
+    epoch: epoch,
+    proto: 1,
+    layout_fp: 1,
+    param_count: 5,
+    slot_count: 5,
+    read_only: false,
+    columns: chain,
+  };
+}
+
+function sampleMeters() {
+  return {
+    out_peak_db: [-6, -8],
+    out_rms_db: [-12, -14],
+    widgets: {
+      agc2: { gain_low_db: 2.5, gain_high_db: -1.0, gain_s_low_db: 0.5, gain_s_high_db: 0.25 },
+      multiband: {
+        active_bands: 3,
+        bands: [
+          { gr_db: -4.0, in_db: -10, out_db: -14, neutral: false },
+          { gr_db: -3.0, in_db: -9, out_db: -12, neutral: false },
+          { gr_db: -2.0, in_db: -8, out_db: -10, neutral: false },
+          { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
+          { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
+          { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
+        ],
+      },
+      limiter: { gr_db: -5.5, clips_total: 42 },
+    },
+  };
+}
+
+function stripWith(name) {
+  let sec = null;
+  walk(body, function (el) {
+    if (el.dataset && el.dataset.strip === name) sec = el;
+  });
+  return sec;
+}
+
+function visibleAgcRead() {
+  const read = stripWith("agc2") && stripWith("agc2").querySelector(".m-read");
+  return read ? read.textContent : null;
+}
+
+function visibleMbRead() {
+  const sec = stripWith("multiband");
+  if (!sec) return null;
+  const cols = sec.querySelectorAll(".gr-col");
+  if (!cols.length) return null;
+  const read = cols[0].querySelector(".m-read");
+  return read ? read.textContent : null;
+}
+
+function visibleLimRead() {
+  const sec = stripWith("limiter");
+  const ro = sec && sec.querySelector(".lim-readout");
+  return ro ? ro.textContent : null;
+}
+
+ui.renderModel(model(1));
+
+const agcRoot = document.getElementById("agcMeters");
+assert(agcRoot, "agcMeters node missing");
+assert(isConnected(agcRoot), "agcMeters must stay under #strips after renderModel");
+let agcSection = null;
+walk(body, function (el) {
+  if (el.dataset && el.dataset.strip === "agc2") agcSection = el;
+});
+assert(agcSection && agcSection.querySelector(".agc-meters"), "AGC2 column must keep bespoke meters");
+
+ui.applyMeters(sampleMeters());
+
+assert(visibleAgcRead() === "+2.5 dB", "visible AGC low readout did not update");
+assert(visibleMbRead() === "-4.0", "visible multiband GR readout did not update");
+assert(visibleLimRead() === "-5.5 dB", "visible limiter readout did not update");
+assert(
+  document.getElementById("clipBox").textContent === "Клип: 42",
+  "clip counter must show clips_total on live node",
+);
+
+ui.applyMeters({
+  out_peak_db: [-6, -8],
+  widgets: {
+    agc2: { gain_low_db: null, gain_high_db: null, gain_s_low_db: null, gain_s_high_db: null },
+    limiter: { gr_db: null, clips_total: null },
+    multiband: {
+      active_bands: 3,
+      bands: [
+        { gr_db: null, in_db: null, out_db: null, neutral: false },
+        { gr_db: null, in_db: null, out_db: null, neutral: false },
+        { gr_db: null, in_db: null, out_db: null, neutral: false },
+        { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
+        { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
+        { gr_db: 0, in_db: -120, out_db: -120, neutral: true },
+      ],
+    },
+  },
+});
+assert(visibleAgcRead().indexOf("—") >= 0, "missing AGC data must draw em dash, not zero");
+assert(visibleLimRead().indexOf("—") >= 0, "missing limiter data must draw em dash");
+
+ui.renderModel(model(2));
+assert(isConnected(document.getElementById("agcMeters")), "model epoch change must keep meters connected");
+ui.applyMeters(sampleMeters());
+assert(visibleAgcRead() === "+2.5 dB", "meters must update after model rebuild");
+
+ui.applyModelSummary(null);
+assert(findById("agcMeters") && isConnected(findById("agcMeters")),
+  "neutral restore must keep agc meters in the strip row");
+ui.renderModel(model(2));
+ui.applyMeters(sampleMeters());
+assert(visibleAgcRead() === "+2.5 dB", "meters must work after disconnect/reconnect cycle");
+
+console.log("OK d164 meter display dom");

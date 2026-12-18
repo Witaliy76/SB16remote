@@ -1606,6 +1606,17 @@
     pollModel();
   }
 
+  /** Step-4a `data-strip` on a node when the model's slot name differs. */
+  const NEUTRAL_STRIP_KEY = {
+    tone: "eq",
+    multiband: "mb",
+    limiter: "lim",
+  };
+
+  function neutralStripKey(slotName) {
+    return NEUTRAL_STRIP_KEY[slotName] || slotName;
+  }
+
   function keepNeutralStrips() {
     if (neutralStrips) return;
     const strips = els.strips;
@@ -1629,6 +1640,10 @@
         delete node.dataset.slot;
         if (node.dataset && node.dataset.strip === "tone") {
           node.dataset.strip = "eq";
+        } else if (node.dataset && node.dataset.strip === "multiband") {
+          node.dataset.strip = "mb";
+        } else if (node.dataset && node.dataset.strip === "limiter") {
+          node.dataset.strip = "lim";
         }
         strips.appendChild(node);
       }
@@ -2005,14 +2020,20 @@
     // working with a v0.1 model (volume is DSP_SET_VOLUME, not SET_PARAM). Losing
     // them would break working functionality, so its node is reused and only the
     // model's parameter list inside it is rebuilt.
-    const outStrip = findNeutralStrip("out");
     els.strips.innerHTML = "";
     for (let i = 0; i < model.columns.length; i++) {
       const col = model.columns[i];
-      if (col.slot_name === "out" && outStrip) {
-        els.strips.appendChild(buildOutputColumn(col, outStrip));
-      } else if (col.slot_name === "tone" && findNeutralStrip("eq")) {
-        els.strips.appendChild(buildToneColumn(col, findNeutralStrip("eq")));
+      const neutralKey = neutralStripKey(col.slot_name);
+      const neutralStrip = findNeutralStrip(neutralKey);
+      if (col.slot_name === "out" && neutralStrip) {
+        els.strips.appendChild(buildOutputColumn(col, neutralStrip));
+      } else if (col.slot_name === "tone" && neutralStrip) {
+        els.strips.appendChild(buildToneColumn(col, neutralStrip));
+      } else if (
+        neutralStrip &&
+        (col.slot_name === "agc2" || col.slot_name === "multiband" || col.slot_name === "limiter")
+      ) {
+        els.strips.appendChild(buildMeterStripColumn(col, neutralStrip));
       } else {
         els.strips.appendChild(buildColumn(col));
       }
@@ -2067,6 +2088,35 @@
    * A parameter the model has also REPLACES its step-4a placeholder toggle, so
    * "Нормализация" is shown once, from the model, in the placeholder's place.
    */
+  /**
+   * AGC2, multiband and limiter keep their step-4a meter widgets; the model's
+   * parameter list is appended underneath. `els.agcMeters` and friends therefore
+   * keep pointing at live nodes after every renderModel().
+   */
+  function buildMeterStripColumn(col, node) {
+    node.classList.add("strip-model");
+    node.classList.toggle("strip-generic", !col.known);
+    node.classList.remove("disabled-block");
+    node.dataset.slot = String(col.slot);
+    node.dataset.strip = col.slot_name;
+    stripModelAdditions(node);
+    const need = node.querySelector(".need");
+    if (need) need.remove();
+    const head = node.querySelector(".strip-h");
+    if (head) {
+      const badge = document.createElement("span");
+      badge.className = "cpu-badge ro-badge";
+      badge.textContent = col.read_only ? "только чтение" : "управление";
+      badge.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
+      head.appendChild(badge);
+    }
+    node.appendChild(buildParamList(col));
+    const adv = buildAdvancedToggle(col, node);
+    if (adv) node.appendChild(adv);
+    applyAdvancedVisibility(col.slot_name, node);
+    return node;
+  }
+
   function buildToneColumn(col, node) {
     node.classList.add("strip-model");
     node.classList.remove("disabled-block");
@@ -3013,5 +3063,7 @@
   window.__pultUi = {
     renderModel: renderModel,
     applyState: applyState,
+    applyMeters: applyMeters,
+    applyModelSummary: applyModelSummary,
   };
 })();
