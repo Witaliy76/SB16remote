@@ -618,6 +618,11 @@ class PultTransport:
             now, gate_ok=gate_ok, gate_reason=reason, slot=slot,
         )
 
+    def request_eq_curve_refresh(self) -> None:
+        """Mark EQ_CURVE stale from the bridge thread (serial owner applies rate limit)."""
+        with self._lock:
+            self._eq_curve.mark_dirty()
+
     def _maybe_dirty_eq_for_param(self, ev: dict) -> None:
         pid = str(ev.get("param_id") or "")
         if not pid.startswith("tone."):

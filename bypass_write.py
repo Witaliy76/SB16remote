@@ -58,7 +58,7 @@ def intent_on(intent: dict) -> Optional[int]:
 
 
 def _status(**fields) -> dict:
-    return {
+    out = {
         "ok": bool(fields.get("ok")),
         "kind": fields.get("kind", ""),
         "status": fields.get("status", ""),
@@ -68,6 +68,13 @@ def _status(**fields) -> dict:
         "reason": fields.get("reason") or "",
         "result": fields.get("result"),
     }
+    if fields.get("state_revision") is not None:
+        out["state_revision"] = int(fields["state_revision"])
+    if fields.get("session_id") is not None:
+        out["session_id"] = int(fields["session_id"])
+    if fields.get("boot_id") is not None:
+        out["boot_id"] = int(fields["boot_id"])
+    return out
 
 
 class BypassCoalescer:
@@ -311,6 +318,9 @@ class BypassCoalescer:
             ok=True, kind="pending", status="pending",
             on=int(intent["on"]), pending=int(intent["on"]),
             transitioning=None, reason="", result=None,
+            state_revision=intent.get("state_revision"),
+            session_id=intent.get("session_id"),
+            boot_id=intent.get("boot_id"),
         ))
 
     def _tick_inflight(self, inf: dict, now: float) -> None:
@@ -356,6 +366,9 @@ class BypassCoalescer:
             ok=True, kind="confirmed", status=status,
             on=int(on), pending=None,
             transitioning=int(transitioning), reason="", result=None,
+            state_revision=inf.get("state_revision"),
+            session_id=inf.get("session_id"),
+            boot_id=inf.get("boot_id"),
         ))
 
     def _fail_one(self, inf: dict, reason: str, code: Optional[int]) -> None:

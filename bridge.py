@@ -1032,11 +1032,18 @@ class PultBridge:
 
     def _request_eq_curve_refresh_unlocked(self) -> None:
         transport = self._transport
-        if transport is not None:
+        if transport is None:
+            return
+        refresh = getattr(transport, "request_eq_curve_refresh", None)
+        if callable(refresh):
+            refresh()
+        else:
             transport._eq_curve.mark_dirty()
 
-    def _merge_bypass_from_write_ack_unlocked(self, entry: dict) -> None:
-        """Keep polled bypass.on aligned with a settled write before BYPASS_STATE arrives."""
+    def _merge_bypass_from_write_ack_unlocked(
+        self, entry: dict, info: Optional[dict] = None,
+    ) -> None:
+        """Fill bypass.on from a settled write only while BYPASS_STATE is still behind."""
         if entry.get("on") is None:
             return
         bp = dict(self._state.get("bypass") or {})
@@ -1045,7 +1052,27 @@ class PultBridge:
         kind = str(entry.get("status") or "")
         if kind in ("rejected", "unconfirmed") or entry.get("error"):
             return
-        bp["on"] = int(entry["on"])
+        src = info if info is not None else entry
+        link = self._state.get("link") or {}
+        if src.get("session_id") is not None and link.get("session_id") is not None:
+            if int(src["session_id"]) != int(link["session_id"]):
+                return
+        if src.get("boot_id") is not None and link.get("boot_id") is not None:
+            if int(src["boot_id"]) != int(link["boot_id"]):
+                return
+        ack_on = int(entry["on"])
+        device_on = int(bp.get("on") or 0)
+        device_rev = int(bp.get("state_revision") or 0)
+        base_rev = int(
+            src.get("state_revision")
+            if src.get("state_revision") is not None
+            else entry.get("state_revision") or 0
+        )
+        if base_rev and device_rev > base_rev and device_on != ack_on:
+            return
+        if device_on == ack_on and device_rev >= base_rev:
+            return
+        bp["on"] = ack_on
         if entry.get("transitioning") is not None:
             bp["transitioning"] = int(entry["transitioning"])
         self._state["bypass"] = bp
@@ -1757,11 +1784,14 @@ class PultBridge:
             if not name and info.get("slot") is not None and self._blocks_catalog:
                 slot = int(info["slot"])
                 for rec in self._blocks_catalog.get("records") or []:
-                    if int(rec.get("slot") or -1) == slot:
+                    raw = rec.get("slot")
+                    rec_slot = -1 if raw is None else int(raw)
+                    if rec_slot == slot:
                         name = str(rec.get("name") or "")
                         break
             if not name:
                 return
+            prev_write = dict(self._block_write.get(name) or {})
             kind = str(info.get("kind") or "")
             reason = str(info.get("reason") or "")
             entry = {
@@ -1789,9 +1819,14 @@ class PultBridge:
                 entry["error"] = reason or kind or "failed"
                 entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
             self._block_write[name] = entry
-            if kind == "confirmed" and info.get("enabled") is not None:
+            was_pending = str(prev_write.get("status") or "") == "pending"
+            if (
+                kind == "confirmed"
+                and was_pending
+                and info.get("enabled") is not None
+            ):
                 stt = str(entry.get("status") or "")
-                if stt in ("confirmed", "unchanged", "readback", "clamped"):
+                if stt in ("confirmed", "unchanged", "clamped"):
                     self._patch_block_catalog_enabled_unlocked(
                         name, int(info["enabled"]),
                     )
@@ -1811,7 +1846,9 @@ class PultBridge:
             )
             records = []
             for rec in cat.get("records") or []:
-                if int(rec.get("slot") or -1) == slot:
+                raw = rec.get("slot")
+                rec_slot = -1 if raw is None else int(raw)
+                if rec_slot == slot:
                     records.append({
                         **rec,
                         "flags": flags if "flags" in ev else int(rec.get("flags") or 0),
@@ -2019,10 +2056,16 @@ class PultBridge:
                 entry["pending"] = None
                 entry["error"] = str(info.get("reason") or kind or "failed")
                 entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
+            if info.get("state_revision") is not None:
+                entry["state_revision"] = int(info["state_revision"])
+            if info.get("session_id") is not None:
+                entry["session_id"] = int(info["session_id"])
+            if info.get("boot_id") is not None:
+                entry["boot_id"] = int(info["boot_id"])
             self._bypass_write = entry
             self._state["bypass_write"] = dict(entry)
             if kind in ("confirmed", "readback", "transitioning"):
-                self._merge_bypass_from_write_ack_unlocked(entry)
+                self._merge_bypass_from_write_ack_unlocked(entry, info)
 
     def _on_eq_curve(self, snap: Optional[dict]) -> None:
         with self._lock:

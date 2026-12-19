@@ -781,6 +781,12 @@
     const wr = st.bypass_write || {};
     if (!bp.available) return 0;
     const pending = wr.status === "pending" || wr.pending != null;
+    const deviceRev = bp.state_revision != null ? Number(bp.state_revision) : null;
+    const writeRev = wr.state_revision != null ? Number(wr.state_revision) : null;
+    if (deviceRev != null && writeRev != null && deviceRev > writeRev
+        && wr.on != null && Number(bp.on) !== Number(wr.on)) {
+      return Number(bp.on) === 1 ? 1 : 0;
+    }
     if (pending && wr.on != null) {
       return Number(wr.on) === 1 ? 1 : 0;
     }
@@ -788,6 +794,9 @@
         && (wr.status === "confirmed" || wr.status === "unchanged"
           || wr.status === "readback" || wr.status === "transitioning")) {
       if (bp.on == null || Number(bp.on) !== Number(wr.on)) {
+        if (deviceRev != null && writeRev != null && deviceRev > writeRev) {
+          return Number(bp.on) === 1 ? 1 : 0;
+        }
         return Number(wr.on) === 1 ? 1 : 0;
       }
     }
@@ -1698,7 +1707,20 @@
       ? options.editing
       : ((control && paramGesture === control) || (chipCtl && paramGesture === chipCtl));
     let loc = paramLocalById[id];
+    const waitBridgeEarly = awaitingBridgeReply(id, item, loc);
+    const gesturing = editing
+      || (control && paramGesture === control)
+      || (chipCtl && paramGesture === chipCtl);
     if (loc && item && snapshotFreshForLocal(item, loc) && paramWriteSettled(item)
+        && !gesturing && !waitBridgeEarly
+        && loc.preview != null
+        && loc.gen != null && item.generation != null
+        && Number(loc.gen) === Number(item.generation)
+        && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6) {
+      delete paramLocalById[id];
+      loc = undefined;
+    } else if (loc && item && snapshotFreshForLocal(item, loc)
+        && item.status === "unchanged" && !gesturing && !waitBridgeEarly
         && loc.preview != null
         && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6) {
       delete paramLocalById[id];
