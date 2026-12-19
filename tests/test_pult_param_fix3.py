@@ -14,8 +14,9 @@ sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(_ROOT / "tests"))
 
 from pult_param_fix3_generation_e2e import (  # noqa: E402
+    LAST_BOOT_PROOF,
     run_refuse_refuse_write_green,
-    run_stale_layout_wire_leaves_bridge_pending,
+    run_stale_layout_wire_then_confirm_on_current_model,
 )
 
 
@@ -41,8 +42,8 @@ class TestFix3GenerationRed(unittest.TestCase):
 
 
 class TestFix3GenerationGreen(unittest.TestCase):
-    def test_stale_layout_wire_leaves_bridge_pending(self) -> None:
-        run_stale_layout_wire_leaves_bridge_pending()
+    def test_stale_layout_wire_then_confirm_on_current_model(self) -> None:
+        run_stale_layout_wire_then_confirm_on_current_model()
 
     def test_refuse_refuse_write_e2e_confirms_and_coalesces(self) -> None:
         rows = run_refuse_refuse_write_green()
@@ -50,6 +51,12 @@ class TestFix3GenerationGreen(unittest.TestCase):
         for _tag, live in rows:
             self.assertNotEqual(live.get("status"), "pending")
             self.assertIsNone(live.get("pending"))
+        self.assertIn("intent_boot_id", LAST_BOOT_PROOF)
+        self.assertIn("link_boot_id_at_bridge", LAST_BOOT_PROOF)
+        self.assertNotEqual(
+            LAST_BOOT_PROOF["intent_boot_id"],
+            LAST_BOOT_PROOF["link_boot_id_at_bridge"],
+        )
 
 
 class TestFix3StaleLiveDom(unittest.TestCase):

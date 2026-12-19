@@ -36,10 +36,22 @@ def _index(module, param_id: str) -> int:
     raise AssertionError(param_id)
 
 
-def _wire_bridge_transport(bench, bridge, proto_v1) -> None:
+def _wire_bridge_transport(
+    bench, bridge, proto_v1, *, ack_tap: list[dict] | None = None,
+) -> None:
     orig = bench.t._cb
 
     def on_ack(ev: dict) -> None:
+        if ack_tap is not None:
+            intent = ev.get("intent") or {}
+            ack_tap.append({
+                "kind": str(ev.get("kind") or ""),
+                "status": str(ev.get("status") or ""),
+                "value": ev.get("value"),
+                "generation": ev.get("generation"),
+                "intent_boot": int(intent.get("boot_id") or 0),
+                "link_boot": int((bridge._state.get("link") or {}).get("boot_id") or 0),
+            })
         bridge._on_param_ack(ev)
         if orig.on_param_ack:
             orig.on_param_ack(ev)
@@ -127,24 +139,44 @@ def _assert_pending(bridge, pid: str, value: float) -> dict:
     return live
 
 
-def _stale_layout_ignored_on_bridge(
-    bridge, idx: int, stale_layout: int, link_sess: int, pid: str, pending_val: float,
-) -> None:
-    """Same ``bridge._on_param`` handler transport calls after decode when layout matches."""
-    bridge._on_param({
-        "index": int(idx),
-        "value": float(pending_val),
-        "layout_fp": int(stale_layout) & 0xFFFFFFFF,
-        "state_revision": 0,
-        "origin_session_id": int(link_sess),
-    })
-    _assert_pending(bridge, pid, pending_val)
+def _resync_model_after_stale_layout_wire(bench, bridge) -> None:
+    """Foreign layout on wire resets transport model session; re-read through Bench."""
+    from test_handshake_ordering import MODEL_TYPES
+
+    since = max(0, len(bench.frames()) - 400)
+    deadline = float(bench.clock()) + 8.0
+    while float(bench.clock()) < deadline:
+        live = bench.t._live_model()
+        if live is not None and bench.t._traffic_ready():
+            bridge._model = live
+            return
+        hit = bench._find_unserved(MODEL_TYPES, since)
+        if hit is not None:
+            i, f = hit
+            bench._served_set().add(i)
+            bench.answer_with_module(f)
+            bench.quiet(0.08)
+            continue
+        hit_ds = bench._find_device_state_read(since)
+        if hit_ds is not None:
+            i, f = hit_ds
+            bench._served_set().add(i)
+            bench.answer_with_module(f)
+            bench.quiet(0.08)
+            continue
+        bench.quiet(0.05)
+        bench.clock.advance(0.05)
+    raise AssertionError(
+        f"transport model not ready after stale-layout wire "
+        f"(live={bench.t._live_model()!r}, traffic={bench.t._traffic_ready()})",
+    )
 
 
-def run_stale_layout_wire_leaves_bridge_pending() -> None:
-    """Wire MSG_PARAM with foreign layout_fp: transport drops; bridge pending unchanged."""
-    _, PultBridge, proto_v1 = _modules()
+def run_stale_layout_wire_then_confirm_on_current_model() -> None:
+    """Wire foreign layout_fp must not confirm; resync model; production confirm 5.0."""
+    param_write, PultBridge, proto_v1 = _modules()
     Bench, temp_settings_path = _bench_deps()
+    set_param_type = proto_v1.MSG_SET_PARAM
     pid2 = "tone.ls_gain"
     b = Bench()
     try:
@@ -173,8 +205,19 @@ def run_stale_layout_wire_leaves_bridge_pending() -> None:
         stale_layout = (layout ^ 0x00010000) & 0xFFFFFFFF
         _push_param_on_wire(b, idx2, -2.0, stale_layout, 0, link_sess)
         _assert_pending(bridge, pid2, 5.0)
+        _resync_model_after_stale_layout_wire(b, bridge)
+        before = len(b.frames())
+        retry = bridge.set_param(pid2, 5.0)
+        assert retry.get("ok"), retry
+        frame = _wait_set_param(b, before, set_param_type)
+        _complete_set_param_production(b, frame, bridge, pid2, param_write)
+        assert_param_live(bridge, pid2, 5.0)
     finally:
         b.stop()
+
+
+# Filled by ``run_refuse_refuse_write_green`` for reporting.
+LAST_BOOT_PROOF: dict[str, int] = {}
 
 
 def _complete_set_param_production(
@@ -270,6 +313,9 @@ def run_refuse_refuse_write_green() -> list[tuple[str, dict]]:
     pid = "tone.hpf_on"
     pid2 = "tone.ls_gain"
     confirmed: list[tuple[str, dict]] = []
+    global LAST_BOOT_PROOF
+    ack_tap: list[dict] = []
+    LAST_BOOT_PROOF.clear()
     b = Bench()
     try:
         b.bring_up()
@@ -279,6 +325,7 @@ def run_refuse_refuse_write_green() -> list[tuple[str, dict]]:
         bridge._model = b.t._model.model
         link_sess = int(b.t._link.session_id)
         link_boot = int(b.t._link.device.boot_id)
+        new_link_boot = link_boot + 1
         bridge._state["link"] = {
             "can_write": True,
             "role": proto_v1.ROLE_CONTROLLER,
@@ -291,7 +338,7 @@ def run_refuse_refuse_write_green() -> list[tuple[str, dict]]:
         assert not bridge.set_param(pid, 1.0).get("ok")
         assert not bridge.set_param(pid, 0.0).get("ok")
         bridge._transport = b.t
-        _wire_bridge_transport(b, bridge, proto_v1)
+        _wire_bridge_transport(b, bridge, proto_v1, ack_tap=ack_tap)
         hit = bridge.set_param(pid, 1.0)
         assert hit.get("ok"), hit
         bridge_gen = int(hit["generation"])
@@ -342,25 +389,47 @@ def run_refuse_refuse_write_green() -> list[tuple[str, dict]]:
         _push_ack_on_wire(b, int(frame_boot_stub.seq), proto_v1.AckResult.OK)
         assert b.t._params._awaiting is not None, "expected awaiting after wire ACK"
         assert int(b.t._params._awaiting["boot_id"]) == link_boot
-        _set_link_boot(b, bridge, link_boot + 1)
+        _set_link_boot(b, bridge, new_link_boot)
+        assert int(b.t._link.device.boot_id) == new_link_boot
+        assert int(bridge._state["link"]["boot_id"]) == new_link_boot
+        assert b.t._params._awaiting is not None, "5.0 must not replace awaiting stub before boot PARAM"
         hit_new = bridge.set_param(pid2, 5.0)
         assert hit_new.get("ok"), hit_new
         _assert_pending(bridge, pid2, 5.0)
+        ack_before_boot_param = len(ack_tap)
+        # Production PARAM closes the pre-boot awaiting write → confirmed ack with old intent boot.
+        _push_param_on_wire(b, idx2, 4.0, layout, 0, link_sess)
+        fresh_acks = ack_tap[ack_before_boot_param:]
+        boot_confirms = [
+            a for a in fresh_acks
+            if a.get("kind") == "confirmed"
+            and a.get("value") is not None
+            and abs(float(a["value"]) - 4.0) < 1e-6
+        ]
+        assert boot_confirms, f"expected confirmed ack for 4.0, got: {fresh_acks}"
+        boot_ev = boot_confirms[-1]
+        assert boot_ev["intent_boot"] == link_boot, boot_ev
+        assert boot_ev["link_boot"] == new_link_boot, boot_ev
+        assert boot_ev["intent_boot"] != boot_ev["link_boot"]
+        LAST_BOOT_PROOF.update({
+            "intent_boot_id": int(boot_ev["intent_boot"]),
+            "link_boot_id_at_bridge": int(boot_ev["link_boot"]),
+        })
+        _assert_pending(bridge, pid2, 5.0)
         _push_param_on_wire(b, idx2, -2.0, layout, 0, link_sess - 1)
         _assert_pending(bridge, pid2, 5.0)
-        # Production PARAM closing the pre-boot awaiting write (intent boot_id still link_boot).
-        _push_param_on_wire(b, idx2, 4.0, layout, 0, link_sess)
-        _assert_pending(bridge, pid2, 5.0)
         stale_layout = (layout ^ 0x00010000) & 0xFFFFFFFF
-        _stale_layout_ignored_on_bridge(
-            bridge, idx2, stale_layout, link_sess, pid2, 5.0,
-        )
+        _push_param_on_wire(b, idx2, -2.0, stale_layout, 0, link_sess)
+        _assert_pending(bridge, pid2, 5.0)
+        _resync_model_after_stale_layout_wire(b, bridge)
+        _push_ack_on_wire(b, int(frame3.seq), proto_v1.AckResult.OK)
+        _assert_pending(bridge, pid2, 5.0)
         before4 = len(b.frames())
+        again = bridge.set_param(pid2, 5.0)
+        assert again.get("ok"), again
         frame4 = _wait_set_param(b, before4, set_param_type)
         val_wire = struct.unpack_from("<f", frame4.payload, 7)[0]
         assert abs(val_wire - 5.0) < 1e-6, val_wire
-        _push_ack_on_wire(b, int(frame3.seq), proto_v1.AckResult.OK)
-        _assert_pending(bridge, pid2, 5.0)
         _complete_set_param_production(b, frame4, bridge, pid2, param_write)
         live_new = assert_param_live(bridge, pid2, 5.0)
         confirmed.append((pid2 + "@5.0", live_new))
