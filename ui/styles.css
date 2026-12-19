@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   color-scheme: dark;
   --bg: #121417;
   --panel: #1a1e24;
@@ -285,6 +285,7 @@ select, .btn, button {
   position: relative; min-width: 22px; font-size: 9px; color: var(--muted);
   /* Match sibling bar content box (1px border). */
   margin: 1px 0; align-self: stretch;
+  flex: 1 1 0; min-height: 0;
 }
 .m-scale.abs span {
   position: absolute; right: 2px; transform: translateY(-50%); line-height: 1;
@@ -433,6 +434,17 @@ select, .btn, button {
   justify-content: center; width: 100%;
 }
 .gr-body .seg-bar { width: 20px; }
+
+/* Model columns: keep widget meter tracks tall enough for scale labels + fill. */
+.strip.strip-model .mb-meters,
+.strip.strip-model .agc-meters {
+  flex: 1 1 auto;
+  min-height: 52px;
+}
+.strip.strip-model .lim-meter {
+  flex: 1 1 auto;
+  min-height: 52px;
+}
 
 /* ---------- Limiter ---------- */
 .lim-readout {
@@ -1028,3 +1040,4 @@ select, .btn, button {
 .agc-col .m-read.live { color: var(--fg, #d7dde7); }
 .lim-readout.live { color: var(--fg, #d7dde7); }
 .clip-box.live { color: var(--fg, #d7dde7); border-color: #3a4353; }
+
