@@ -3097,8 +3097,16 @@
     setTimeout(pollState, STATE_MS);
   }
 
+  var meterPollTimer = null;
   function scheduleMeters() {
-    setTimeout(pollMeters, METERS_MS);
+    if (meterPollTimer) clearTimeout(meterPollTimer);
+    meterPollTimer = setTimeout(pollMeters, METERS_MS);
+  }
+  function stopMeterPoll() {
+    if (meterPollTimer) {
+      clearTimeout(meterPollTimer);
+      meterPollTimer = null;
+    }
   }
 
   function scheduleDevicePresets() {
@@ -3780,6 +3788,7 @@
     pollState: pollState,
     paintParamValueCell: paintParamValueCell,
     pollMeters: pollMeters,
+    stopMeterPoll: stopMeterPoll,
     paramScale: {
       PARAM_SCALE_LOG: PARAM_SCALE_LOG,
       logScaleOk: logScaleOk,
