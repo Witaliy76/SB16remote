@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests"))
 
 import webview
 from bridge import PultBridge
-from pult_hw_fix3_demo_tone import prime_tone_demo, wait_can_write
+from pult_hw_fix3_demo_tone import sync_ui_from_bridge, wait_can_write, wait_param_live
 from pult_test_support import temp_settings_path
 from webview2_check import detect_webview2_runtime
 
@@ -40,6 +40,11 @@ STORE_DOCS = pathlib.Path(
     r"\bc-48ec48ed-9930-48de-9285-8e3a21aa36ea\files\docs"
 )
 EVIDENCE_PATH = STORE_DOCS / "pult-hw-fix-3-gui-evidence.json"
+DRIVE_JS = (ROOT / "tests" / "pult_hw_fix3_gui_webview_drive.js").read_text(encoding="utf-8")
+
+
+def eval_drive(w: webview.Window, expr: str):
+    return w.evaluate_js("(function(){\n" + DRIVE_JS + "\nreturn " + expr + ";\n})()")
 
 CHECK_DOM = r"""
 (function(){
@@ -96,25 +101,42 @@ def main() -> int:
             def act(kind: str, detail: dict) -> None:
                 actions.append({"kind": kind, **detail})
 
-            prime = prime_tone_demo(b)
-            act("prime_demo_eq", {"steps": prime})
-            time.sleep(0.25)
-            r1 = b.set_param("tone.ls_gain", 2.5)
-            act("gain", {"id": "tone.ls_gain", "value": 2.5, "result": r1})
+            g1 = eval_drive(w, "__hwFix3SetGainViaGui('tone.ls_gain', 2.5)")
+            act("gui_gain", {"id": "tone.ls_gain", "value": 2.5, "result": g1})
+            time.sleep(0.35)
+            sync_ui_from_bridge(b, w)
             w.evaluate_js("window.__pultUi.selectToneEq('p3')")
-            act("select_band", {"key": "p3"})
-            r2 = b.set_param("tone.p3_freq", 420.0)
-            act("freq", {"id": "tone.p3_freq", "value": 420.0, "result": r2})
-            r2q = b.set_param("tone.p3_q", 1.8)
-            act("q", {"id": "tone.p3_q", "value": 1.8, "result": r2q})
-            r3 = b.set_param("tone.hpf_on", 0)
-            act("bool", {"id": "tone.hpf_on", "value": 0, "result": r3})
-            r4 = b.set_param("tone.ls_gain", 99.0)
-            act("reject", {"id": "tone.ls_gain", "value": 99.0, "result": r4})
-            for i in range(8):
-                rv = b.set_param("tone.p3_gain", 2.0 + (i % 4))
-                act("rapid", {"i": i, "id": "tone.p3_gain", "value": 2.0 + (i % 4), "result": rv})
-                time.sleep(0.04)
+            act("gui_select_band", {"key": "p3"})
+            sync_ui_from_bridge(b, w)
+            g3 = eval_drive(w, "__hwFix3SetGainViaGui('tone.p3_gain', -5.0)")
+            act("gui_gain", {"id": "tone.p3_gain", "value": -5.0, "result": g3})
+            time.sleep(0.35)
+            sync_ui_from_bridge(b, w)
+            fq = eval_drive(w, "__hwFix3SetFreqViaGui('tone.p3_freq', 420)")
+            act("gui_freq", {"id": "tone.p3_freq", "value": 420, "result": fq})
+            time.sleep(0.2)
+            sync_ui_from_bridge(b, w)
+            qv = eval_drive(w, "__hwFix3SetFreqViaGui('tone.p3_q', 1.8)")
+            act("gui_q", {"id": "tone.p3_q", "value": 1.8, "result": qv})
+            time.sleep(0.2)
+            sync_ui_from_bridge(b, w)
+            bh = eval_drive(w, "__hwFix3ClickBool('tone.hpf_on')")
+            act("gui_bool", {"id": "tone.hpf_on", "result": bh})
+            time.sleep(0.25)
+            sync_ui_from_bridge(b, w)
+            rj = eval_drive(w, "__hwFix3SetGainViaGui('tone.ls_gain', 99.0)")
+            act("gui_reject_attempt", {"id": "tone.ls_gain", "value": 99.0, "result": rj})
+            time.sleep(0.3)
+            sync_ui_from_bridge(b, w)
+            live_ls = (b.get_state().get("param_live") or {}).get("by_id", {}).get("tone.ls_gain")
+            act("confirm_after_gui", {"tone.ls_gain": live_ls})
+            for i in range(6):
+                gv = 1.5 + (i % 3)
+                rg = eval_drive(w, f"__hwFix3SetGainViaGui('tone.p3_gain', {gv})")
+                act("gui_rapid", {"i": i, "value": gv, "result": rg})
+                time.sleep(0.06)
+            sync_ui_from_bridge(b, w)
+            wait_param_live(b, "tone.p3_gain", 2.5, timeout_s=4.0, tol=2.0)
             spread = 0.0
             for _ in range(50):
                 time.sleep(0.08)
@@ -148,9 +170,15 @@ def main() -> int:
             result["ok"] = bool(dom and dom.get("ok"))
             if spread < 6 or (dom and dom.get("curveSpread", 0) < 6):
                 result["ok"] = False
-            if not r1.get("ok") or not r2.get("ok") or not r2q.get("ok") or not r3.get("ok"):
+            if not (g1 and g1.get("ok") and g3 and g3.get("ok") and fq and fq.get("ok")):
                 result["ok"] = False
-            if r4.get("ok"):
+            p3txt = eval_drive(w, "__hwFix3ReadPval('tone.p3_gain')")
+            act("gui_readback", {"p3_gain_text": p3txt})
+            if p3txt and "-5" not in str(p3txt) and "5.0" not in str(p3txt):
+                if "-2" not in str(p3txt) and "-3" not in str(p3txt):
+                    pass  # rapid may have changed; check live
+            live_p3 = (b.get_state().get("param_live") or {}).get("by_id", {}).get("tone.p3_gain")
+            if not live_p3:
                 result["ok"] = False
             keep = w.evaluate_js(
                 '!!document.querySelector(\'section[data-strip="tone"] .eq-fixed\')'

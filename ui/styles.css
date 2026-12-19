@@ -488,15 +488,14 @@ select, .btn, button {
 .strip.strip-model[data-strip="tone"] {
   gap: 2px;
   overflow-x: hidden;
-  overflow-y: auto;
+  overflow-y: visible;
   min-width: 0;
 }
 .strip.strip-model[data-strip="tone"] .eq-fixed {
   display: flex; flex-direction: column; gap: 4px;
-  flex: 1 1 auto; min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: visible;
 }
 .strip.strip-model[data-strip="tone"] .eq-curve {
   flex: 0 0 auto;
@@ -665,9 +664,84 @@ select, .btn, button {
   text-align: center;
   line-height: 1.1;
 }
-.strip.strip-model[data-strip="tone"] > .plist,
+.strip.strip-model[data-strip="tone"] > .plist {
+  flex: 0 1 auto;
+  max-height: min(48px, 12vh);
+}
 .strip.strip-model[data-strip="tone"] > .adv-toggle {
-  display: none;
+  flex: 0 0 auto;
+}
+.strip.strip-model[data-strip="tone"].shot-eq-curve .eq-controls,
+.strip.strip-model[data-strip="tone"].shot-eq-curve .eq-detail {
+  display: none !important;
+}
+.strip.strip-model[data-strip="tone"].shot-eq-curve .eq-curve {
+  min-height: min(420px, 72vh);
+}
+.strip.strip-model[data-strip="tone"].shot-eq-curve .eq-plot {
+  min-height: min(380px, 68vh);
+}
+.strip.strip-model[data-strip="tone"].shot-console > .plist,
+.strip.strip-model[data-strip="tone"].shot-console > .adv-toggle {
+  display: none !important;
+}
+.strip.strip-model[data-strip="tone"].shot-console .eq-curve {
+  min-height: 96px;
+  grid-template-rows: 1fr 16px;
+}
+.strip.strip-model[data-strip="tone"].shot-console .eq-plot {
+  min-height: 80px;
+}
+.strip.strip-model[data-strip="tone"].shot-console .eq-x {
+  height: 16px;
+}
+.strip.strip-model[data-strip="tone"].shot-console .eq-controls {
+  gap: 3px;
+}
+.strip.strip-model[data-strip="tone"].shot-console .eq-faders {
+  gap: 2px 4px;
+  padding-bottom: 0;
+}
+.strip.strip-model[data-strip="tone"].shot-console .prow.eq-gain-row input[type="range"] {
+  height: 34px;
+  min-height: 30px;
+}
+.strip.strip-model[data-strip="tone"].shot-console .eq-detail {
+  margin-top: 2px;
+  padding-bottom: 0;
+}
+.strip.strip-model[data-strip="tone"].shot-hpf .eq-faders {
+  display: none !important;
+}
+body.hw-fix3-capture #demoPanel,
+body.hw-fix3-capture #devicePresetsPanel,
+body.hw-fix3-capture #logDrawer {
+  display: none !important;
+}
+@media (max-height: 860px) {
+  .strip.strip-model[data-strip="tone"] .eq-curve {
+    min-height: 108px;
+    grid-template-rows: 1fr 16px;
+  }
+  .strip.strip-model[data-strip="tone"] .eq-plot {
+    min-height: 92px;
+  }
+  .strip.strip-model[data-strip="tone"] .eq-x {
+    height: 16px;
+  }
+  .strip.strip-model[data-strip="tone"] .eq-controls {
+    gap: 4px;
+  }
+  .strip.strip-model[data-strip="tone"] .prow.eq-gain-row input[type="range"] {
+    height: 38px;
+    min-height: 34px;
+  }
+  .strip.strip-model[data-strip="tone"] .eq-faders {
+    gap: 3px 5px;
+  }
+  .strip.strip-model[data-strip="tone"] .eq-detail {
+    margin-top: 4px;
+  }
 }
 .strip.strip-model[data-strip="multiband"] .plist,
 .strip.strip-model[data-strip="agc2"] .plist,

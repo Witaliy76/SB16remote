@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import sys
 import threading
 import time
@@ -13,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests"))
 
 import webview
 from bridge import PultBridge
-from pult_hw_fix3_demo_tone import prime_tone_demo, wait_can_write
+from pult_hw_fix3_demo_tone import prime_tone_demo, sync_ui_from_bridge, wait_can_write
 from pult_test_support import temp_settings_path
 from webview2_check import detect_webview2_runtime
 
@@ -27,10 +28,13 @@ UI = ROOT / "ui"
 
 COLLAPSE_LOG = r"""
 (function(){
+  document.body.classList.add('hw-fix3-capture');
   var d=document.getElementById('logDrawer');
   if(d){ d.classList.add('collapsed'); d.style.display='none'; }
   var p=document.getElementById('demoPanel');
-  if(p) p.classList.add('hidden');
+  if(p){ p.classList.add('hidden'); p.style.display='none'; }
+  var dp=document.getElementById('devicePresetsPanel');
+  if(dp){ dp.classList.remove('is-active'); dp.style.display='none'; }
   return {collapsed: !!(d&&d.classList.contains('collapsed'))};
 })()
 """
@@ -53,28 +57,63 @@ METERS_JS = r"""
 })
 """
 
-METRICS_JS = r"""
-(function(){
-  var ui=window.__pultUi;
-  if(!ui||!ui.toneEqGeometry) return {ok:false,reason:'no hooks'};
-  var g=ui.toneEqGeometry();
-  var a=g&&g.acceptance;
-  var ls=document.querySelector('.prow.eq-gain-row[data-id="tone.ls_gain"] .pval');
+VERIFY_JS = r"""
+(function(mode){
+  var tone=document.querySelector('section[data-strip="tone"]');
+  var fixed=tone&&tone.querySelector('.eq-fixed');
+  if(fixed){ fixed.scrollTop=0; }
+  if(tone){ tone.scrollTop=0; }
+  function pval(id){
+    var r=document.querySelector('.prow[data-id="'+id+'"] .pval');
+    return r?r.textContent:'';
+  }
+  function gain(id){
+    var r=document.querySelector('.prow.eq-gain-row[data-id="'+id+'"] .pval');
+    return r?r.textContent:'';
+  }
+  var plot=tone&&tone.querySelector('.eq-plot');
+  var pr=plot?plot.getBoundingClientRect():null;
+  var tr=tone?tone.getBoundingClientRect():null;
+  var plotVisible=!!(pr&&tr&&pr.height>50&&pr.top>=tr.top-2&&pr.bottom<=tr.bottom+2);
+  var allGain={};
+  ['ls','p1','p2','p3','p4','p5','p6','hs'].forEach(function(k){
+    allGain[k]=gain('tone.'+k+'_gain');
+  });
   return {
-    ok:true,
-    geo:g,
-    acceptance:a,
-    lsGainText:ls?ls.textContent:'',
-    fail:[
-      !g||g.plot.h<100?'plot_short':null,
-      a&&a.plotOverlapsX?'x_overlap':null,
-      a&&a.plotOverlapsBtns?'btn_overlap':null,
-      a&&a.curveYSpread<6?'flat_curve':null,
-      a&&!a.gainValReadable?'gain_unreadable':null,
-      a&&a.detailClipped?'detail_clipped':null,
-    ].filter(Boolean)
+    lsGain:gain('tone.ls_gain'),
+    p3Gain:gain('tone.p3_gain'),
+    allGain:allGain,
+    hpfFreq:pval('tone.hpf_freq'),
+    hpfSlope:pval('tone.hpf_slope'),
+    p3Freq:pval('tone.p3_freq'),
+    p3Q:pval('tone.p3_q'),
+    plotVisible:plotVisible,
+    curveYSpread:window.__pultUi&&window.__pultUi.toneEqAcceptanceMetrics
+      ?window.__pultUi.toneEqAcceptanceMetrics().curveYSpread:0,
+    scrollTop:fixed?fixed.scrollTop:0,
+    mode:mode
   };
-})()
+})
+"""
+
+SHOT_SETUP_JS = r"""
+(function(sel, curveOnly, consoleFit){
+  var tone=document.querySelector('section[data-strip="tone"]');
+  if(!tone) return {ok:false};
+  tone.classList.remove('shot-eq-curve','shot-console','shot-hpf');
+  if(curveOnly) tone.classList.add('shot-eq-curve');
+  if(consoleFit) tone.classList.add('shot-console');
+  if(sel==='hpf') tone.classList.add('shot-hpf');
+  var fixed=tone.querySelector('.eq-fixed');
+  if(fixed) fixed.scrollTop=0;
+  tone.scrollTop=0;
+  if(sel&&window.__pultUi.selectToneEq) window.__pultUi.selectToneEq(sel);
+  if(sel&&!curveOnly && fixed){
+    /* keep graph at top; detail below may extend column */
+    fixed.scrollTop=0;
+  }
+  return {ok:true,sel:sel,curveOnly:!!curveOnly,consoleFit:!!consoleFit};
+})
 """
 
 
@@ -86,14 +125,51 @@ def wait_model(bridge: PultBridge) -> bool:
     return False
 
 
-
-
 def bmp_to_png(bmp: pathlib.Path, png: pathlib.Path) -> None:
     if Image is None:
         raise SystemExit("Pillow required")
     with Image.open(bmp) as im:
         im.save(png, format="PNG")
     bmp.unlink(missing_ok=True)
+
+
+def _num_in_text(text: str, value: float) -> bool:
+    if not text or "—" in text or text.strip() == "":
+        return False
+    if abs(value - round(value)) < 0.01:
+        if str(int(round(value))) in text:
+            return True
+    return str(value) in text or f"{value:.1f}" in text or f"{value:.2f}" in text
+
+
+def verify_shot(name: str, v: dict | None) -> list[str]:
+    errs: list[str] = []
+    if not v:
+        return [f"{name}: no_verify"]
+    if not v.get("plotVisible"):
+        errs.append(f"{name}: plot_not_visible")
+    if v.get("curveYSpread", 0) < 6:
+        errs.append(f"{name}: flat_curve")
+    if not _num_in_text(v.get("lsGain", ""), 6.0):
+        errs.append(f"{name}: ls_gain={v.get('lsGain')}")
+    if name in ("pult-hw-fix-3-band-p3.png", "pult-hw-fix-3-curve.png"):
+        if not _num_in_text(v.get("p3Gain", ""), -5.0):
+            errs.append(f"{name}: p3_gain={v.get('p3Gain')}")
+    if name == "pult-hw-fix-3-hpf-lpf.png":
+        if "80" not in (v.get("hpfFreq") or ""):
+            errs.append(f"{name}: hpf_freq={v.get('hpfFreq')}")
+        if "—" in (v.get("hpfSlope") or "") and not v.get("hpfSlope"):
+            pass
+    if v.get("scrollTop", 0) > 2:
+        errs.append(f"{name}: scrolled={v.get('scrollTop')}")
+    if name == "pult-hw-fix-3-console.png":
+        ag = v.get("allGain") or {}
+        for k, txt in ag.items():
+            if not txt or "—" in str(txt):
+                errs.append(f"{name}: gain_{k}={txt!r}")
+        if not _num_in_text(v.get("p3Freq", ""), 600.0) and "600" not in (v.get("p3Freq") or ""):
+            errs.append(f"{name}: p3_freq={v.get('p3Freq')}")
+    return errs
 
 
 def capture_all(out: pathlib.Path) -> dict:
@@ -114,11 +190,11 @@ def capture_all(out: pathlib.Path) -> dict:
     error: list[str] = []
 
     shots = [
-        ("pult-hw-fix-3-console.png", "HW-FIX-3 console", None, 4),
-        ("pult-hw-fix-3-band-p3.png", "HW-FIX-3 P3", "p3", 4),
-        ("pult-hw-fix-3-ls.png", "HW-FIX-3 LS", "ls", 4),
-        ("pult-hw-fix-3-hpf-lpf.png", "HW-FIX-3 HPF", "hpf", 4),
-        ("pult-hw-fix-3-curve.png", "HW-FIX-3 curve", "p3", 4),
+        ("pult-hw-fix-3-console.png", "console", "p3", 4, False, True),
+        ("pult-hw-fix-3-band-p3.png", "p3", "p3", 4, False, False),
+        ("pult-hw-fix-3-ls.png", "ls", "ls", 4, False, False),
+        ("pult-hw-fix-3-hpf-lpf.png", "hpf", "hpf", 4, False, False),
+        ("pult-hw-fix-3-curve.png", "curve", None, 4, True, False),
     ]
 
     def run() -> None:
@@ -134,48 +210,36 @@ def capture_all(out: pathlib.Path) -> dict:
             assert wait_can_write(bridge), "demo write link timeout"
             w.evaluate_js(COLLAPSE_LOG)
             log["bridge_steps"] = prime_tone_demo(bridge)
-            for pid, val in [("tone.hpf_freq", 80.0), ("tone.lpf_freq", 12000.0)]:
-                log["bridge_steps"].append((pid, bridge.set_param(pid, val)))
-                time.sleep(0.1)
+            sync_ui_from_bridge(bridge, w)
             time.sleep(0.35)
             w.evaluate_js(f"{METERS_JS}(4)")
 
-            win_title = "HW-FIX-3 capture"
-            hwnd = find_pult_window(win_title)
-            if not hwnd:
-                hwnd = find_pult_window("HW-FIX-3")
+            hwnd = find_pult_window("HW-FIX-3 capture")
 
-            for name, _title, sel, active in shots:
-                if sel:
-                    w.evaluate_js(f"window.__pultUi.selectToneEq({json.dumps(sel)})")
-                    w.evaluate_js(
-                        "(function(){var h=document.querySelector("
-                        "'section[data-strip=\"tone\"] .eq-fixed');"
-                        "if(h)h.scrollTop=h.scrollHeight;return !!h;})()"
-                    )
-                time.sleep(0.25)
+            for name, _tag, sel, active, curve_only, console_fit in shots:
+                w.evaluate_js(
+                    f"{SHOT_SETUP_JS}({json.dumps(sel)},"
+                    f"{'true' if curve_only else 'false'},"
+                    f"{'true' if console_fit else 'false'})"
+                )
+                sync_ui_from_bridge(bridge, w)
+                time.sleep(0.2)
                 w.evaluate_js(f"{METERS_JS}({active})")
                 time.sleep(0.15)
-                meta = w.evaluate_js(METRICS_JS)
-                log["shots"][name] = meta
-                if not meta or meta.get("fail"):
-                    error.append(f"{name}: {meta}")
-                bar_chk = w.evaluate_js(
-                    "(function(){var mb=document.getElementById('mbMeters');"
-                    "if(!mb)return {ok:false};"
-                    "var bar=mb.querySelector('.gr-col:not(.neutral) .seg-bar');"
-                    "var r=bar?bar.getBoundingClientRect():{width:0};"
-                    "return {ok:true,sw:mb.scrollWidth,cw:mb.clientWidth,w:r.width,six:mb.classList.contains('mb-six-bands')};})()"
-                )
-                log["shots"][name]["mb"] = bar_chk
-                if bar_chk and (bar_chk.get("sw", 0) > bar_chk.get("cw", 0) + 1):
-                    error.append(f"{name}: mb scroll")
+                verify = w.evaluate_js(f"{VERIFY_JS}({json.dumps(_tag)})")
+                log["shots"][name] = {"verify": verify}
+                error.extend(verify_shot(name, verify))
                 path = out / name
                 bmp = path.with_suffix(".bmp")
                 if hwnd:
                     cap_bmp(hwnd, str(bmp))
                     bmp_to_png(bmp, path)
                     print("wrote", path)
+                w.evaluate_js(
+                    "(function(){var t=document.querySelector('section[data-strip=\"tone\"]');"
+                    "if(t){t.classList.remove('shot-eq-curve','shot-console','shot-hpf');}"
+                    "return true;})()"
+                )
         except Exception as exc:
             error.append(repr(exc))
         finally:

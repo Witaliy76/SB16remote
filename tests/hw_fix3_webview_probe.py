@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests"))
 
 import webview
 from bridge import PultBridge
-from pult_hw_fix3_demo_tone import prime_tone_demo, wait_can_write
+from pult_hw_fix3_demo_tone import prime_tone_demo, sync_ui_from_bridge, wait_can_write
 from pult_test_support import temp_settings_path
 from webview2_check import detect_webview2_runtime
 
@@ -118,12 +118,13 @@ def main() -> int:
                 pass
             assert wait_can_write(b), "demo write link"
             result["bridge_tone"] = prime_tone_demo(b)
+            sync_ui_from_bridge(b, w)
             time.sleep(0.35)
             result["bridge_eq"] = b.get_state().get("eq_curve")
             result["mb_eco"] = w.evaluate_js(f"{MB_MODE_JS}(3)")
             result["mb_normal"] = w.evaluate_js(f"{MB_MODE_JS}(4)")
             result["mb_hq"] = w.evaluate_js(f"{MB_MODE_JS}(6)")
-            result["accept"] = w.evaluate_js(f"{ACCEPT_JS}(100)")
+            result["accept"] = w.evaluate_js(f"{ACCEPT_JS}(88)")
             time.sleep(0.1)
         except Exception as exc:
             result["eval_error"] = repr(exc)

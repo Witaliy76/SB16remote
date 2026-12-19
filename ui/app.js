@@ -3035,8 +3035,15 @@
     }
     const cap = section.querySelector(".eq-detail-cap");
     if (cap) cap.textContent = band.label + " — частота и форма";
-    const live = lastState && lastState.param_live;
-    if (live) applyAuthoritativeParams({ param_live: live });
+    if (lastState && lastState.param_live) {
+      applyAuthoritativeParams(lastState);
+    }
+  }
+
+  function toneEqSwappedIds(section) {
+    section = section || document.querySelector('section[data-strip="tone"]');
+    const swapped = (section && section._toneSwapped) || {};
+    return Object.keys(swapped);
   }
 
   function buildToneSpecialChips(node, col, inModel, swapped) {
@@ -4155,6 +4162,7 @@
       if (section) setToneEqSelection(section, key);
     },
     toneEqAcceptanceMetrics: toneEqAcceptanceMetrics,
+    toneEqSwappedIds: toneEqSwappedIds,
     toneEqGeometry: function () {
       const section = document.querySelector('section[data-strip="tone"]');
       if (!section) return null;

@@ -30,6 +30,7 @@ def run() -> int:
     for label, cmd in [
         ("node tests/pult_hw_fix3_tone_eq_geometry.js", ["node", str(ROOT / "tests" / "pult_hw_fix3_tone_eq_geometry.js")]),
         ("node tests/pult_hw_fix3_tone_no_dup_dom.js", ["node", str(ROOT / "tests" / "pult_hw_fix3_tone_no_dup_dom.js")]),
+        ("node tests/pult_hw_fix3_tone_coverage.js", ["node", str(ROOT / "tests" / "pult_hw_fix3_tone_coverage.js")]),
         ("node tests/pult_hw_fix3_gui_actions.js", ["node", str(ROOT / "tests" / "pult_hw_fix3_gui_actions.js")]),
         ("python tests/run_pult_hw_fix3_red.py", [sys.executable, str(ROOT / "tests" / "run_pult_hw_fix3_red.py")]),
         ("python tests/hw_fix3_webview_probe.py", [sys.executable, str(ROOT / "tests" / "hw_fix3_webview_probe.py")]),
