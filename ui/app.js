@@ -1931,6 +1931,8 @@
     applyBypassUi(st);
     applyEqCurve(st);
     applyAuthoritativeParams(st);
+    const toneSec = document.querySelector('section[data-strip="tone"]');
+    if (toneSec) updateToneSpecialChipLabels(toneSec, st.param_live);
     applyAuthoritativeBlocks(st);
     formatBadge(st.format);
     if (!st.port_open || st.link_status === "offline") {
@@ -2044,7 +2046,7 @@
     const extra = node.querySelectorAll(".plist, .adv-toggle, .gen-note, .ro-badge, .block-toggle");
     for (let i = 0; i < extra.length; i++) extra[i].remove();
     // Unwrap .out-fixed so the step-4a flex layout applies again.
-    const fixed = node.querySelectorAll(":scope > .out-fixed, :scope > .meter-fixed");
+    const fixed = node.querySelectorAll(":scope > .out-fixed, :scope > .meter-fixed, :scope > .eq-fixed");
     for (let i = 0; i < fixed.length; i++) {
       const box = fixed[i];
       while (box.firstChild) node.insertBefore(box.firstChild, box);
@@ -2777,18 +2779,16 @@
     if (!node || node.querySelector(".meter-fixed")) return;
     var wrap = document.createElement("div");
     wrap.className = "meter-fixed";
-    var keep = {};
     var head = node.querySelector(".strip-h");
     var sep = node.querySelector(".strip-sep");
-    if (head) keep[head] = true;
-    if (sep) keep[sep] = true;
     var kids = [];
     for (var i = 0; i < node.children.length; i++) {
       var ch = node.children[i];
-      if (!keep[ch]) kids.push(ch);
+      if (ch === head || ch === sep) continue;
+      kids.push(ch);
     }
     for (var j = 0; j < kids.length; j++) wrap.appendChild(kids[j]);
-    if (!wrap.childElementCount) return;
+    if (!wrap.children.length) return;
     var anchor = sep ? sep.nextSibling : (head ? head.nextSibling : node.firstChild);
     node.insertBefore(wrap, anchor);
   }
@@ -2820,16 +2820,275 @@
     head.appendChild(badge);
   }
 
+  /** Parametric bands + shelves shown as vertical gain columns (D-106 tone slot). */
+  const TONE_EQ_FADER_BANDS = [
+    { key: "ls", label: "LS", gain: "tone.ls_gain", on: "tone.ls_on", freq: "tone.ls_freq", q: "tone.ls_q" },
+    { key: "p1", label: "P1", gain: "tone.p1_gain", on: "tone.p1_on", freq: "tone.p1_freq", q: "tone.p1_q" },
+    { key: "p2", label: "P2", gain: "tone.p2_gain", on: "tone.p2_on", freq: "tone.p2_freq", q: "tone.p2_q" },
+    { key: "p3", label: "P3", gain: "tone.p3_gain", on: "tone.p3_on", freq: "tone.p3_freq", q: "tone.p3_q" },
+    { key: "p4", label: "P4", gain: "tone.p4_gain", on: "tone.p4_on", freq: "tone.p4_freq", q: "tone.p4_q" },
+    { key: "p5", label: "P5", gain: "tone.p5_gain", on: "tone.p5_on", freq: "tone.p5_freq", q: "tone.p5_q" },
+    { key: "p6", label: "P6", gain: "tone.p6_gain", on: "tone.p6_on", freq: "tone.p6_freq", q: "tone.p6_q" },
+    { key: "hs", label: "HS", gain: "tone.hs_gain", on: "tone.hs_on", freq: "tone.hs_freq", q: "tone.hs_q" },
+  ];
+
+  const TONE_EQ_SPECIAL = [
+    { key: "hpf", label: "HPF", on: "tone.hpf_on", freq: "tone.hpf_freq", slope: "tone.hpf_slope" },
+    { key: "lpf", label: "LPF", on: "tone.lpf_on", freq: "tone.lpf_freq", slope: "tone.lpf_slope" },
+    { key: "tilt", label: "Tilt", on: "tone.tilt_on", gain: "tone.tilt_gain", freq: "tone.tilt_freq" },
+  ];
+
+  function toneEqBandByKey(key) {
+    for (let i = 0; i < TONE_EQ_FADER_BANDS.length; i++) {
+      if (TONE_EQ_FADER_BANDS[i].key === key) return TONE_EQ_FADER_BANDS[i];
+    }
+    for (let j = 0; j < TONE_EQ_SPECIAL.length; j++) {
+      if (TONE_EQ_SPECIAL[j].key === key) return TONE_EQ_SPECIAL[j];
+    }
+    return null;
+  }
+
+  function advancedParamsRemaining(col, skip) {
+    let n = 0;
+    for (let i = 0; i < col.params.length; i++) {
+      const p = col.params[i];
+      if (skip && skip[p.id]) continue;
+      if (p.advanced) n++;
+    }
+    return n;
+  }
+
+  function mountToneParamRow(host, param, swapped, rowClass) {
+    if (!param || !host) return null;
+    const row = buildParamRow(param);
+    row.classList.add("eq-embed");
+    if (rowClass) row.classList.add(rowClass);
+    swapped[param.id] = true;
+    host.appendChild(row);
+    return row;
+  }
+
+  function ensureEqCurveBlock(node) {
+    let curve = node.querySelector(".eq-curve");
+    if (!curve) {
+      curve = document.createElement("div");
+      curve.className = "eq-curve";
+      curve.setAttribute("aria-hidden", "true");
+      curve.innerHTML =
+        '<div class="eq-y"><span>+12</span><span>+6</span><span>0</span>'
+        + '<span>−6</span><span>−12</span></div>'
+        + '<div class="eq-plot"></div>'
+        + '<div class="eq-x">'
+        + '<span style="left:0%">20</span>'
+        + '<span style="left:23.3%">100</span>'
+        + '<span style="left:46.7%">500</span>'
+        + '<span style="left:56.7%">1k</span>'
+        + '<span style="left:80%">5k</span>'
+        + '<span style="left:100%">20k</span>'
+        + "</div>";
+      node.appendChild(curve);
+    }
+    return curve;
+  }
+
+  function formatEqFreqLabel(item) {
+    if (!item || item.text == null || item.text === "—") return "";
+    const t = String(item.text).trim();
+    return t ? (" " + t) : "";
+  }
+
+  function updateToneSpecialChipLabels(section, live) {
+    const byId = live && live.by_id ? live.by_id : {};
+    const chips = section.querySelectorAll(".eq-special-chip");
+    for (let i = 0; i < chips.length; i++) {
+      const chip = chips[i];
+      const specKey = chip.dataset.eqSel;
+      const spec = toneEqBandByKey(specKey);
+      if (!spec) continue;
+      let title = spec.label;
+      const onItem = byId[spec.on];
+      if (onItem && Number(onItem.value) >= 0.5) {
+        title += " · вкл";
+        if (spec.freq && byId[spec.freq]) title += formatEqFreqLabel(byId[spec.freq]);
+        if (spec.key === "tilt" && spec.gain && byId[spec.gain]) {
+          title += " " + byId[spec.gain].text;
+        }
+      } else {
+        title += " · выкл";
+      }
+      chip.title = title;
+      chip.setAttribute("aria-label", title);
+    }
+  }
+
+  function setToneEqSelection(section, key) {
+    if (!section || !key) return;
+    section.dataset.eqSelected = key;
+    const all = section.querySelectorAll("[data-eq-sel]");
+    for (let i = 0; i < all.length; i++) {
+      all[i].classList.toggle("eq-selected", all[i].dataset.eqSel === key);
+    }
+    const band = toneEqBandByKey(key);
+    const detail = section.querySelector(".eq-detail-body");
+    if (!detail || !band) return;
+    detail.innerHTML = "";
+    const inModel = section._toneInModel || {};
+    const swapped = section._toneSwapped || {};
+    const fields = [];
+    if (band.freq) fields.push(band.freq);
+    if (band.q) fields.push(band.q);
+    if (band.slope) fields.push(band.slope);
+    if (band.gain && band.key === "tilt") fields.push(band.gain);
+    for (let f = 0; f < fields.length; f++) {
+      const pid = fields[f];
+      if (inModel[pid]) mountToneParamRow(detail, inModel[pid], swapped, "eq-detail-row");
+    }
+    const cap = section.querySelector(".eq-detail-cap");
+    if (cap) cap.textContent = band.label + " — частота и форма";
+    const live = lastState && lastState.param_live;
+    if (live) applyAuthoritativeParams({ param_live: live });
+  }
+
+  function buildToneSpecialChips(node, col, inModel, swapped) {
+    let row = node.querySelector(".eq-btns");
+    if (!row) {
+      row = document.createElement("div");
+      row.className = "eq-btns";
+      node.appendChild(row);
+    }
+    row.innerHTML = "";
+    for (let i = 0; i < TONE_EQ_SPECIAL.length; i++) {
+      const spec = TONE_EQ_SPECIAL[i];
+      const wrap = document.createElement("div");
+      wrap.className = "eq-special";
+      wrap.dataset.eqSel = spec.key;
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip-btn eq-special-chip";
+      chip.dataset.eqSel = spec.key;
+      chip.textContent = spec.label;
+      chip.addEventListener("click", function () {
+        setToneEqSelection(node, spec.key);
+      });
+      wrap.appendChild(chip);
+      const onHost = document.createElement("div");
+      onHost.className = "eq-special-on";
+      wrap.appendChild(onHost);
+      if (inModel[spec.on]) mountToneParamRow(onHost, inModel[spec.on], swapped, "eq-special-on-row");
+      if (spec.freq && inModel[spec.freq]) swapped[spec.freq] = true;
+      if (spec.slope && inModel[spec.slope]) swapped[spec.slope] = true;
+      if (spec.gain && inModel[spec.gain]) swapped[spec.gain] = true;
+      row.appendChild(wrap);
+    }
+  }
+
+  function buildToneEqFaders(node, inModel, swapped) {
+    let faders = node.querySelector(".eq-faders");
+    if (!faders) {
+      faders = document.createElement("div");
+      faders.className = "eq-faders";
+      node.appendChild(faders);
+    }
+    faders.innerHTML = "";
+    for (let i = 0; i < TONE_EQ_FADER_BANDS.length; i++) {
+      const band = TONE_EQ_FADER_BANDS[i];
+      const colEl = document.createElement("div");
+      colEl.className = "eq-f-col";
+      colEl.dataset.eqSel = band.key;
+      const sel = document.createElement("button");
+      sel.type = "button";
+      sel.className = "eq-f-sel";
+      sel.dataset.eqSel = band.key;
+      sel.textContent = band.label;
+      sel.title = "Выбрать " + band.label + " для частоты и Q";
+      sel.addEventListener("click", function () { setToneEqSelection(node, band.key); });
+      colEl.appendChild(sel);
+      const enHost = document.createElement("div");
+      enHost.className = "eq-f-en";
+      colEl.appendChild(enHost);
+      const gainHost = document.createElement("div");
+      gainHost.className = "eq-f-gain";
+      colEl.appendChild(gainHost);
+      if (inModel[band.on]) mountToneParamRow(enHost, inModel[band.on], swapped, "eq-on-row");
+      if (inModel[band.gain]) {
+        mountToneParamRow(gainHost, inModel[band.gain], swapped, "eq-gain-row");
+      }
+      if (inModel[band.freq]) swapped[band.freq] = true;
+      if (inModel[band.q]) swapped[band.q] = true;
+      faders.appendChild(colEl);
+    }
+  }
+
+  function buildToneEqDetail(section) {
+    let detail = section.querySelector(".eq-detail");
+    if (!detail) {
+      detail = document.createElement("div");
+      detail.className = "eq-detail";
+      const cap = document.createElement("div");
+      cap.className = "eq-detail-cap";
+      detail.appendChild(cap);
+      const body = document.createElement("div");
+      body.className = "eq-detail-body";
+      detail.appendChild(body);
+      section.appendChild(detail);
+    }
+    return detail;
+  }
+
+  function wrapEqFixed(node) {
+    if (!node || node.querySelector(".eq-fixed")) return;
+    const head = node.querySelector(".strip-h");
+    const sep = node.querySelector(".strip-sep");
+    const fixed = document.createElement("div");
+    fixed.className = "eq-fixed";
+    const kids = [];
+    for (let i = 0; i < node.children.length; i++) {
+      const ch = node.children[i];
+      if (ch === head || ch === sep || ch.classList.contains("plist")
+          || ch.classList.contains("adv-toggle")) continue;
+      kids.push(ch);
+    }
+    for (let j = 0; j < kids.length; j++) fixed.appendChild(kids[j]);
+    if (!fixed.children.length) {
+      fixed.remove();
+      return;
+    }
+    const anchor = sep ? sep.nextSibling : (head ? head.nextSibling : node.firstChild);
+    node.insertBefore(fixed, anchor);
+  }
+
+  function fillToneEqPanel(node, col, inModel, swapped) {
+    node._toneInModel = inModel;
+    node._toneSwapped = swapped;
+    ensureEqCurveBlock(node);
+    buildToneSpecialChips(node, col, inModel, swapped);
+    buildToneEqFaders(node, inModel, swapped);
+    buildToneEqDetail(node);
+    const defaultSel = node.dataset.eqSelected || "p3";
+    if (!toneEqBandByKey(defaultSel)) node.dataset.eqSelected = "p3";
+    setToneEqSelection(node, node.dataset.eqSelected || "p3");
+    updateToneSpecialChipLabels(node, lastState && lastState.param_live);
+  }
+
   function buildToneColumn(col, node) {
     node.classList.add("strip-model");
     node.classList.remove("disabled-block");
     node.dataset.slot = String(col.slot);
     node.dataset.strip = "tone";
     stripModelAdditions(node);
+    restoreNeutralChrome(node);
     takeNeutralChrome(node);
     decorateModelStripHead(node, col);
-    node.appendChild(buildParamList(col));
-    const adv = buildAdvancedToggle(col, node);
+    const inModel = {};
+    for (let i = 0; i < col.params.length; i++) inModel[col.params[i].id] = col.params[i];
+    col.swapped = {};
+    fillToneEqPanel(node, col, inModel, col.swapped);
+    wrapEqFixed(node);
+    node.appendChild(buildParamList(col, col.swapped));
+    const advCol = Object.assign({}, col, {
+      advanced_count: advancedParamsRemaining(col, col.swapped),
+    });
+    const adv = buildAdvancedToggle(advCol, node);
     if (adv) node.appendChild(adv);
     applyAdvancedVisibility(col.slot_name, node);
     return node;
@@ -3789,6 +4048,29 @@
     paintParamValueCell: paintParamValueCell,
     pollMeters: pollMeters,
     stopMeterPoll: stopMeterPoll,
+    selectToneEq: function (key) {
+      const section = document.querySelector('section[data-strip="tone"]');
+      if (section) setToneEqSelection(section, key);
+    },
+    toneEqGeometry: function () {
+      const section = document.querySelector('section[data-strip="tone"]');
+      if (!section) return null;
+      const plot = section.querySelector(".eq-plot");
+      const fixed = section.querySelector(".eq-fixed");
+      const gain = section.querySelector(".eq-gain-row input[type=range]");
+      function box(el) {
+        if (!el || !el.getBoundingClientRect) return { w: 0, h: 0 };
+        const r = el.getBoundingClientRect();
+        return { w: r.width, h: r.height };
+      }
+      return {
+        eqFixed: !!fixed,
+        plot: box(plot),
+        gainSlider: box(gain),
+        selected: section.dataset.eqSelected || "",
+        detailRows: section.querySelectorAll(".eq-detail-body .prow").length,
+      };
+    },
     paramScale: {
       PARAM_SCALE_LOG: PARAM_SCALE_LOG,
       logScaleOk: logScaleOk,

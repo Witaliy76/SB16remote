@@ -49,6 +49,14 @@ function assertMeterFixedLayoutRules() {
       && /wrapMeterWidgetBlock\(node\)/.test(app),
     "app.js must wrap meter widgets before plist in buildMeterStripColumn",
   );
+  assert(
+    app.indexOf("ch === head || ch === sep") >= 0,
+    "wrapMeterWidgetBlock must compare child nodes with ===, not object keys",
+  );
+  assert(
+    app.indexOf("eq-fixed") >= 0 && app.indexOf("buildToneColumn") >= 0,
+    "app.js must build tone EQ panel in eq-fixed wrapper",
+  );
 }
 
 function setBarDb(el, db, zero, span) {
