@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import subprocess
 import sys
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STORE = pathlib.Path(
@@ -29,7 +30,10 @@ def run() -> int:
     for label, cmd in [
         ("node tests/pult_hw_fix3_tone_eq_geometry.js", ["node", str(ROOT / "tests" / "pult_hw_fix3_tone_eq_geometry.js")]),
         ("node tests/pult_hw_fix3_tone_no_dup_dom.js", ["node", str(ROOT / "tests" / "pult_hw_fix3_tone_no_dup_dom.js")]),
+        ("node tests/pult_hw_fix3_gui_actions.js", ["node", str(ROOT / "tests" / "pult_hw_fix3_gui_actions.js")]),
+        ("python tests/run_pult_hw_fix3_red.py", [sys.executable, str(ROOT / "tests" / "run_pult_hw_fix3_red.py")]),
         ("python tests/hw_fix3_webview_probe.py", [sys.executable, str(ROOT / "tests" / "hw_fix3_webview_probe.py")]),
+        ("python tests/pult_hw_fix3_gui_webview.py", [sys.executable, str(ROOT / "tests" / "pult_hw_fix3_gui_webview.py")]),
         ("unittest test_pult_hw_fix3", [sys.executable, "-m", "unittest", "tests.test_pult_hw_fix3", "-v"]),
     ]:
         proc = subprocess.run(
@@ -41,6 +45,8 @@ def run() -> int:
             errors="replace",
             timeout=180,
         )
+        if "hw_fix3_webview_probe" in label:
+            time.sleep(2)
         lines.append(f"--- {label} ---")
         lines.append(f"exit_code={proc.returncode}")
         if proc.stdout:

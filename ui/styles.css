@@ -318,7 +318,10 @@ select, .btn, button {
 
 /* ---------- EQ ---------- */
 .eq-btns {
-  display: flex; gap: 4px; flex-wrap: nowrap; flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  flex: 0 0 auto;
 }
 .eq-curve {
   display: grid;
@@ -399,14 +402,8 @@ select, .btn, button {
 }
 .eq-f-sel:hover { color: var(--text); }
 .eq-f-sel:focus-visible { outline: 1px solid var(--cyan); outline-offset: 1px; }
-.eq-special { display: flex; flex-direction: column; align-items: stretch; gap: 2px; flex: 1; min-width: 0; }
 .eq-special.eq-selected .eq-special-chip {
   border-color: #3a6a8a; color: var(--cyan);
-}
-.eq-special-chip {
-  width: 100%; font-size: 9px; padding: 2px 4px;
-  border: 1px solid var(--border); border-radius: 4px;
-  background: #151a22; color: var(--muted); cursor: pointer;
 }
 .eq-special-chip:hover { color: var(--text); }
 .eq-detail {
@@ -439,8 +436,8 @@ select, .btn, button {
 .prow.eq-gain-row {
   grid-template-columns: 1fr;
   grid-template-areas:
-    "ctl"
     "val"
+    "ctl"
     "pmeta";
   align-items: center; width: 100%;
 }
@@ -449,25 +446,81 @@ select, .btn, button {
 .prow.eq-gain-row input[type="range"] {
   writing-mode: vertical-lr;
   direction: rtl;
-  width: 14px; height: 64px; min-height: 48px;
+  width: 16px; height: 64px; min-height: 52px;
   accent-color: #5eb8ff;
 }
 .prow.eq-gain-row .pval {
-  font-size: 8px; text-align: center; line-height: 1.1;
-  max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  font-size: 10px; font-weight: 600; text-align: center; line-height: 1.15;
+  color: var(--text); max-width: 100%; overflow: visible;
+  font-variant-numeric: tabular-nums;
 }
+.prow.eq-gain-row .pval .punit { font-size: 8px; font-weight: 400; color: var(--muted); }
+.prow.eq-detail-row {
+  grid-template-areas:
+    "lab val"
+    "ctl ctl"
+    "pmeta pmeta";
+  padding: 2px 0;
+}
+.prow.eq-detail-row .plab { font-size: 9px; }
 .prow.eq-detail-row .pctl input[type="range"] { width: 100%; min-width: 0; }
+.eq-special {
+  display: flex; flex-direction: row; align-items: center; justify-content: center;
+  gap: 3px; min-width: 0;
+}
+.eq-special-chip {
+  width: auto; flex: 0 0 auto; min-width: 0; padding: 2px 5px;
+  font-size: 8px; line-height: 1.2;
+}
+.eq-special-on { flex: 0 0 auto; }
+.prow.eq-special-on-row .pchip { min-width: 2.4em; }
+.eq-controls {
+  display: flex; flex-direction: column; gap: 4px;
+  flex: 0 1 auto; min-height: 0; overflow: visible;
+}
 .strip.strip-model[data-strip="tone"] {
   gap: 2px; overflow: hidden;
 }
 .strip.strip-model[data-strip="tone"] .eq-fixed {
-  display: flex; flex-direction: column; gap: 3px;
-  flex: 1 1 auto; min-height: 120px; max-height: 100%;
+  display: flex; flex-direction: column; gap: 4px;
+  flex: 1 1 auto; min-height: 0;
+  overflow: visible;
+}
+.strip.strip-model[data-strip="tone"] .eq-curve {
+  flex: 0 0 auto;
+  min-height: 136px;
+  grid-template-rows: 1fr 18px;
+}
+.strip.strip-model[data-strip="tone"] .eq-plot {
+  min-height: 110px;
+}
+.strip.strip-model[data-strip="tone"] .eq-y {
+  font-size: 8px;
+  padding-right: 4px;
+}
+.strip.strip-model[data-strip="tone"] .eq-x {
+  height: 18px;
+  margin-top: 1px;
+}
+.strip.strip-model[data-strip="tone"] .eq-faders {
+  flex: 0 0 auto;
+  min-height: 80px;
+  max-height: 92px;
+}
+.strip.strip-model[data-strip="tone"] .eq-detail {
+  flex: 0 0 auto;
+  padding-bottom: 4px;
 }
 .strip.strip-model[data-strip="tone"] .plist {
   flex: 0 1 auto;
-  min-height: 24px;
-  max-height: min(72px, 22vh);
+  min-height: 16px;
+  max-height: min(44px, 14vh);
+}
+.strip.strip-model[data-strip="multiband"] .meter-fixed .mb-meters {
+  min-height: 96px;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands {
+  overflow-x: hidden;
 }
 
 /* ---------- AGC2 ---------- */
@@ -539,19 +592,19 @@ select, .btn, button {
 .strip.strip-model[data-strip="multiband"] .plist,
 .strip.strip-model[data-strip="agc2"] .plist,
 .strip.strip-model[data-strip="limiter"] .plist {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 34px;
-  max-height: min(132px, 42vh);
+  max-height: min(88px, 26vh);
 }
 /* HQ (6 active bands): default gr-col min-width overflows ~160px model column;
  * cols 5–6 were clipped by .strip { overflow-x: hidden } (see .mb-six-bands). */
 .strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands {
-  gap: 3px;
-  justify-content: center;
-  overflow-x: auto;
+  gap: 1px;
+  justify-content: space-between;
+  overflow-x: hidden;
   overflow-y: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: #39424f transparent;
+  box-sizing: border-box;
+  width: 100%;
 }
 .strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands .gr-col {
   min-width: 0;
@@ -561,9 +614,9 @@ select, .btn, button {
   gap: 1px;
 }
 .strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands .gr-body .m-scale.abs {
-  min-width: 12px;
-  flex: 0 0 12px;
-  font-size: 8px;
+  min-width: 10px;
+  flex: 0 0 10px;
+  font-size: 7px;
 }
 .strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands .gr-body .seg-bar {
   width: 12px;
@@ -901,6 +954,8 @@ select, .btn, button {
 }
 
 @media (max-height: 560px) {
+  .strip.strip-model[data-strip="tone"] .eq-curve { min-height: 100px; }
+  .strip.strip-model[data-strip="tone"] .eq-plot { min-height: 80px; }
   .eq-curve { min-height: 36px; }
   .eq-faders { min-height: 40px; }
   .out-meters .meter-track { min-height: 36px; }

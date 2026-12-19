@@ -1,4 +1,4 @@
-"""WebView2 probe for HW-FIX-3: meter-fixed, tone EQ, HQ multiband fit."""
+"""WebView2 acceptance probe for HW-FIX-3 (tone EQ + multiband + layout gates)."""
 
 from __future__ import annotations
 
@@ -15,60 +15,84 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests"))
 import webview
 from bridge import PultBridge
 from pult_test_support import temp_settings_path
-from test_pult_hw_fix2_multiband_gr import MB_GEOMETRY_JS
 from webview2_check import detect_webview2_runtime
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-UI = ROOT / "ui"
+UI = pathlib.Path(os.environ.get("PULT_REPO_ROOT", str(ROOT))) / "ui"
 
-MB_HQ_JS = r"""
+COLLAPSE_LOG = r"""
 (function(){
-  if(window.__pultUi&&window.__pultUi.stopMeterPoll) window.__pultUi.stopMeterPoll();
-  if(!window.__pultUi||!window.__pultUi.applyWidgetMeters) return {ok:false,reason:'no applyWidgetMeters'};
-  var bands=[];
-  for(var i=0;i<6;i++){
-    bands.push({gr_db:-18+i*2,in_db:-10,out_db:-14,neutral:false});
-  }
-  window.__pultUi.applyWidgetMeters({
-    multiband:{active_bands:6,bands:bands},
-    agc2:{gain_low_db:0,gain_high_db:0,gain_s_low_db:0,gain_s_high_db:0},
-    limiter:{gr_db:-6,clips_total:0}
-  });
-  var mb=document.getElementById('mbMeters');
-  var last=mb&&mb.querySelector('.gr-col:last-child .m-read');
-  return {
-    ok:true,
-    six:mb&&mb.classList.contains('mb-six-bands'),
-    sw:mb?mb.scrollWidth:0,
-    cw:mb?mb.clientWidth:0,
-    lastColGrRead:last?last.textContent.trim():'',
-  };
+  var d=document.getElementById('logDrawer');
+  if(d) d.classList.add('collapsed');
+  return {collapsed: !!(d&&d.classList.contains('collapsed'))};
 })()
 """
 
-TONE_EQ_JS = r"""
-(function(){
+MB_MODE_JS = r"""
+(function(active){
+  if(window.__pultUi&&window.__pultUi.stopMeterPoll) window.__pultUi.stopMeterPoll();
+  if(!window.__pultUi||!window.__pultUi.applyWidgetMeters) return {ok:false};
+  var bands=[];
+  var gr=[-12,-8,-6,-4,-3,-2];
+  for(var i=0;i<6;i++){
+    var on=i<active;
+    bands.push({gr_db:on?gr[i]:0,in_db:on?-10:-120,out_db:on?-14:-120,neutral:!on});
+  }
+  window.__pultUi.applyWidgetMeters({
+    multiband:{active_bands:active,bands:bands},
+    agc2:{gain_low_db:1,gain_high_db:0,gain_s_low_db:0,gain_s_high_db:0},
+    limiter:{gr_db:-3,clips_total:0}
+  });
+  var mb=document.getElementById('mbMeters');
+  var bar=mb&&mb.querySelector('.gr-col:not(.neutral) .seg-bar')||mb&&mb.querySelector('.seg-bar');
   function box(el){ if(!el) return {h:0,w:0};
     var r=el.getBoundingClientRect(); return {h:r.height,w:r.width}; }
-  var tone=document.querySelector('section[data-strip="tone"]');
-  var geo=window.__pultUi&&window.__pultUi.toneEqGeometry
-    ? window.__pultUi.toneEqGeometry() : null;
-  var plot=tone&&tone.querySelector('.eq-plot');
-  var y=tone&&tone.querySelector('.eq-y');
-  var x=tone&&tone.querySelector('.eq-x');
-  var mb=document.getElementById('mbMeters');
-  var last=mb&&mb.querySelector('.gr-col:last-child .m-read');
   return {
-    tone: !!tone,
-    geo: geo,
-    plot: box(plot),
-    y: box(y),
-    x: box(x),
-    gainCols: tone?tone.querySelectorAll('.eq-f-col').length:0,
-    mbScroll: mb?{sw:mb.scrollWidth,cw:mb.clientWidth}:null,
-    lastColGrRead: last?last.textContent.trim():'',
+    ok:true, active:active,
+    six:mb&&mb.classList.contains('mb-six-bands'),
+    sw:mb?mb.scrollWidth:0, cw:mb?mb.clientWidth:0,
+    mb:box(mb),
+    bar:box(bar),
+    plist:box(document.querySelector('section[data-strip="multiband"] .plist')),
+    meterFixed:!!document.querySelector('section[data-strip="multiband"] .meter-fixed'),
   };
-})()
+})
+"""
+
+ACCEPT_JS = r"""
+(function(minPlotH){
+  minPlotH=minPlotH||100;
+  var ui=window.__pultUi;
+  if(!ui||!ui.toneEqGeometry) return {ok:false,reason:'no hooks'};
+  ui.applyState({
+    eq_curve:{points:[
+      {x:0.05,db:8},{x:0.22,db:-10},{x:0.55,db:6},{x:0.88,db:-3}
+    ]},
+    eq_curve_status:'live',
+    param_live:{by_id:{
+      'tone.ls_gain':{value:3.5,text:'3.5',status:'live',generation:1},
+      'tone.p3_gain':{value:-2.0,text:'-2.0',status:'live',generation:1}
+    }}
+  });
+  if(ui.selectToneEq) ui.selectToneEq('p3');
+  var g=ui.toneEqGeometry();
+  var a=g&&g.acceptance;
+  return {
+    ok:true,
+    geo:g,
+    acceptance:a,
+    fail:[
+      !g||g.plot.h<minPlotH?'plot_short':null,
+      a&&a.plotOverlapsX?'x_overlap':null,
+      a&&a.plotOverlapsBtns?'btn_overlap':null,
+      a&&a.curveYSpread<6?'flat_curve':null,
+      a&&!a.gainValReadable?'gain_val_unreadable':null,
+      a&&a.detailClipped?'detail_clipped':null,
+      a&&a.mbScroll&&a.mbScroll.sw>a.mbScroll.cw?'mb_scroll':null,
+      a&&a.mbBar&&a.mbBar.w<11.5?'mb_bar_thin':null,
+    ].filter(Boolean)
+  };
+})
 """
 
 
@@ -78,7 +102,7 @@ def main() -> int:
         print("SKIP WebView2 runtime missing", file=sys.stderr)
         return 0
 
-    result: dict = {"mb": None, "tone": None, "eval_error": None}
+    result: dict = {"eval_error": None}
     done = threading.Event()
 
     def run() -> None:
@@ -90,20 +114,17 @@ def main() -> int:
                 if w.evaluate_js("!!window.__pultModel"):
                     break
                 time.sleep(0.1)
-            time.sleep(0.5)
-            result["mb"] = w.evaluate_js(MB_GEOMETRY_JS)
-            result["mb_hq"] = w.evaluate_js(MB_HQ_JS)
-            w.evaluate_js(
-                "window.__pultUi&&window.__pultUi.applyState&&"
-                "window.__pultUi.applyState({eq_curve:{points:["
-                "{x:0.1,db:2},{x:0.35,db:-4},{x:0.7,db:5},{x:0.9,db:0}]},"
-                "eq_curve_status:'live',param_live:{by_id:{}}})"
-            )
-            result["tone"] = w.evaluate_js(TONE_EQ_JS)
-            w.evaluate_js(
+            time.sleep(0.4)
+            w.evaluate_js(COLLAPSE_LOG)
+            if w.evaluate_js(
                 "window.__pultUi&&window.__pultUi.stopMeterPoll&&window.__pultUi.stopMeterPoll()"
-            )
-            time.sleep(0.15)
+            ):
+                pass
+            result["mb_eco"] = w.evaluate_js(f"{MB_MODE_JS}(3)")
+            result["mb_normal"] = w.evaluate_js(f"{MB_MODE_JS}(4)")
+            result["mb_hq"] = w.evaluate_js(f"{MB_MODE_JS}(6)")
+            result["accept"] = w.evaluate_js(f"{ACCEPT_JS}(100)")
+            time.sleep(0.1)
         except Exception as exc:
             result["eval_error"] = repr(exc)
         finally:
@@ -118,6 +139,7 @@ def main() -> int:
     bridge = PultBridge(
         demo=True,
         demo_model_version=1,
+        v1_handshake=True,
         settings_path=temp_settings_path("hw_fix3_probe"),
     )
     webview.create_window(
@@ -138,35 +160,43 @@ def main() -> int:
         print("EVAL_ERROR", result["eval_error"], file=sys.stderr)
         return 1
 
-    mb = result.get("mb") or {}
-    tone = result.get("tone") or {}
-    mb_hq = result.get("mb_hq") or {}
-    errs = []
-    if not mb.get("meterFixed"):
-        errs.append("meterFixed=false")
-    if mb.get("bar", {}).get("w", 0) < 12:
-        errs.append(f"bar.w={mb.get('bar')}")
-    if not tone.get("tone"):
-        errs.append("no tone section")
-    if (tone.get("gainCols") or 0) < 8:
-        errs.append(f"gainCols={tone.get('gainCols')}")
-    plot = tone.get("plot") or {}
-    if plot.get("h", 0) < 36:
-        errs.append(f"plot.h={plot}")
-    geo = tone.get("geo") or {}
-    if not geo.get("eqFixed"):
-        errs.append("eqFixed=false")
-    if not mb_hq.get("six"):
-        errs.append("mb-six-bands missing")
-    if mb_hq.get("six") and mb_hq.get("sw", 0) > mb_hq.get("cw", 0) + 2:
-        errs.append(f"mb horizontal scroll sw={mb_hq.get('sw')} cw={mb_hq.get('cw')}")
+    errs: list[str] = []
+
+    def chk_mb(tag: str, data: dict | None) -> None:
+        if not isinstance(data, dict) or not data.get("ok"):
+            errs.append(f"{tag}_bad")
+            return
+        if not data.get("meterFixed"):
+            errs.append(f"{tag}_meterFixed")
+        if data.get("bar", {}).get("w", 0) < 11.5:
+            errs.append(f"{tag}_bar.w={data.get('bar')}")
+        if data.get("plist", {}).get("h", 0) > 100:
+            errs.append(f"{tag}_plist.h={data.get('plist')}")
+        if data.get("mb", {}).get("h", 0) < 88:
+            errs.append(f"{tag}_mb.h={data.get('mb')}")
+        if data.get("sw", 0) > data.get("cw", 0) + 1:
+            errs.append(f"{tag}_scroll sw={data.get('sw')} cw={data.get('cw')}")
+        if not data.get("six"):
+            errs.append(f"{tag}_no_mb_six_bands")
+
+    chk_mb("eco", result.get("mb_eco"))
+    chk_mb("normal", result.get("mb_normal"))
+    chk_mb("hq", result.get("mb_hq"))
+
+    acc = result.get("accept") or {}
+    if not acc.get("ok"):
+        errs.append("acceptance_missing")
+    else:
+        for code in acc.get("fail") or []:
+            errs.append(str(code))
+
     if errs:
         print("ASSERT_FAIL", "; ".join(errs), file=sys.stderr)
-        print("PROBE_JSON", json.dumps({"mb": mb, "tone": tone, "mb_hq": mb_hq}), file=sys.stdout)
+        print("PROBE_JSON", json.dumps(result), file=sys.stdout)
         return 1
 
     print("OK hw-fix3 webview probe", flush=True)
-    print("PROBE_JSON", json.dumps({"mb": mb, "tone": tone, "mb_hq": mb_hq}), flush=True)
+    print("PROBE_JSON", json.dumps(result), flush=True)
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(0)

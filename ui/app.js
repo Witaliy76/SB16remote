@@ -690,7 +690,11 @@
     if (!els.mbMeters || !w || !w.bands) return;
     // §19.1: the list is always six; the tail past the active count is neutral.
     renderMultibandBands(w.bands.length);
-    els.mbMeters.classList.toggle("mb-six-bands", w.active_bands >= 6);
+    // Six .gr-col nodes always exist in the model column; compact layout avoids
+    // horizontal clip/scroll at Eco/Normal/HQ (active count only dims readouts).
+    const mbStrip = els.mbMeters.closest(".strip-model[data-strip=\"multiband\"]");
+    const compact = !!(mbStrip && w.bands.length >= 6);
+    els.mbMeters.classList.toggle("mb-six-bands", compact);
     var cols = els.mbMeters.querySelectorAll(".gr-col");
     for (var i = 0; i < cols.length && i < w.bands.length; i++) {
       var band = w.bands[i];
@@ -1932,7 +1936,10 @@
     applyEqCurve(st);
     applyAuthoritativeParams(st);
     const toneSec = document.querySelector('section[data-strip="tone"]');
-    if (toneSec) updateToneSpecialChipLabels(toneSec, st.param_live);
+    if (toneSec) {
+      updateToneSpecialChipLabels(toneSec, st.param_live);
+      layoutToneEqPanel(toneSec);
+    }
     applyAuthoritativeBlocks(st);
     formatBadge(st.format);
     if (!st.port_open || st.link_status === "offline") {
@@ -2897,6 +2904,76 @@
     return t ? (" " + t) : "";
   }
 
+  function toneEqBox(el) {
+    if (!el || !el.getBoundingClientRect) return null;
+    const r = el.getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height };
+  }
+
+  function toneRectsOverlap(a, b) {
+    if (!a || !b) return false;
+    return a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
+  }
+
+  function toneEqCurveYSpread(section) {
+    const poly = section.querySelector(".eq-plot svg.eq-line polyline");
+    if (!poly) return 0;
+    const pts = String(poly.getAttribute("points") || "").trim();
+    if (!pts) return 0;
+    const ys = [];
+    const chunks = pts.split(/\s+/);
+    for (let i = 0; i < chunks.length; i++) {
+      const pair = chunks[i].split(",");
+      if (pair.length < 2) continue;
+      const y = Number(pair[1]);
+      if (isFinite(y)) ys.push(y);
+    }
+    if (!ys.length) return 0;
+    let lo = ys[0];
+    let hi = ys[0];
+    for (let j = 1; j < ys.length; j++) {
+      if (ys[j] < lo) lo = ys[j];
+      if (ys[j] > hi) hi = ys[j];
+    }
+    return hi - lo;
+  }
+
+  function toneEqAcceptanceMetrics(section) {
+    section = section || document.querySelector('section[data-strip="tone"]');
+    if (!section) return null;
+    const plot = toneEqBox(section.querySelector(".eq-plot"));
+    const xaxis = toneEqBox(section.querySelector(".eq-x"));
+    const btns = toneEqBox(section.querySelector(".eq-btns"));
+    const gainVal = toneEqBox(section.querySelector(".eq-gain-row .pval"));
+    const detailRow = toneEqBox(section.querySelector(".eq-detail-body .prow:last-child"));
+    const controls = section.querySelector(".eq-controls");
+    const mb = document.getElementById("mbMeters");
+    const mbBar = toneEqBox(mb && mb.querySelector(".gr-col .seg-bar"));
+    return {
+      plot: plot,
+      xaxis: xaxis,
+      plotOverlapsX: toneRectsOverlap(plot, xaxis),
+      plotOverlapsBtns: toneRectsOverlap(plot, btns),
+      curveYSpread: toneEqCurveYSpread(section),
+      gainVal: gainVal,
+      gainValReadable: !!(gainVal && gainVal.h >= 9 && gainVal.w >= 16),
+      detailClipped: (function () {
+        const row = section.querySelector(".eq-detail-body .prow:last-child");
+        if (!row) return false;
+        const scBox = toneEqBox(section);
+        const rowBox = toneEqBox(row);
+        return !!(scBox && rowBox && rowBox.b > scBox.b + 1);
+      })(),
+      detailRow: detailRow,
+      mbScroll: mb ? { sw: mb.scrollWidth, cw: mb.clientWidth } : null,
+      mbBar: mbBar,
+    };
+  }
+
+  function layoutToneEqPanel(_section) {
+    /* geometry is CSS-driven; metrics via toneEqAcceptanceMetrics */
+  }
+
   function updateToneSpecialChipLabels(section, live) {
     const byId = live && live.by_id ? live.by_id : {};
     const chips = section.querySelectorAll(".eq-special-chip");
@@ -3019,8 +3096,18 @@
     }
   }
 
-  function buildToneEqDetail(section) {
-    let detail = section.querySelector(".eq-detail");
+  function ensureEqControls(host) {
+    let controls = host.querySelector(".eq-controls");
+    if (!controls) {
+      controls = document.createElement("div");
+      controls.className = "eq-controls";
+      host.appendChild(controls);
+    }
+    return controls;
+  }
+
+  function buildToneEqDetail(host) {
+    let detail = host.querySelector(".eq-detail");
     if (!detail) {
       detail = document.createElement("div");
       detail.className = "eq-detail";
@@ -3030,7 +3117,7 @@
       const body = document.createElement("div");
       body.className = "eq-detail-body";
       detail.appendChild(body);
-      section.appendChild(detail);
+      host.appendChild(detail);
     }
     return detail;
   }
@@ -3061,8 +3148,9 @@
     node._toneInModel = inModel;
     node._toneSwapped = swapped;
     ensureEqCurveBlock(node);
-    buildToneSpecialChips(node, col, inModel, swapped);
-    buildToneEqFaders(node, inModel, swapped);
+    const controls = ensureEqControls(node);
+    buildToneSpecialChips(controls, col, inModel, swapped);
+    buildToneEqFaders(controls, inModel, swapped);
     buildToneEqDetail(node);
     const defaultSel = node.dataset.eqSelected || "p3";
     if (!toneEqBandByKey(defaultSel)) node.dataset.eqSelected = "p3";
@@ -4052,23 +4140,23 @@
       const section = document.querySelector('section[data-strip="tone"]');
       if (section) setToneEqSelection(section, key);
     },
+    toneEqAcceptanceMetrics: toneEqAcceptanceMetrics,
     toneEqGeometry: function () {
       const section = document.querySelector('section[data-strip="tone"]');
       if (!section) return null;
-      const plot = section.querySelector(".eq-plot");
+      const accept = toneEqAcceptanceMetrics(section);
       const fixed = section.querySelector(".eq-fixed");
       const gain = section.querySelector(".eq-gain-row input[type=range]");
-      function box(el) {
-        if (!el || !el.getBoundingClientRect) return { w: 0, h: 0 };
-        const r = el.getBoundingClientRect();
-        return { w: r.width, h: r.height };
-      }
+      const plot = section.querySelector(".eq-plot");
+      const pb = toneEqBox(plot);
+      const gb = toneEqBox(gain);
       return {
         eqFixed: !!fixed,
-        plot: box(plot),
-        gainSlider: box(gain),
+        plot: pb ? { w: pb.w, h: pb.h } : { w: 0, h: 0 },
+        gainSlider: gb ? { w: gb.w, h: gb.h } : { w: 0, h: 0 },
         selected: section.dataset.eqSelected || "",
         detailRows: section.querySelectorAll(".eq-detail-body .prow").length,
+        acceptance: accept,
       };
     },
     paramScale: {

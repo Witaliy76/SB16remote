@@ -23,8 +23,11 @@ function main() {
   assert(app.indexOf("eq-fixed") >= 0 && css.indexOf(".eq-fixed") >= 0,
     "eq-fixed wrapper required for tone column");
 
-  assert(/\.eq-curve[\s\S]*min-height:\s*72px/.test(css),
-    "eq-curve needs larger min-height");
+  assert(
+    css.indexOf('.strip.strip-model[data-strip="tone"] .eq-plot') >= 0
+      && /min-height:\s*11[0-9]px/.test(css),
+    "model tone eq-plot needs >=110px min-height",
+  );
   assert(/\.eq-y[\s\S]*grid-template-columns:\s*28px/.test(css)
       || css.indexOf("grid-template-columns: 28px 1fr") >= 0,
     "eq-curve needs wider Y-axis gutter");

@@ -1,8 +1,10 @@
-"""HW-FIX-3 RED evidence: failures at base 4bc36473 before fix (node guards)."""
+"""RED: run HW-FIX-3 acceptance probe @ base 4bc36473 (must FAIL)."""
 
 from __future__ import annotations
 
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -13,40 +15,56 @@ STORE = pathlib.Path(
     r"\bc-48ec48ed-9930-48de-9285-8e3a21aa36ea\files\docs"
 )
 OUT = STORE / "pult-hw-fix-3-test-red.txt"
-
-
-def git_show(path: str) -> str:
-    return subprocess.check_output(
-        ["git", "show", f"{BASE}:{path}"],
-        cwd=ROOT,
-        encoding="utf-8",
-    )
+WT = ROOT.parent / "SB16remote-hwfix3-red-wt"
 
 
 def main() -> int:
-    app = git_show("ui/app.js")
-    lines = [
-        f"HW-FIX-3 RED evidence vs base {BASE}",
-        "",
-        "wrapMeterWidgetBlock DOM object-key bug:",
-    ]
-    if "keep[ch]" in app or "keep[head]" in app:
-        lines.append("  verified: base uses object map keep[head]/keep[ch] — all children skip wrap (meterFixed stays false)")
-    else:
-        lines.append("  not reproduced on base text (unexpected)")
+    lines = [f"HW-FIX-3 RED probe @ base {BASE}", ""]
+    if WT.exists():
+        subprocess.run(["git", "worktree", "remove", "--force", str(WT)], cwd=ROOT, check=False)
+    mk = subprocess.run(
+        ["git", "worktree", "add", "--detach", str(WT), BASE],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if mk.returncode != 0:
+        lines.append("FAIL worktree create")
+        lines.append(mk.stderr or mk.stdout or "")
+        OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return 1
+
+    env = os.environ.copy()
+    env["PULT_REPO_ROOT"] = str(WT)
+    probe = subprocess.run(
+        [sys.executable, str(ROOT / "tests" / "hw_fix3_webview_probe.py")],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=180,
+    )
+    lines.append(f"probe exit_code={probe.returncode}")
+    if probe.stdout:
+        lines.append(probe.stdout.rstrip())
+    if probe.stderr:
+        lines.append(probe.stderr.rstrip())
+
+    subprocess.run(["git", "worktree", "remove", "--force", str(WT)], cwd=ROOT, check=False)
+
+    if probe.returncode == 0:
+        lines.append("")
+        lines.append("RED_FAIL: probe passed on base (acceptance gate broken)")
+        OUT.parent.mkdir(parents=True, exist_ok=True)
+        OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return 1
 
     lines.append("")
-    lines.append("Tone EQ panel at base:")
-    if "fillToneEqPanel" in app or "eq-fixed" in app:
-        lines.append("  unexpected: EQ panel already present at base")
-    else:
-        lines.append(
-            "  verified: buildToneColumn only appends plist — eq-curve/faders decorative, "
-            "all tone params duplicated in parameter list"
-        )
-
-    lines.append("")
-    lines.append("Automated RED at base: checkout would be destructive; evidence from git show @ base.")
+    lines.append("RED_OK: probe failed on base as expected")
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(OUT)
