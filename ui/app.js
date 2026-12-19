@@ -1582,9 +1582,21 @@
 
   function authoritativeIsStale(id, item) {
     const loc = paramLocalById[id];
-    if (!loc || !item || item.generation == null) return false;
+    if (!loc || !item) return false;
+    if (loc.preview != null && (item.generation == null || item.generation === undefined)
+        && (item.status === "live" || item.status === "confirmed")
+        && item.status !== "pending" && item.status !== "rejected") {
+      return true;
+    }
+    if (item.generation == null || item.generation === undefined) return false;
     if (!snapshotFreshForLocal(item, loc)) return true;
     return Number(loc.gen) > Number(item.generation);
+  }
+
+  function awaitingBridgeReply(id, item, loc) {
+    return !!(loc && loc.preview != null && item
+      && (item.generation == null || item.generation === undefined)
+      && (item.status === "live" || item.status === "confirmed"));
   }
 
   function paramContextForIntent(id) {
@@ -1670,6 +1682,7 @@
       ? options.editing
       : ((control && paramGesture === control) || (chipCtl && paramGesture === chipCtl));
     const staleAuth = item && authoritativeIsStale(id, item);
+    const waitBridge = awaitingBridgeReply(id, item, loc);
     let preview = options.preview;
     if (preview == null && editing && control) preview = previewValueFromControl(row, control);
     if (preview == null && staleAuth && loc && loc.preview != null) preview = loc.preview;
@@ -1697,7 +1710,7 @@
       if (selVal != null) control.value = String(Math.round(Number(selVal)));
     }
 
-    const inPreview = !authWins && (editing || (staleAuth && preview != null));
+    const inPreview = !authWins && (editing || waitBridge || (staleAuth && preview != null));
     if (chipCtl) {
       let chipVal = null;
       let metaMode = null;

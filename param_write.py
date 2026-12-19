@@ -207,7 +207,14 @@ class ParamCoalescer:
         if pid in self._order:
             self._order.remove(pid)
         self._order.append(pid)
-        self._generation += 1
+        preset = intent.get("generation")
+        if preset is not None:
+            gen = int(preset)
+            if gen > self._generation:
+                self._generation = gen
+        else:
+            self._generation += 1
+            gen = self._generation
         known = intent.get("known")
         stored = {
             "param_id": pid,
@@ -218,7 +225,7 @@ class ParamCoalescer:
             "session_id": int(intent.get("session_id") or 0),
             "boot_id": int(intent.get("boot_id") or 0),
             "known": None if known is None else float(known),
-            "generation": self._generation,
+            "generation": gen,
         }
         if prev is None or not _same(prev["value"], value):
             self._busy[pid] = 0

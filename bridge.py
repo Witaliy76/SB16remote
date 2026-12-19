@@ -861,6 +861,9 @@ class PultBridge:
             with self._lock:
                 self._reject_param_write_unlocked(pid, "offline")
             return {"ok": False, "reason": "offline"}
+        with self._lock:
+            self._param_write_gen[pid] = int(self._param_write_gen.get(pid, 0)) + 1
+            wgen = int(self._param_write_gen[pid])
         transport.queue_set_param({
             "param_id": pid,
             "index": index,
@@ -870,10 +873,9 @@ class PultBridge:
             "session_id": session_id,
             "boot_id": boot_id,
             "known": None if known is None else float(known),
+            "generation": wgen,
         })
         with self._lock:
-            self._param_write_gen[pid] = int(self._param_write_gen.get(pid, 0)) + 1
-            wgen = self._param_write_gen[pid]
             self._param_write[pid] = {
                 "status": "pending",
                 "pending": float(number),

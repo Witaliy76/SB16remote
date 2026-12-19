@@ -21,11 +21,14 @@ from bridge import PultBridge  # noqa: E402
 from pult_test_support import temp_settings_path  # noqa: E402
 from test_handshake_ordering import Bench  # noqa: E402
 
-_STORE_DOCS = pathlib.Path(
-    r"C:\Users\plaks\AppData\Local\Cursor\AgentStores\cursor_agent_stores"
-    r"\bc-48ec48ed-9930-48de-9285-8e3a21aa36ea\files\docs"
-)
+import os
+
 SET_PARAM = proto_v1.MSG_SET_PARAM
+
+
+def _optional_evidence_dir() -> pathlib.Path | None:
+    raw = os.environ.get("PULT_TEST_EVIDENCE_DIR", "").strip()
+    return pathlib.Path(raw) if raw else None
 
 
 def _run_node(script_name: str) -> None:
@@ -64,9 +67,12 @@ class TestParamFix2Dom(unittest.TestCase):
             (proc.stdout or "") + (proc.stderr or ""),
             encoding="utf-8",
         )
-        store_ev = _STORE_DOCS / "pult-param-fix2-red-evidence.txt"
-        store_ev.parent.mkdir(parents=True, exist_ok=True)
-        store_ev.write_text(evidence.read_text(encoding="utf-8"), encoding="utf-8")
+        ev_dir = _optional_evidence_dir()
+        if ev_dir:
+            ev_dir.mkdir(parents=True, exist_ok=True)
+            (ev_dir / "pult-param-fix2-red-evidence.txt").write_text(
+                evidence.read_text(encoding="utf-8"), encoding="utf-8",
+            )
         out = (proc.stdout or "") + (proc.stderr or "")
         self.assertEqual(proc.returncode, 0, out)
         self.assertIn("OK red probe", proc.stdout)
@@ -95,9 +101,10 @@ class TestParamFix2Dom(unittest.TestCase):
             check=False,
         )
         out = (proc.stdout or "") + (proc.stderr or "")
-        green_path = _STORE_DOCS / "pult-param-fix2-green-evidence.txt"
-        green_path.parent.mkdir(parents=True, exist_ok=True)
-        green_path.write_text(out, encoding="utf-8")
+        ev_dir = _optional_evidence_dir()
+        if ev_dir:
+            ev_dir.mkdir(parents=True, exist_ok=True)
+            (ev_dir / "pult-param-fix2-green-evidence.txt").write_text(out, encoding="utf-8")
         self.assertEqual(proc.returncode, 0, out)
         self.assertIn("OK pult param fix2 dom", proc.stdout)
 
