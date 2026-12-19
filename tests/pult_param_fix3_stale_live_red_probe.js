@@ -17,7 +17,7 @@ const src = execSync(
 fs.writeFileSync(tmpApp, src, "utf8");
 bootApp(tmpApp);
 
-runParamFix3StaleLiveScenarios({ softFail: true }).then(function (results) {
+runParamFix3StaleLiveScenarios({ softFail: true, appPath: tmpApp }).then(function (results) {
   console.log("FIX3 stale-live RED on " + baseSha + ":");
   results.forEach(function (r) {
     if (r.outcome === "pass") {
@@ -26,9 +26,20 @@ runParamFix3StaleLiveScenarios({ softFail: true }).then(function (results) {
       console.log("  " + r.id + ": FAIL — " + r.detail);
     }
   });
+  const mustFail = ["stale_bool_before_bridge_reply", "stale_range_after_gesture_end", "stale_enum_after_change"];
   const failed = results.filter(function (r) { return r.outcome === "fail"; });
-  if (!failed.length) {
-    console.error("FAIL expected RED failure on base");
+  const unexpected = results.filter(function (r) {
+    return mustFail.indexOf(r.id) >= 0 && r.outcome === "pass";
+  });
+  if (unexpected.length) {
+    console.error("FAIL scenarios passed on base: " + unexpected.map(function (r) { return r.id; }).join(", "));
+    process.exit(1);
+  }
+  const missing = mustFail.filter(function (id) {
+    return !failed.some(function (r) { return r.id === id; });
+  });
+  if (missing.length) {
+    console.error("FAIL expected RED for: " + missing.join(", "));
     process.exit(1);
   }
   console.log("OK fix3 stale-live red probe");

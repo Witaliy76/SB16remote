@@ -1,8 +1,17 @@
 "use strict";
 
-/** FIX3: stale live snapshot (generation=null) while set_param in flight. */
+const { bootApp } = require("./pult_d164_meter_display_dom.js");
 
-const SCENARIO_IDS = ["stale_live_before_bridge_reply"];
+const SCENARIO_IDS = [
+  "stale_bool_before_bridge_reply",
+  "stale_range_after_gesture_end",
+  "stale_enum_after_change",
+  "stale_then_confirm_clears",
+  "stale_then_reject",
+  "stale_second_sequential",
+  "stale_disconnect_reconnect",
+  "stale_authoritative_confirm_wins",
+];
 
 async function runParamFix3StaleLiveScenarios(opts) {
   opts = opts || {};
@@ -23,6 +32,7 @@ async function runParamFix3StaleLiveScenarios(opts) {
 
   async function runScenario(id, fn) {
     try {
+      bootApp(opts.appPath);
       await fn();
       record(id, "pass", "");
     } catch (e) {
@@ -34,7 +44,9 @@ async function runParamFix3StaleLiveScenarios(opts) {
     }
   }
 
-  const ui = window.__pultUi;
+  function ui() {
+    return window.__pultUi;
+  }
 
   function paramState(byId, extra) {
     extra = extra || {};
@@ -49,12 +61,12 @@ async function runParamFix3StaleLiveScenarios(opts) {
     });
     return Object.assign({
       model: {
-        epoch: epoch, param_count: 1, slot_count: 1, layout_fp: 1, proto: 1,
+        epoch: epoch, param_count: 4, slot_count: 4, layout_fp: 1, proto: 1,
       },
       param_live: { epoch: epoch, layout_fp: 1, by_id: withCtx },
       link: { session_id: sessionId, can_write: true, role: 3 },
-      port_open: true,
-      link_status: "online",
+      port_open: extra.port_open !== false,
+      link_status: extra.link_status || "online",
     }, extra);
   }
 
@@ -84,59 +96,268 @@ async function runParamFix3StaleLiveScenarios(opts) {
     };
   }
 
+  function enumColumn() {
+    return {
+      slot: 2, slot_name: "mode", title: "mode", known: true,
+      params: [{
+        id: "tone.mode", name: "Mode", has_label: true, advanced: false,
+        value: 0, text: "A", type: 3, scale: 0, min: 0, max: 2, step: 1,
+        enum: ["A", "B", "C"], read_only: false,
+      }],
+      expected: [], advanced_count: 0, read_only: false,
+      block: { can_disable: true, enabled: true },
+    };
+  }
+
+  const setCalls = [];
+  let setParamImpl = function (_id, v) {
+    setCalls.push(v);
+    return new Promise(function () {});
+  };
+
   window.pywebview = {
     api: {
-      set_param: function () { return new Promise(function () {}); },
+      set_param: function (id, v) { return setParamImpl(id, v); },
       get_state: function () { return Promise.resolve({}); },
     },
   };
 
-  await runScenario("stale_live_before_bridge_reply", async function () {
-    ui.renderModel({
-      epoch: 1, proto: 1, layout_fp: 1, param_count: 2, slot_count: 2,
-      read_only: false, columns: [boolColumn(), floatColumn()],
+  await runScenario("stale_bool_before_bridge_reply", async function () {
+    setParamImpl = function () { return new Promise(function () {}); };
+    ui().renderModel({
+      epoch: 1, proto: 1, layout_fp: 1, param_count: 3, slot_count: 3,
+      read_only: false, columns: [boolColumn(), floatColumn(), enumColumn()],
     });
-    ui.applyState(paramState({
+    ui().applyState(paramState({
       "tone.hpf_on": {
         value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
       },
-      "tone.ls_gain": {
-        value: 0, text: "0.00", status: "live", generation: 1, error_text: "",
-      },
     }));
-    const boolRow = document.querySelector("#strips .prow[data-id='tone.hpf_on']");
-    const chip = boolRow.querySelector(".pchip:not(.enum)");
+    const chip = document.querySelector("#strips .prow[data-id='tone.hpf_on'] .pchip:not(.enum)");
     chip.click();
     await sleep(5);
-    assert(chip.classList.contains("on") || chip.textContent === "вкл", "user ON preview");
-
-    ui.applyState(paramState({
-      "tone.hpf_on": {
-        value: 0, text: "выкл", status: "live", error_text: "",
-      },
-      "tone.ls_gain": {
-        value: 0, text: "0.00", status: "live", generation: 1, error_text: "",
-      },
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
     }));
     assert(chip.classList.contains("on") && chip.textContent === "вкл",
       "stale live generation=null must not return BOOL to OFF before bridge reply");
+  });
 
-    const rangeRow = document.querySelector("#strips .prow[data-id='tone.ls_gain']");
-    const inp = rangeRow.querySelector("input[type=range]");
+  await runScenario("stale_range_after_gesture_end", async function () {
+    setParamImpl = function () { return new Promise(function () {}); };
+    ui().renderModel({
+      epoch: 1, proto: 1, layout_fp: 1, param_count: 2, slot_count: 2,
+      read_only: false, columns: [boolColumn(), floatColumn()],
+    });
+    ui().applyState(paramState({
+      "tone.ls_gain": {
+        value: 0, text: "0.00", status: "live", generation: 1, error_text: "",
+      },
+    }));
+    const row = document.querySelector("#strips .prow[data-id='tone.ls_gain']");
+    const inp = row.querySelector("input[type=range]");
     inp.dispatchEvent({ type: "pointerdown" });
     inp.value = String(6);
     inp.dispatchEvent({ type: "input" });
     await sleep(5);
-    ui.applyState(paramState({
+    inp.dispatchEvent({ type: "pointerup" });
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.ls_gain": { value: 0, text: "0.00", status: "live", error_text: "" },
+    }));
+    assert(row.querySelector(".pval").textContent.indexOf("6") >= 0,
+      "after gesture end, stale live generation=null must not clear RANGE preview");
+  });
+
+  await runScenario("stale_enum_after_change", async function () {
+    setParamImpl = function () { return new Promise(function () {}); };
+    ui().renderModel({
+      epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
+      read_only: false, columns: [enumColumn()],
+    });
+    ui().applyState(paramState({
+      "tone.mode": {
+        value: 0, text: "A", status: "live", generation: 1, error_text: "",
+      },
+    }));
+    const row = document.querySelector("#strips .prow[data-id='tone.mode']");
+    const sel = row.querySelector("select");
+    sel.value = "1";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.mode": { value: 0, text: "A", status: "live", error_text: "" },
+    }));
+    assert(sel.value === "1",
+      "stale live generation=null must not revert ENUM user choice before bridge reply");
+  });
+
+  await runScenario("stale_then_confirm_clears", async function () {
+    let resolveSet;
+    setParamImpl = function () {
+      return new Promise(function (r) { resolveSet = r; });
+    };
+    ui().renderModel({
+      epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
+      read_only: false, columns: [boolColumn()],
+    });
+    ui().applyState(paramState({
+      "tone.hpf_on": {
+        value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
+      },
+    }));
+    const row = document.querySelector("#strips .prow[data-id='tone.hpf_on']");
+    const chip = row.querySelector(".pchip:not(.enum)");
+    chip.click();
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
+    }));
+    assert(chip.classList.contains("on"), "preview held through stale snapshot");
+    resolveSet({ ok: true, generation: 2 });
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.hpf_on": {
+        value: 1, text: "вкл", status: "confirmed", generation: 2, error_text: "",
+      },
+    }));
+    assert(chip.textContent === "вкл" && !row.classList.contains("param-preview"),
+      "confirm must clear preview without focus shift");
+  });
+
+  await runScenario("stale_then_reject", async function () {
+    let resolveSet;
+    setParamImpl = function () {
+      return new Promise(function (r) { resolveSet = r; });
+    };
+    ui().renderModel({
+      epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
+      read_only: false, columns: [floatColumn()],
+    });
+    ui().applyState(paramState({
+      "tone.ls_gain": {
+        value: 0, text: "0.00", status: "live", generation: 1, error_text: "",
+      },
+    }));
+    const row = document.querySelector("#strips .prow[data-id='tone.ls_gain']");
+    const inp = row.querySelector("input[type=range]");
+    inp.dispatchEvent({ type: "pointerdown" });
+    inp.value = String(6);
+    inp.dispatchEvent({ type: "input" });
+    inp.dispatchEvent({ type: "pointerup" });
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.ls_gain": { value: 0, text: "0.00", status: "live", error_text: "" },
+    }));
+    resolveSet({ ok: true, generation: 2 });
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.ls_gain": {
+        value: 0, text: "0.00", status: "rejected", generation: 2,
+        error: "offline", error_text: "нет связи", pending: null,
+      },
+    }));
+    assert(row.querySelector(".perr").textContent.indexOf("нет связи") >= 0,
+      "reject after stale path");
+    assert(!row.classList.contains("param-preview"), "reject clears preview");
+  });
+
+  await runScenario("stale_second_sequential", async function () {
+    setParamImpl = function () { return new Promise(function () {}); };
+    ui().renderModel({
+      epoch: 1, proto: 1, layout_fp: 1, param_count: 2, slot_count: 2,
+      read_only: false, columns: [boolColumn(), floatColumn()],
+    });
+    ui().applyState(paramState({
       "tone.hpf_on": {
         value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
       },
       "tone.ls_gain": {
-        value: 0, text: "0.00", status: "live", error_text: "",
+        value: 0, text: "0.00", status: "live", generation: 1, error_text: "",
       },
     }));
-    assert(rangeRow.querySelector(".pval").textContent.indexOf("6") >= 0,
-      "stale live must not clear RANGE preview before bridge reply");
+    const chip = document.querySelector("#strips .prow[data-id='tone.hpf_on'] .pchip:not(.enum)");
+    chip.click();
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
+    }));
+    assert(chip.classList.contains("on"), "first op preview held");
+    const row2 = document.querySelector("#strips .prow[data-id='tone.ls_gain']");
+    const inp = row2.querySelector("input[type=range]");
+    inp.dispatchEvent({ type: "pointerdown" });
+    inp.value = String(4);
+    inp.dispatchEvent({ type: "input" });
+    inp.dispatchEvent({ type: "pointerup" });
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
+      "tone.ls_gain": { value: 0, text: "0.00", status: "live", error_text: "" },
+    }));
+    assert(chip.classList.contains("on"), "first BOOL preview survives second action stale snap");
+    assert(row2.querySelector(".pval").textContent.indexOf("4") >= 0,
+      "second RANGE preview survives stale snap");
+  });
+
+  await runScenario("stale_disconnect_reconnect", async function () {
+    let resolveSet;
+    setParamImpl = function () {
+      return new Promise(function (r) { resolveSet = r; });
+    };
+    ui().renderModel({
+      epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
+      read_only: false, columns: [boolColumn()],
+    });
+    ui().applyState(paramState({
+      "tone.hpf_on": {
+        value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
+      },
+    }));
+    const chip = document.querySelector("#strips .prow[data-id='tone.hpf_on'] .pchip:not(.enum)");
+    chip.click();
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
+    }, { port_open: false, link_status: "offline" }));
+    assert(chip.classList.contains("on"), "preview through disconnect stale live");
+    resolveSet({ ok: true, generation: 2 });
+    await sleep(5);
+    ui().applyState(paramState({
+      port_open: true, link_status: "online",
+      "tone.hpf_on": {
+        value: 1, text: "вкл", status: "confirmed", generation: 2, error_text: "",
+      },
+    }));
+    assert(chip.textContent === "вкл", "reconnect confirm wins");
+  });
+
+  await runScenario("stale_authoritative_confirm_wins", async function () {
+    setParamImpl = function () { return new Promise(function () {}); };
+    ui().renderModel({
+      epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
+      read_only: false, columns: [boolColumn()],
+    });
+    ui().applyState(paramState({
+      "tone.hpf_on": {
+        value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
+      },
+    }));
+    const row = document.querySelector("#strips .prow[data-id='tone.hpf_on']");
+    const chip = row.querySelector(".pchip:not(.enum)");
+    chip.click();
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
+    }));
+    assert(chip.classList.contains("on"), "user chose ON");
+    ui().applyState(paramState({
+      "tone.hpf_on": {
+        value: 0, text: "выкл", status: "confirmed", generation: 5, error_text: "",
+      },
+    }));
+    assert(!chip.classList.contains("on") && chip.textContent === "выкл",
+      "authoritative confirmed snapshot must win over stuck preview");
+    assert(!row.classList.contains("param-preview"), "authoritative clears preview");
   });
 
   return results;
