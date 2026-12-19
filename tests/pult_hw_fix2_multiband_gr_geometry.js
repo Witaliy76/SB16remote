@@ -1,30 +1,45 @@
 "use strict";
 
 /**
- * HW-FIX-2: multiband GR — CSS meter floor + fill (--fill) tracks telemetry.
- * DOM harness cannot parse innerHTML; structure checks run in WebView test.
+ * HW-FIX-2: multiband GR layout guard (meter-fixed + bar track) + setBarDb math.
+ * Visible bar heights are asserted in test_pult_hw_fix2_multiband_gr.py (WebView2).
  */
 
 const fs = require("fs");
 const path = require("path");
 
 const STYLES = path.join(__dirname, "..", "ui", "styles.css");
+const APP = path.join(__dirname, "..", "ui", "app.js");
 const MB_GR_MAX_DB = 24;
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
-function assertMbModelMinHeightRule() {
+function assertMeterFixedLayoutRules() {
   const css = fs.readFileSync(STYLES, "utf8");
   assert(
-    css.indexOf(".strip.strip-model .mb-meters") >= 0
-      && css.indexOf("min-height: 52px") >= 0,
-    "styles.css missing strip-model multiband meter floor",
+    css.indexOf(".strip.strip-model .meter-fixed") >= 0
+      && css.indexOf("flex: 0 0 auto") >= 0,
+    "styles.css missing non-shrinking .meter-fixed block",
   );
   assert(
-    css.indexOf(".m-scale.abs") >= 0 && /\.m-scale\.abs[\s\S]*flex:\s*1\s+1\s+0/.test(css),
-    "m-scale.abs must flex-grow with the GR bar column",
+    /\.meter-fixed[\s\S]*\.gr-body[\s\S]*min-height:\s*48px/.test(css)
+      && /\.gr-body \.seg-bar[\s\S]*min-height:\s*40px/.test(css),
+    "styles.css missing gr-body / seg-bar track minimum",
+  );
+  const scaleBlock = /\.m-scale\.abs\s*\{[^}]*\}/.exec(css);
+  assert(scaleBlock && !/flex:\s*1\s+1\s+0/.test(scaleBlock[0]), "m-scale.abs must not flex-grow in gr-body row");
+  assert(
+    /\.gr-body \.seg-bar[\s\S]*flex:\s*0\s+0\s+auto/.test(css),
+    "gr-body seg-bar must keep fixed width beside scale labels",
+  );
+  const app = fs.readFileSync(APP, "utf8");
+  assert(
+    app.indexOf("function wrapMeterWidgetBlock") >= 0
+      && app.indexOf('wrap.className = "meter-fixed"') >= 0
+      && /wrapMeterWidgetBlock\(node\)/.test(app),
+    "app.js must wrap meter widgets before plist in buildMeterStripColumn",
   );
 }
 
@@ -54,7 +69,7 @@ function fakeBar() {
 }
 
 function main() {
-  assertMbModelMinHeightRule();
+  assertMeterFixedLayoutRules();
 
   const bar = fakeBar();
   setBarDb(bar, null, 0, MB_GR_MAX_DB);

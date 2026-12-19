@@ -2043,7 +2043,7 @@
     const extra = node.querySelectorAll(".plist, .adv-toggle, .gen-note, .ro-badge, .block-toggle");
     for (let i = 0; i < extra.length; i++) extra[i].remove();
     // Unwrap .out-fixed so the step-4a flex layout applies again.
-    const fixed = node.querySelectorAll(":scope > .out-fixed");
+    const fixed = node.querySelectorAll(":scope > .out-fixed, :scope > .meter-fixed");
     for (let i = 0; i < fixed.length; i++) {
       const box = fixed[i];
       while (box.firstChild) node.insertBefore(box.firstChild, box);
@@ -2766,6 +2766,32 @@
    * parameter list is appended underneath. `els.agcMeters` and friends therefore
    * keep pointing at live nodes after every renderModel().
    */
+  /**
+   * Meter widgets (multiband / AGC2 / limiter) sit above the model parameter list.
+   * Without a non-shrinking wrapper the list's flex:1 steals the column height and
+   * GR bar tracks collapse to a few pixels — same failure mode as Output without
+   * `.out-fixed` (see buildOutputColumn).
+   */
+  function wrapMeterWidgetBlock(node) {
+    if (!node || node.querySelector(".meter-fixed")) return;
+    var wrap = document.createElement("div");
+    wrap.className = "meter-fixed";
+    var keep = {};
+    var head = node.querySelector(".strip-h");
+    var sep = node.querySelector(".strip-sep");
+    if (head) keep[head] = true;
+    if (sep) keep[sep] = true;
+    var kids = [];
+    for (var i = 0; i < node.children.length; i++) {
+      var ch = node.children[i];
+      if (!keep[ch]) kids.push(ch);
+    }
+    for (var j = 0; j < kids.length; j++) wrap.appendChild(kids[j]);
+    if (!wrap.childElementCount) return;
+    var anchor = sep ? sep.nextSibling : (head ? head.nextSibling : node.firstChild);
+    node.insertBefore(wrap, anchor);
+  }
+
   function buildMeterStripColumn(col, node) {
     node.classList.add("strip-model");
     node.classList.toggle("strip-generic", !col.known);
@@ -2775,6 +2801,7 @@
     stripModelAdditions(node);
     takeNeutralChrome(node);
     decorateModelStripHead(node, col);
+    wrapMeterWidgetBlock(node);
     node.appendChild(buildParamList(col));
     const adv = buildAdvancedToggle(col, node);
     if (adv) node.appendChild(adv);

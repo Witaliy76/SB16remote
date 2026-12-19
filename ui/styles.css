@@ -285,7 +285,8 @@ select, .btn, button {
   position: relative; min-width: 22px; font-size: 9px; color: var(--muted);
   /* Match sibling bar content box (1px border). */
   margin: 1px 0; align-self: stretch;
-  flex: 1 1 0; min-height: 0;
+  /* .gr-body is a row flex: grow on height only (stretch), never squeeze seg-bar width. */
+  flex: 0 0 auto; min-height: 0;
 }
 .m-scale.abs span {
   position: absolute; right: 2px; transform: translateY(-50%); line-height: 1;
@@ -427,23 +428,48 @@ select, .btn, button {
 }
 .gr-col {
   display: flex; flex-direction: column; align-items: center;
-  flex: 1; min-height: 0; min-width: 0;
+  flex: 1; min-height: 0; min-width: 36px;
 }
 .gr-body {
   display: flex; gap: 2px; align-items: stretch; flex: 1; min-height: 0;
-  justify-content: center; width: 100%;
+  justify-content: center; width: 100%; min-width: 0;
 }
-.gr-body .seg-bar { width: 20px; }
+.gr-body .seg-bar {
+  width: 20px; flex: 0 0 auto; min-width: 14px;
+}
+.gr-body .m-scale.abs { flex: 0 0 auto; }
 
-/* Model columns: keep widget meter tracks tall enough for scale labels + fill. */
-.strip.strip-model .mb-meters,
-.strip.strip-model .agc-meters {
-  flex: 1 1 auto;
-  min-height: 52px;
+/* Model meter strips: plist scroll must not starve widget meters (see .out-fixed). */
+.strip.strip-model .meter-fixed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 0 0 auto;
+  min-height: 0;
 }
-.strip.strip-model .lim-meter {
+.strip.strip-model .meter-fixed .mb-meters,
+.strip.strip-model .meter-fixed .agc-meters {
   flex: 1 1 auto;
-  min-height: 52px;
+  min-height: 72px;
+}
+.strip.strip-model .meter-fixed .lim-meter {
+  flex: 1 1 auto;
+  min-height: 56px;
+}
+.strip.strip-model .meter-fixed .gr-body {
+  min-height: 48px;
+  flex: 1 1 auto;
+}
+.strip.strip-model .meter-fixed .gr-body .seg-bar {
+  min-height: 40px;
+  align-self: stretch;
+}
+.strip.strip-model[data-strip="multiband"] .plist,
+.strip.strip-model[data-strip="agc2"] .plist,
+.strip.strip-model[data-strip="limiter"] .plist {
+  flex: 1 1 auto;
+  min-height: 34px;
+  max-height: min(132px, 42vh);
 }
 
 /* ---------- Limiter ---------- */
@@ -1040,4 +1066,3 @@ select, .btn, button {
 .agc-col .m-read.live { color: var(--fg, #d7dde7); }
 .lim-readout.live { color: var(--fg, #d7dde7); }
 .clip-box.live { color: var(--fg, #d7dde7); border-color: #3a4353; }
-

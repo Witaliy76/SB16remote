@@ -45,20 +45,25 @@ MB_GEOMETRY_JS = r"""
       agc2:{gain_low_db:1,gain_high_db:0,gain_s_low_db:0,gain_s_high_db:0},
       limiter:{gr_db:-2,clips_total:0}};
   }
-  var strips=document.getElementById('strips');
-  if(strips) strips.classList.add('from-model-columns');
-  var mbSec=document.querySelector('section[data-strip="multiband"],section[data-strip="mb"]');
-  if(mbSec) mbSec.classList.add('strip-model');
   window.__pultUi.applyMeters({out_peak_db:[-6,-8],widgets:widgets(3,[-12,-6,-3,0,0,0])});
+  var mbSec=document.querySelector('section[data-strip="multiband"],section[data-strip="mb"]');
   var root=document.getElementById('mbMeters');
   var col=root&&root.querySelector('.gr-col');
   var scale=col&&col.querySelector('.m-scale');
   var bar=col&&col.querySelector('.seg-bar');
+  var agcRoot=document.getElementById('agcMeters');
+  var agcBar=agcRoot&&agcRoot.querySelector('.bidir-bar');
+  var meterFixed=document.getElementById('mbMeters');
+  meterFixed=meterFixed&&meterFixed.closest('.meter-fixed');
   return {
+    meterFixed:!!meterFixed,
     mb: box(root),
     scale: box(scale),
     body: box(col&&col.querySelector('.gr-body')),
+    bar: box(bar),
+    plist: box(mbSec&&mbSec.querySelector('.plist')),
     fill: fillPct(bar),
+    agcBar: box(agcBar),
     agc: document.querySelector('#strips .agc-meters .m-read').textContent,
     lim: document.querySelector('#strips .lim-readout').textContent,
   };
@@ -139,8 +144,12 @@ class TestHwFix2MultibandGrWebview(unittest.TestCase):
         bridge.close()
         geo = result.get("geo") or {}
         self.assertGreaterEqual(geo.get("mb", {}).get("h", 0), 48, geo)
+        self.assertGreaterEqual(geo.get("bar", {}).get("w", 0), 12, geo)
+        self.assertGreaterEqual(geo.get("bar", {}).get("h", 0), 32, geo)
         self.assertGreaterEqual(geo.get("scale", {}).get("h", 0), 36, geo)
+        self.assertGreaterEqual(geo.get("body", {}).get("h", 0), 40, geo)
         self.assertGreaterEqual(geo.get("fill", 0), 45, geo)
+        self.assertGreaterEqual(geo.get("agcBar", {}).get("h", 0), 28, geo)
         self.assertIn("1.0", str(geo.get("agc", "")), geo)
         self.assertIn("-2.0", str(geo.get("lim", "")), geo)
 
