@@ -2215,6 +2215,9 @@
       return res;
     }
     if (res && res.generation != null) {
+      if (cur && cur.gen != null && Number(res.generation) < Number(cur.gen)) {
+        return res;
+      }
       intent.gen = Number(res.generation);
       paramLocalById[id] = intent;
     }

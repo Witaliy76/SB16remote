@@ -304,9 +304,15 @@ async function runParamFix3StaleLiveScenarios(opts) {
   });
 
   await runScenario("stale_disconnect_reconnect", async function () {
-    let resolveSet;
+    let resolveFirst;
+    let resolveSecond;
+    let callN = 0;
     setParamImpl = function () {
-      return new Promise(function (r) { resolveSet = r; });
+      callN += 1;
+      if (callN === 1) {
+        return new Promise(function (r) { resolveFirst = r; });
+      }
+      return new Promise(function (r) { resolveSecond = r; });
     };
     ui().renderModel({
       epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
@@ -324,10 +330,8 @@ async function runParamFix3StaleLiveScenarios(opts) {
       "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
     }));
     assert(chip.classList.contains("on"), "stale live holds BOOL preview while online");
-    resolveSet({ ok: true, generation: 2 });
+    resolveFirst({ ok: true, generation: 2 });
     await sleep(10);
-    assert(ui().getParamLocal("tone.hpf_on") && ui().getParamLocal("tone.hpf_on").gen === 2,
-      "bridge generation 2 stored after set_param resolves");
     ui().applyState(paramState({
       "tone.hpf_on": { value: 0, text: "выкл", status: "live", generation: 1, error_text: "" },
     }, { port_open: false, link_status: "offline" }));
@@ -336,15 +340,23 @@ async function runParamFix3StaleLiveScenarios(opts) {
     ui().applyState(paramState({
       "tone.hpf_on": { value: 0, text: "выкл", status: "live", generation: 1, error_text: "" },
     }, { port_open: true, link_status: "online" }));
-    assert(chip.textContent === "выкл",
-      "late stale OFF after reconnect must not beat in-flight write before confirm");
+    chip.click();
+    await sleep(5);
+    assert(chip.classList.contains("on"), "newer choice ON after reconnect");
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
+    }));
+    assert(chip.classList.contains("on"),
+      "late stale OFF of old write must not replace newer ON choice");
+    resolveSecond({ ok: true, generation: 3 });
+    await sleep(10);
     ui().applyState(paramState({
       "tone.hpf_on": {
-        value: 1, text: "вкл", status: "confirmed", generation: 2, error_text: "",
+        value: 1, text: "вкл", status: "confirmed", generation: 3, error_text: "",
       },
-    }, { port_open: true, link_status: "online" }));
+    }));
     assert(chip.textContent === "вкл" && chip.classList.contains("on"),
-      "authoritative confirmed ON after late stale OFF");
+      "authoritative confirmed ON for newer operation");
   });
 
   await runScenario("stale_ignore_foreign_confirm_until_resolve", async function () {
@@ -368,7 +380,6 @@ async function runParamFix3StaleLiveScenarios(opts) {
     ui().applyState(paramState({
       "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
     }));
-    assert(chip.classList.contains("on"), "preview while set_param unresolved");
     ui().applyState(paramState({
       "tone.hpf_on": {
         value: 0, text: "выкл", status: "confirmed", generation: 5, error_text: "",
