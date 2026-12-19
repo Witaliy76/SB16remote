@@ -693,7 +693,8 @@
     // Six .gr-col nodes always exist in the model column; compact layout avoids
     // horizontal clip/scroll at Eco/Normal/HQ (active count only dims readouts).
     const mbStrip = els.mbMeters.closest(".strip-model[data-strip=\"multiband\"]");
-    const compact = !!(mbStrip && w.bands.length >= 6);
+    const activeN = Number(w.active_bands);
+    const compact = !!(mbStrip && activeN >= 6);
     els.mbMeters.classList.toggle("mb-six-bands", compact);
     var cols = els.mbMeters.querySelectorAll(".gr-col");
     for (var i = 0; i < cols.length && i < w.bands.length; i++) {
@@ -2621,7 +2622,7 @@
 
   function applyAdvancedVisibility(slotName, section) {
     const show = !!advShown[slotName];
-    const rows = section.querySelectorAll(".prow");
+    const rows = section.querySelectorAll(".plist .prow");
     for (let i = 0; i < rows.length; i++) {
       if (rows[i].dataset.advanced === "1") rows[i].classList.toggle("hidden", !show);
     }
@@ -2959,10 +2960,15 @@
       gainValReadable: !!(gainVal && gainVal.h >= 9 && gainVal.w >= 16),
       detailClipped: (function () {
         const row = section.querySelector(".eq-detail-body .prow:last-child");
-        if (!row) return false;
-        const scBox = toneEqBox(section);
-        const rowBox = toneEqBox(row);
-        return !!(scBox && rowBox && rowBox.b > scBox.b + 1);
+        const host = section.querySelector(".eq-fixed");
+        if (!row || !host) return false;
+        const prev = host.scrollTop;
+        host.scrollTop = host.scrollHeight;
+        const h = host.getBoundingClientRect();
+        const r = row.getBoundingClientRect();
+        const clipped = r.bottom > h.bottom + 2 || r.top < h.top - 2;
+        host.scrollTop = prev;
+        return clipped;
       })(),
       detailRow: detailRow,
       mbScroll: mb ? { sw: mb.scrollWidth, cw: mb.clientWidth } : null,
@@ -2970,8 +2976,15 @@
     };
   }
 
-  function layoutToneEqPanel(_section) {
-    /* geometry is CSS-driven; metrics via toneEqAcceptanceMetrics */
+  function layoutToneEqPanel(section) {
+    if (!section) return;
+    const fixed = section.querySelector(".eq-fixed");
+    const detail = section.querySelector(".eq-detail");
+    if (fixed && detail && detail.parentElement !== fixed) {
+      fixed.appendChild(detail);
+    } else if (fixed && detail) {
+      fixed.appendChild(detail);
+    }
   }
 
   function updateToneSpecialChipLabels(section, live) {
@@ -3080,16 +3093,16 @@
       sel.title = "Выбрать " + band.label + " для частоты и Q";
       sel.addEventListener("click", function () { setToneEqSelection(node, band.key); });
       colEl.appendChild(sel);
-      const enHost = document.createElement("div");
-      enHost.className = "eq-f-en";
-      colEl.appendChild(enHost);
       const gainHost = document.createElement("div");
       gainHost.className = "eq-f-gain";
       colEl.appendChild(gainHost);
-      if (inModel[band.on]) mountToneParamRow(enHost, inModel[band.on], swapped, "eq-on-row");
+      const enHost = document.createElement("div");
+      enHost.className = "eq-f-en";
+      colEl.appendChild(enHost);
       if (inModel[band.gain]) {
         mountToneParamRow(gainHost, inModel[band.gain], swapped, "eq-gain-row");
       }
+      if (inModel[band.on]) mountToneParamRow(enHost, inModel[band.on], swapped, "eq-on-row");
       if (inModel[band.freq]) swapped[band.freq] = true;
       if (inModel[band.q]) swapped[band.q] = true;
       faders.appendChild(colEl);
@@ -3149,8 +3162,8 @@
     node._toneSwapped = swapped;
     ensureEqCurveBlock(node);
     const controls = ensureEqControls(node);
-    buildToneSpecialChips(controls, col, inModel, swapped);
     buildToneEqFaders(controls, inModel, swapped);
+    buildToneSpecialChips(controls, col, inModel, swapped);
     buildToneEqDetail(node);
     const defaultSel = node.dataset.eqSelected || "p3";
     if (!toneEqBandByKey(defaultSel)) node.dataset.eqSelected = "p3";
@@ -3172,6 +3185,7 @@
     col.swapped = {};
     fillToneEqPanel(node, col, inModel, col.swapped);
     wrapEqFixed(node);
+    layoutToneEqPanel(node);
     node.appendChild(buildParamList(col, col.swapped));
     const advCol = Object.assign({}, col, {
       advanced_count: advancedParamsRemaining(col, col.swapped),

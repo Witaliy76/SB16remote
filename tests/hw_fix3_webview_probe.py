@@ -14,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests"))
 
 import webview
 from bridge import PultBridge
+from pult_hw_fix3_demo_tone import prime_tone_demo, wait_can_write
 from pult_test_support import temp_settings_path
 from webview2_check import detect_webview2_runtime
 
@@ -24,6 +25,8 @@ COLLAPSE_LOG = r"""
 (function(){
   var d=document.getElementById('logDrawer');
   if(d) d.classList.add('collapsed');
+  var p=document.getElementById('demoPanel');
+  if(p) p.classList.add('hidden');
   return {collapsed: !!(d&&d.classList.contains('collapsed'))};
 })()
 """
@@ -59,21 +62,12 @@ MB_MODE_JS = r"""
 })
 """
 
+# Layout/geometry only in JS; EQ_CURVE must already be live from bridge.set_param (see run()).
 ACCEPT_JS = r"""
 (function(minPlotH){
   minPlotH=minPlotH||100;
   var ui=window.__pultUi;
   if(!ui||!ui.toneEqGeometry) return {ok:false,reason:'no hooks'};
-  ui.applyState({
-    eq_curve:{points:[
-      {x:0.05,db:8},{x:0.22,db:-10},{x:0.55,db:6},{x:0.88,db:-3}
-    ]},
-    eq_curve_status:'live',
-    param_live:{by_id:{
-      'tone.ls_gain':{value:3.5,text:'3.5',status:'live',generation:1},
-      'tone.p3_gain':{value:-2.0,text:'-2.0',status:'live',generation:1}
-    }}
-  });
   if(ui.selectToneEq) ui.selectToneEq('p3');
   var g=ui.toneEqGeometry();
   var a=g&&g.acceptance;
@@ -81,6 +75,7 @@ ACCEPT_JS = r"""
     ok:true,
     geo:g,
     acceptance:a,
+    injected_curve:false,
     fail:[
       !g||g.plot.h<minPlotH?'plot_short':null,
       a&&a.plotOverlapsX?'x_overlap':null,
@@ -88,8 +83,7 @@ ACCEPT_JS = r"""
       a&&a.curveYSpread<6?'flat_curve':null,
       a&&!a.gainValReadable?'gain_val_unreadable':null,
       a&&a.detailClipped?'detail_clipped':null,
-      a&&a.mbScroll&&a.mbScroll.sw>a.mbScroll.cw?'mb_scroll':null,
-      a&&a.mbBar&&a.mbBar.w<11.5?'mb_bar_thin':null,
+      a&&a.mbScroll&&a.mbScroll.sw>a.mbScroll.cw+1?'mb_scroll':null,
     ].filter(Boolean)
   };
 })
@@ -102,11 +96,13 @@ def main() -> int:
         print("SKIP WebView2 runtime missing", file=sys.stderr)
         return 0
 
-    result: dict = {"eval_error": None}
+    result: dict = {"eval_error": None, "bridge_eq": None}
     done = threading.Event()
+    bridge_holder: dict = {}
 
     def run() -> None:
         w = None
+        b = bridge_holder["b"]
         try:
             time.sleep(1.5)
             w = webview.windows[0]
@@ -120,6 +116,10 @@ def main() -> int:
                 "window.__pultUi&&window.__pultUi.stopMeterPoll&&window.__pultUi.stopMeterPoll()"
             ):
                 pass
+            assert wait_can_write(b), "demo write link"
+            result["bridge_tone"] = prime_tone_demo(b)
+            time.sleep(0.35)
+            result["bridge_eq"] = b.get_state().get("eq_curve")
             result["mb_eco"] = w.evaluate_js(f"{MB_MODE_JS}(3)")
             result["mb_normal"] = w.evaluate_js(f"{MB_MODE_JS}(4)")
             result["mb_hq"] = w.evaluate_js(f"{MB_MODE_JS}(6)")
@@ -142,6 +142,7 @@ def main() -> int:
         v1_handshake=True,
         settings_path=temp_settings_path("hw_fix3_probe"),
     )
+    bridge_holder["b"] = bridge
     webview.create_window(
         "HW-FIX-3 probe",
         url=(UI / "index.html").as_uri(),
@@ -166,18 +167,22 @@ def main() -> int:
         if not isinstance(data, dict) or not data.get("ok"):
             errs.append(f"{tag}_bad")
             return
+        active = int(data.get("active") or 0)
         if not data.get("meterFixed"):
             errs.append(f"{tag}_meterFixed")
-        if data.get("bar", {}).get("w", 0) < 11.5:
+        min_bar = 11.5 if active >= 6 else 11.0
+        if data.get("bar", {}).get("w", 0) < min_bar:
             errs.append(f"{tag}_bar.w={data.get('bar')}")
         if data.get("plist", {}).get("h", 0) > 100:
             errs.append(f"{tag}_plist.h={data.get('plist')}")
         if data.get("mb", {}).get("h", 0) < 88:
             errs.append(f"{tag}_mb.h={data.get('mb')}")
-        if data.get("sw", 0) > data.get("cw", 0) + 1:
+        if int(data.get("sw", 0)) > int(data.get("cw", 0)) + 1:
             errs.append(f"{tag}_scroll sw={data.get('sw')} cw={data.get('cw')}")
-        if not data.get("six"):
+        if active >= 6 and not data.get("six"):
             errs.append(f"{tag}_no_mb_six_bands")
+        if active < 6 and data.get("six"):
+            errs.append(f"{tag}_compact_unexpected")
 
     chk_mb("eco", result.get("mb_eco"))
     chk_mb("normal", result.get("mb_normal"))

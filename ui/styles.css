@@ -318,10 +318,16 @@ select, .btn, button {
 
 /* ---------- EQ ---------- */
 .eq-btns {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 8px;
   flex: 0 0 auto;
+  order: -1;
+  margin: 0 0 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #243044;
 }
 .eq-curve {
   display: grid;
@@ -386,12 +392,13 @@ select, .btn, button {
 .eq-x span:last-child { transform: translateX(-100%); }
 
 .eq-faders {
-  display: flex; gap: 1px; justify-content: space-between; align-items: stretch;
-  flex: 1.15 1 0; min-height: 88px; padding-top: 2px;
+  display: flex; gap: 2px; justify-content: space-between; align-items: flex-end;
+  flex: 0 0 auto; min-height: 88px; padding-top: 2px;
+  overflow-x: auto; overflow-y: visible;
 }
 .eq-f-col {
-  display: flex; flex-direction: column; align-items: center; gap: 1px;
-  flex: 1; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  flex: 1 1 0; min-width: 22px; max-width: 36px;
 }
 .eq-f-col.eq-selected .eq-f-sel {
   color: var(--cyan); border-color: #3a6a8a;
@@ -446,7 +453,7 @@ select, .btn, button {
 .prow.eq-gain-row input[type="range"] {
   writing-mode: vertical-lr;
   direction: rtl;
-  width: 16px; height: 64px; min-height: 52px;
+  width: 16px; height: 52px; min-height: 44px;
   accent-color: #5eb8ff;
 }
 .prow.eq-gain-row .pval {
@@ -479,16 +486,21 @@ select, .btn, button {
   flex: 0 1 auto; min-height: 0; overflow: visible;
 }
 .strip.strip-model[data-strip="tone"] {
-  gap: 2px; overflow: hidden;
+  gap: 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  min-width: 0;
 }
 .strip.strip-model[data-strip="tone"] .eq-fixed {
   display: flex; flex-direction: column; gap: 4px;
   flex: 1 1 auto; min-height: 0;
-  overflow: visible;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .strip.strip-model[data-strip="tone"] .eq-curve {
   flex: 0 0 auto;
-  min-height: 136px;
+  min-height: 124px;
   grid-template-rows: 1fr 18px;
 }
 .strip.strip-model[data-strip="tone"] .eq-plot {
@@ -503,18 +515,53 @@ select, .btn, button {
   margin-top: 1px;
 }
 .strip.strip-model[data-strip="tone"] .eq-faders {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: auto;
+  gap: 4px 6px;
   flex: 0 0 auto;
-  min-height: 80px;
-  max-height: 92px;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+  align-items: end;
+  padding-bottom: 2px;
+}
+.strip.strip-model[data-strip="tone"] .eq-f-col {
+  min-width: 0;
+  max-width: none;
+  width: 100%;
+}
+.strip.strip-model[data-strip="tone"] .eq-f-sel {
+  font-size: 9px;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.strip.strip-model[data-strip="tone"] .prow.eq-gain-row .pval {
+  font-size: 9px;
+  white-space: nowrap;
 }
 .strip.strip-model[data-strip="tone"] .eq-detail {
   flex: 0 0 auto;
   padding-bottom: 4px;
+  min-width: 0;
+  margin-top: 6px;
+  clear: both;
+}
+.strip.strip-model[data-strip="tone"] .eq-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.strip.strip-model[data-strip="tone"] .eq-detail-body .prow.eq-detail-row {
+  width: 100%;
+  box-sizing: border-box;
 }
 .strip.strip-model[data-strip="tone"] .plist {
-  flex: 0 1 auto;
-  min-height: 16px;
-  max-height: min(44px, 14vh);
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: min(36px, 10vh);
 }
 .strip.strip-model[data-strip="multiband"] .meter-fixed .mb-meters {
   min-height: 96px;
@@ -586,8 +633,41 @@ select, .btn, button {
   flex: 1 1 auto;
 }
 .strip.strip-model .meter-fixed .gr-body .seg-bar {
-  min-height: 40px;
+  min-height: 48px;
   align-self: stretch;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters:not(.mb-six-bands) .gr-body .seg-bar {
+  width: 13px;
+  min-width: 11px;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters:not(.mb-six-bands) .gr-body .m-scale.abs {
+  min-width: 11px;
+  flex: 0 0 11px;
+  font-size: 7px;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters {
+  gap: 0;
+  justify-content: space-between;
+  overflow-x: hidden;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters .gr-col {
+  min-width: 0;
+  flex: 1 1 0;
+  width: 0;
+  max-width: 25%;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters .m-read {
+  font-size: 8px;
+  width: 100%;
+  text-align: center;
+  line-height: 1.1;
+}
+.strip.strip-model[data-strip="tone"] > .plist,
+.strip.strip-model[data-strip="tone"] > .adv-toggle {
+  display: none;
 }
 .strip.strip-model[data-strip="multiband"] .plist,
 .strip.strip-model[data-strip="agc2"] .plist,
@@ -1021,12 +1101,12 @@ select, .btn, button {
 /* Model columns are five equal tracks: the step-4a ratios were tuned for the
  * bespoke widgets (meters, curve), which a model column does not have. */
 .strips.from-model-columns {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: minmax(200px, 1.42fr) repeat(4, minmax(0, 1fr));
 }
 /* Same override at the narrow breakpoint, where .strips is redefined. */
 @media (max-width: 1100px) {
   .strips.from-model-columns {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: minmax(200px, 1.42fr) repeat(4, minmax(0, 1fr));
   }
 }
 

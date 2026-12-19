@@ -1,4 +1,4 @@
-"""HW-FIX-3 screenshots — log collapsed, 1200x820, normal demo model."""
+"""HW-FIX-3 screenshots — log collapsed, 1200×820, real demo EQ_CURVE + bridge writes."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests"))
 
 import webview
 from bridge import PultBridge
+from pult_hw_fix3_demo_tone import prime_tone_demo, wait_can_write
 from pult_test_support import temp_settings_path
 from webview2_check import detect_webview2_runtime
 
@@ -27,42 +28,52 @@ UI = ROOT / "ui"
 COLLAPSE_LOG = r"""
 (function(){
   var d=document.getElementById('logDrawer');
-  if(d) d.classList.add('collapsed');
-  return {ok:!!d};
+  if(d){ d.classList.add('collapsed'); d.style.display='none'; }
+  var p=document.getElementById('demoPanel');
+  if(p) p.classList.add('hidden');
+  return {collapsed: !!(d&&d.classList.contains('collapsed'))};
 })()
 """
 
-SETUP_BASE = r"""
-(function(){
-  if(!window.__pultUi) return {ok:false};
-  if(window.__pultUi.stopMeterPoll) window.__pultUi.stopMeterPoll();
+METERS_JS = r"""
+(function(active){
+  if(window.__pultUi&&window.__pultUi.stopMeterPoll) window.__pultUi.stopMeterPoll();
+  var bands=[];
+  var gr=[-12,-8,-6,-4,-3,-2];
+  for(var i=0;i<6;i++){
+    var on=i<active;
+    bands.push({gr_db:on?gr[i]:0,in_db:on?-10:-120,out_db:on?-14:-120,neutral:!on});
+  }
   window.__pultUi.applyWidgetMeters({
-    multiband:{active_bands:4,bands:[
-      {gr_db:-14,in_db:-10,out_db:-14,neutral:false},
-      {gr_db:-10,in_db:-10,out_db:-14,neutral:false},
-      {gr_db:-6,in_db:-10,out_db:-14,neutral:false},
-      {gr_db:-4,in_db:-10,out_db:-14,neutral:false},
-      {gr_db:0,in_db:-120,out_db:-120,neutral:true},
-      {gr_db:0,in_db:-120,out_db:-120,neutral:true}
-    ]},
+    multiband:{active_bands:active,bands:bands},
     agc2:{gain_low_db:2,gain_high_db:-1,gain_s_low_db:0,gain_s_high_db:0},
     limiter:{gr_db:-4,clips_total:1}
   });
-  window.__pultUi.applyState({
-    eq_curve:{points:[
-      {x:0.05,db:9},{x:0.28,db:-11},{x:0.52,db:7},{x:0.82,db:-4}
-    ]},
-    eq_curve_status:'live',
-    param_live:{by_id:{
-      'tone.ls_gain':{value:4.5,text:'4.5',status:'live',generation:1},
-      'tone.p3_gain':{value:-3.0,text:'-3.0',status:'live',generation:1},
-      'tone.hpf_on':{value:1,text:'вкл',status:'live',generation:1},
-      'tone.lpf_on':{value:1,text:'вкл',status:'live',generation:1},
-      'tone.hpf_freq':{value:80,text:'80 Hz',status:'live',generation:1},
-      'tone.lpf_freq':{value:12000,text:'12000 Hz',status:'live',generation:1}
-    }}
-  });
-  return {ok:true};
+  return {ok:true,active:active};
+})
+"""
+
+METRICS_JS = r"""
+(function(){
+  var ui=window.__pultUi;
+  if(!ui||!ui.toneEqGeometry) return {ok:false,reason:'no hooks'};
+  var g=ui.toneEqGeometry();
+  var a=g&&g.acceptance;
+  var ls=document.querySelector('.prow.eq-gain-row[data-id="tone.ls_gain"] .pval');
+  return {
+    ok:true,
+    geo:g,
+    acceptance:a,
+    lsGainText:ls?ls.textContent:'',
+    fail:[
+      !g||g.plot.h<100?'plot_short':null,
+      a&&a.plotOverlapsX?'x_overlap':null,
+      a&&a.plotOverlapsBtns?'btn_overlap':null,
+      a&&a.curveYSpread<6?'flat_curve':null,
+      a&&!a.gainValReadable?'gain_unreadable':null,
+      a&&a.detailClipped?'detail_clipped':null,
+    ].filter(Boolean)
+  };
 })()
 """
 
@@ -75,6 +86,8 @@ def wait_model(bridge: PultBridge) -> bool:
     return False
 
 
+
+
 def bmp_to_png(bmp: pathlib.Path, png: pathlib.Path) -> None:
     if Image is None:
         raise SystemExit("Pillow required")
@@ -83,7 +96,7 @@ def bmp_to_png(bmp: pathlib.Path, png: pathlib.Path) -> None:
     bmp.unlink(missing_ok=True)
 
 
-def capture_one(out_png: pathlib.Path, title: str, extra_js: str = "") -> dict:
+def capture_all(out: pathlib.Path) -> dict:
     ok, _ = detect_webview2_runtime()
     if not ok:
         raise SystemExit("WebView2 missing")
@@ -96,9 +109,20 @@ def capture_one(out_png: pathlib.Path, title: str, extra_js: str = "") -> dict:
         v1_handshake=True,
         settings_path=temp_settings_path("hw_fix3_cap"),
     )
-    meta: dict = {}
+    log: dict = {"bridge_steps": [], "shots": {}}
+    done = threading.Event()
+    error: list[str] = []
+
+    shots = [
+        ("pult-hw-fix-3-console.png", "HW-FIX-3 console", None, 4),
+        ("pult-hw-fix-3-band-p3.png", "HW-FIX-3 P3", "p3", 4),
+        ("pult-hw-fix-3-ls.png", "HW-FIX-3 LS", "ls", 4),
+        ("pult-hw-fix-3-hpf-lpf.png", "HW-FIX-3 HPF", "hpf", 4),
+        ("pult-hw-fix-3-curve.png", "HW-FIX-3 curve", "p3", 4),
+    ]
 
     def run() -> None:
+        w = None
         try:
             time.sleep(1.5)
             w = webview.windows[0]
@@ -107,27 +131,65 @@ def capture_one(out_png: pathlib.Path, title: str, extra_js: str = "") -> dict:
                 if w.evaluate_js("!!window.__pultModel"):
                     break
                 time.sleep(0.1)
+            assert wait_can_write(bridge), "demo write link timeout"
             w.evaluate_js(COLLAPSE_LOG)
-            w.evaluate_js(SETUP_BASE)
-            if extra_js:
-                meta["extra"] = w.evaluate_js(extra_js)
-            time.sleep(0.25)
-            meta["accept"] = w.evaluate_js(
-                "window.__pultUi&&window.__pultUi.toneEqGeometry()"
-            )
-            hwnd = find_pult_window(title)
-            bmp = out_png.with_suffix(".bmp")
-            if hwnd:
-                cap_bmp(hwnd, str(bmp))
-                bmp_to_png(bmp, out_png)
+            log["bridge_steps"] = prime_tone_demo(bridge)
+            for pid, val in [("tone.hpf_freq", 80.0), ("tone.lpf_freq", 12000.0)]:
+                log["bridge_steps"].append((pid, bridge.set_param(pid, val)))
+                time.sleep(0.1)
+            time.sleep(0.35)
+            w.evaluate_js(f"{METERS_JS}(4)")
+
+            win_title = "HW-FIX-3 capture"
+            hwnd = find_pult_window(win_title)
+            if not hwnd:
+                hwnd = find_pult_window("HW-FIX-3")
+
+            for name, _title, sel, active in shots:
+                if sel:
+                    w.evaluate_js(f"window.__pultUi.selectToneEq({json.dumps(sel)})")
+                    w.evaluate_js(
+                        "(function(){var h=document.querySelector("
+                        "'section[data-strip=\"tone\"] .eq-fixed');"
+                        "if(h)h.scrollTop=h.scrollHeight;return !!h;})()"
+                    )
+                time.sleep(0.25)
+                w.evaluate_js(f"{METERS_JS}({active})")
+                time.sleep(0.15)
+                meta = w.evaluate_js(METRICS_JS)
+                log["shots"][name] = meta
+                if not meta or meta.get("fail"):
+                    error.append(f"{name}: {meta}")
+                bar_chk = w.evaluate_js(
+                    "(function(){var mb=document.getElementById('mbMeters');"
+                    "if(!mb)return {ok:false};"
+                    "var bar=mb.querySelector('.gr-col:not(.neutral) .seg-bar');"
+                    "var r=bar?bar.getBoundingClientRect():{width:0};"
+                    "return {ok:true,sw:mb.scrollWidth,cw:mb.clientWidth,w:r.width,six:mb.classList.contains('mb-six-bands')};})()"
+                )
+                log["shots"][name]["mb"] = bar_chk
+                if bar_chk and (bar_chk.get("sw", 0) > bar_chk.get("cw", 0) + 1):
+                    error.append(f"{name}: mb scroll")
+                path = out / name
+                bmp = path.with_suffix(".bmp")
+                if hwnd:
+                    cap_bmp(hwnd, str(bmp))
+                    bmp_to_png(bmp, path)
+                    print("wrote", path)
+        except Exception as exc:
+            error.append(repr(exc))
         finally:
+            if error:
+                log["errors"] = error
             try:
-                webview.windows[0].destroy()
+                if w is not None:
+                    w.destroy()
             except Exception:
                 pass
+            done.set()
 
     webview.create_window(
-        title,
+        "HW-FIX-3 capture",
         url=(UI / "index.html").as_uri(),
         js_api=bridge,
         width=1200,
@@ -135,8 +197,11 @@ def capture_one(out_png: pathlib.Path, title: str, extra_js: str = "") -> dict:
     )
     bridge.start()
     webview.start(lambda: threading.Thread(target=run, daemon=True).start(), gui="edgechromium")
+    done.wait(180)
     bridge.close()
-    return meta
+    if error:
+        raise SystemExit("capture failed: " + "; ".join(error))
+    return log
 
 
 def main() -> None:
@@ -145,34 +210,7 @@ def main() -> None:
 
     out = pathlib.Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    log: dict = {}
-
-    shots = [
-        ("pult-hw-fix-3-console.png", "HW-FIX-3 console", ""),
-        (
-            "pult-hw-fix-3-band-p3.png",
-            "HW-FIX-3 P3",
-            "window.__pultUi.selectToneEq('p3');({ok:true})",
-        ),
-        (
-            "pult-hw-fix-3-ls.png",
-            "HW-FIX-3 LS",
-            "window.__pultUi.selectToneEq('ls');({ok:true})",
-        ),
-        (
-            "pult-hw-fix-3-hpf-lpf.png",
-            "HW-FIX-3 HPF",
-            "window.__pultUi.selectToneEq('hpf');({ok:true})",
-        ),
-        ("pult-hw-fix-3-curve.png", "HW-FIX-3 curve", ""),
-    ]
-
-    for name, title, js in shots:
-        path = out / name
-        wrap_js = f"(function(){{{js}}})()" if js else ""
-        log[name] = capture_one(path, title, wrap_js)
-        print("wrote", path)
-
+    log = capture_all(out)
     (out / "pult-hw-fix-3-screenshot-meta.json").write_text(
         json.dumps(log, indent=2, ensure_ascii=False),
         encoding="utf-8",
