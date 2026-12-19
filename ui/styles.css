@@ -471,6 +471,35 @@ select, .btn, button {
   min-height: 34px;
   max-height: min(132px, 42vh);
 }
+/* HQ (6 active bands): default gr-col min-width overflows ~160px model column;
+ * cols 5–6 were clipped by .strip { overflow-x: hidden } (see .mb-six-bands). */
+.strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands {
+  gap: 3px;
+  justify-content: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #39424f transparent;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands .gr-col {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands .gr-body {
+  gap: 1px;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands .gr-body .m-scale.abs {
+  min-width: 12px;
+  flex: 0 0 12px;
+  font-size: 8px;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands .gr-body .seg-bar {
+  width: 12px;
+  min-width: 10px;
+}
+.strip.strip-model[data-strip="multiband"] .mb-meters.mb-six-bands .m-read {
+  font-size: 10px;
+}
 
 /* ---------- Limiter ---------- */
 .lim-readout {

@@ -26,10 +26,45 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 UI = ROOT / "ui"
 BASE = "51e32311c41eeb8e71d880a88d2f45df768b6e9e"
 
-GEO_PROBE = r"""
+
+class CaptureBridge(PultBridge):
+    """Demo poll (~25 Hz) overwrites applyMeters; pin multiband band count per shot."""
+
+    def __init__(self, *args, mb_active: int = 4, mb_gr: list[float] | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cap_mb_active = int(mb_active)
+        self._cap_mb_gr = list(mb_gr or [])
+
+    def _meter_widgets_unlocked(self, meters: dict):
+        base = super()._meter_widgets_unlocked(meters)
+        if base is None:
+            return None
+        active = self._cap_mb_active
+        gr = self._cap_mb_gr
+        bands = []
+        for i in range(6):
+            on = i < active
+            g = float(gr[i]) if on and i < len(gr) else 0.0
+            bands.append(
+                {
+                    "gr_db": g if on else 0,
+                    "in_db": -10.0 if on else -120,
+                    "out_db": -14.0 if on else -120,
+                    "neutral": not on,
+                }
+            )
+        base["multiband"] = {"active_bands": active, "bands": bands}
+        base["agc2"] = {
+            "gain_low_db": 2.5,
+            "gain_high_db": -1.0,
+            "gain_s_low_db": 0.5,
+            "gain_s_high_db": 0.25,
+        }
+        base["limiter"] = {"gr_db": -5.5, "clips_total": 42}
+        return base
+
+APPLY_METERS_JS = r"""
 (function(active, gr){
-  function box(el){ if(!el) return {h:0,w:0};
-    var r=el.getBoundingClientRect(); return {h:Math.round(r.height),w:Math.round(r.width)}; }
   if(!window.__pultUi||!window.__pultUi.applyMeters) return {ok:false};
   var bands=[];
   for(var i=0;i<6;i++){
@@ -44,19 +79,45 @@ GEO_PROBE = r"""
       limiter:{gr_db:-5.5,clips_total:42},
     },
   });
+  return {ok:true};
+})
+"""
+
+DOM_PROBE_JS = r"""
+(function(){
+  function box(el){ if(!el) return {h:0,w:0};
+    var r=el.getBoundingClientRect(); return {h:Math.round(r.height),w:Math.round(r.width)}; }
   var mbSec=document.querySelector('section[data-strip="multiband"],section[data-strip="mb"]');
   var root=document.getElementById('mbMeters');
-  var col=root&&root.querySelector('.gr-col');
+  var cols=root?root.querySelectorAll('.gr-col'):[];
+  var reads=[], activeColCount=0;
+  for(var i=0;i<cols.length;i++){
+    var readEl=cols[i].querySelector('.m-read');
+    var t=readEl?readEl.textContent.trim():'';
+    reads.push(t);
+    if(!cols[i].classList.contains('neutral')&&t!=='—'&&t!=='') activeColCount++;
+  }
+  var col=cols[0];
+  var last=cols.length?cols[cols.length-1]:null;
   var bar=col&&col.querySelector('.seg-bar');
-  var agcBar=document.querySelector('#agcMeters .bidir-bar');
+  var readEl=col&&col.querySelector('.m-read');
+  var lastRead=last&&last.querySelector('.m-read');
+  var mbScroll=root?{clientWidth:Math.round(root.clientWidth),scrollWidth:Math.round(root.scrollWidth),scrollLeft:Math.round(root.scrollLeft)}:null;
   return {
     ok:true,
     meterFixed:!!(mbSec&&mbSec.querySelector('.meter-fixed')),
-    mb:box(root), bar:box(bar), agcBar:box(agcBar),
+    colCount:cols.length,
+    activeColCount:activeColCount,
+    mb:box(root), bar:box(bar),
+    mbScroll:mbScroll,
+    lastColGrRead:lastRead?lastRead.textContent.trim():'',
+    agcBar:box(document.querySelector('#agcMeters .bidir-bar')),
     plist:box(mbSec&&mbSec.querySelector('.plist')),
-    read:col&&col.querySelector('.m-read')?col.querySelector('.m-read').textContent:'',
+    grReads:reads,
+    firstColGrRead:readEl?readEl.textContent.trim():'',
+    firstColGrReadSelector:'#mbMeters .gr-col:nth-child(1) .m-read (текст gr_db, applyMultiband/dbText)',
   };
-})
+})()
 """
 
 
@@ -88,10 +149,12 @@ def capture(
 
     from _capture_dpi import capture as cap_bmp, find_pult_window
 
-    bridge = PultBridge(
+    bridge = CaptureBridge(
         demo=True,
         demo_model_version=1,
         settings_path=temp_settings_path("hw_fix2_cap"),
+        mb_active=active,
+        mb_gr=gr,
     )
     result: dict = {"geo": {}}
 
@@ -105,8 +168,12 @@ def capture(
                     break
                 time.sleep(0.1)
             gr_json = json.dumps(gr)
-            result["geo"] = w.evaluate_js(f"{GEO_PROBE}({active},{gr_json})")
-            time.sleep(0.35)
+            w.evaluate_js(f"{APPLY_METERS_JS}({active},{gr_json})")
+            time.sleep(0.15)
+            try:
+                result["geo"] = w.evaluate_js(DOM_PROBE_JS)
+            except Exception as exc:
+                result["geo"] = {"ok": False, "probeError": str(exc)}
             hwnd = find_pult_window(title)
             bmp = out_png.with_suffix(".bmp")
             if hwnd:
@@ -140,8 +207,8 @@ def git_file(rev: str, path: str) -> str:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: capture_hw_fix2_mb_screenshots.py OUT_DIR")
+    if len(sys.argv) < 2:
+        raise SystemExit("usage: capture_hw_fix2_mb_screenshots.py OUT_DIR [--only=tag,tag]")
 
     out_dir = pathlib.Path(sys.argv[1])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -157,10 +224,21 @@ def main() -> None:
         ("pult-hw-fix-2-multiband-after-eco.png", "after-eco", 3, [-14.0, -10.0, -6.0, 0, 0, 0], False),
         ("pult-hw-fix-2-multiband-after-hq.png", "after-hq", 6, [-18.0, -14.0, -10.0, -8.0, -6.0, -4.0], False),
     ]
+    only: set[str] | None = None
+    if len(sys.argv) > 2 and sys.argv[2].startswith("--only="):
+        only = {p.strip() for p in sys.argv[2].split("=", 1)[1].split(",") if p.strip()}
     records: dict = {}
+    probe_path = out_dir / "pult-hw-fix-2-multiband-geometry.json"
+    if probe_path.is_file():
+        try:
+            records = json.loads(probe_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            records = {}
 
     try:
         for name, tag, active, gr, use_base in shots:
+            if only is not None and tag not in only:
+                continue
             if use_base:
                 styles.write_text(git_file(BASE, "ui/styles.css"), encoding="utf-8")
                 app_js.write_text(git_file(BASE, "ui/app.js"), encoding="utf-8")

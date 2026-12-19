@@ -18,6 +18,7 @@ function assert(cond, msg) {
 
 function assertMeterFixedLayoutRules() {
   const css = fs.readFileSync(STYLES, "utf8");
+  const app = fs.readFileSync(APP, "utf8");
   assert(
     css.indexOf(".strip.strip-model .meter-fixed") >= 0
       && css.indexOf("flex: 0 0 auto") >= 0,
@@ -34,7 +35,14 @@ function assertMeterFixedLayoutRules() {
     /\.gr-body \.seg-bar[\s\S]*flex:\s*0\s+0\s+auto/.test(css),
     "gr-body seg-bar must keep fixed width beside scale labels",
   );
-  const app = fs.readFileSync(APP, "utf8");
+  assert(
+    css.indexOf(".mb-meters.mb-six-bands") >= 0,
+    "styles.css needs mb-six-bands compact layout for HQ",
+  );
+  assert(
+    app.indexOf('classList.toggle("mb-six-bands"') >= 0,
+    "applyMultiband must toggle mb-six-bands when active_bands >= 6",
+  );
   assert(
     app.indexOf("function wrapMeterWidgetBlock") >= 0
       && app.indexOf('wrap.className = "meter-fixed"') >= 0

@@ -690,6 +690,7 @@
     if (!els.mbMeters || !w || !w.bands) return;
     // §19.1: the list is always six; the tail past the active count is neutral.
     renderMultibandBands(w.bands.length);
+    els.mbMeters.classList.toggle("mb-six-bands", w.active_bands >= 6);
     var cols = els.mbMeters.querySelectorAll(".gr-col");
     for (var i = 0; i < cols.length && i < w.bands.length; i++) {
       var band = w.bands[i];
