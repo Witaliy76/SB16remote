@@ -1712,19 +1712,16 @@
       || (control && paramGesture === control)
       || (chipCtl && paramGesture === chipCtl);
     if (loc && item && snapshotFreshForLocal(item, loc) && paramWriteSettled(item)
-        && !gesturing && !waitBridgeEarly
+        && !waitBridgeEarly
         && loc.preview != null
         && loc.gen != null && item.generation != null
         && Number(loc.gen) === Number(item.generation)
         && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6) {
-      delete paramLocalById[id];
-      loc = undefined;
-    } else if (loc && item && snapshotFreshForLocal(item, loc)
-        && item.status === "unchanged" && !gesturing && !waitBridgeEarly
-        && loc.preview != null
-        && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6) {
-      delete paramLocalById[id];
-      loc = undefined;
+      const unchangedSettled = item.status === "unchanged";
+      if (unchangedSettled || !gesturing) {
+        delete paramLocalById[id];
+        loc = undefined;
+      }
     }
     const foreignSnap = !!(loc && item && !snapshotFreshForLocal(item, loc));
     const metaItem = foreignSnap && loc && loc.confirmedText != null
