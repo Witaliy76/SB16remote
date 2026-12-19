@@ -864,6 +864,13 @@ class PultBridge:
         with self._lock:
             self._param_write_gen[pid] = int(self._param_write_gen.get(pid, 0)) + 1
             wgen = int(self._param_write_gen[pid])
+            self._param_write[pid] = {
+                "status": "pending",
+                "pending": float(number),
+                "generation": wgen,
+                "error": "",
+                "error_text": "",
+            }
         transport.queue_set_param({
             "param_id": pid,
             "index": index,
@@ -875,14 +882,6 @@ class PultBridge:
             "known": None if known is None else float(known),
             "generation": wgen,
         })
-        with self._lock:
-            self._param_write[pid] = {
-                "status": "pending",
-                "pending": float(number),
-                "generation": wgen,
-                "error": "",
-                "error_text": "",
-            }
         return {
             "ok": True,
             "id": pid,
@@ -1795,11 +1794,6 @@ class PultBridge:
         with self._lock:
             model = self._model
             if model is None:
-                return
-            link = self._state.get("link") or {}
-            link_sess = int(link.get("session_id") or 0)
-            origin_sess = int(ev.get("origin_session_id") or 0)
-            if origin_sess and link_sess and origin_sess != link_sess:
                 return
             if int(ev.get("layout_fp") or 0) != int(model.layout_fp):
                 return
