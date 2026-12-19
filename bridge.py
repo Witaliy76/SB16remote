@@ -1796,6 +1796,11 @@ class PultBridge:
             model = self._model
             if model is None:
                 return
+            link = self._state.get("link") or {}
+            link_sess = int(link.get("session_id") or 0)
+            origin_sess = int(ev.get("origin_session_id") or 0)
+            if origin_sess and link_sess and origin_sess != link_sess:
+                return
             if int(ev.get("layout_fp") or 0) != int(model.layout_fp):
                 return
             index = int(ev.get("index") or 0)
@@ -1808,6 +1813,18 @@ class PultBridge:
                 if int(param.index) == index:
                     param_id = str(param.param_id)
                     break
+            if param_id:
+                w = self._param_write.get(param_id) or {}
+                conf = w.get("confirmed")
+                if w.get("status") in ("confirmed", "unchanged") and conf is not None:
+                    if abs(float(ev["value"]) - float(conf)) > 1e-6:
+                        self._param_write[param_id] = {
+                            "status": "live",
+                            "pending": None,
+                            "generation": w.get("generation"),
+                            "error": "",
+                            "error_text": "",
+                        }
             if param_id.startswith("tone.") and float(model.values[index]) != float(ev["value"]):
                 self._eq_config_epoch += 1
             self._model = replace(

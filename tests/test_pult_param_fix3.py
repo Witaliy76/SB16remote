@@ -40,7 +40,7 @@ class TestFix3GenerationRed(unittest.TestCase):
 class TestFix3GenerationGreen(unittest.TestCase):
     def test_refuse_refuse_write_e2e_confirms_and_coalesces(self) -> None:
         rows = run_refuse_refuse_write_green()
-        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows), 4)
         for _tag, live in rows:
             self.assertNotEqual(live.get("status"), "pending")
             self.assertIsNone(live.get("pending"))

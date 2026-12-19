@@ -234,22 +234,46 @@ def run_refuse_refuse_write_green() -> list[tuple[str, dict]]:
         _complete_set_param_production(b, frame3, bridge, pid2, param_write)
         live2 = assert_param_live(bridge, pid2, -2.0)
         confirmed.append((pid2, live2))
-        stale_sess = int(bridge._state["link"]["session_id"]) - 1
-        bridge._on_param_ack({
-            "param_id": pid2,
+        hit_new = bridge.set_param(pid2, 5.0)
+        assert hit_new.get("ok"), hit_new
+        new_gen = int(hit_new["generation"])
+        pending_new = bridge.get_state()["param_live"]["by_id"][pid2]
+        assert pending_new.get("status") == "pending"
+        assert abs(float(pending_new.get("pending", 0)) - 5.0) < 1e-6
+        idx2 = _index(b.module, pid2)
+        bridge._on_param({
+            "index": idx2,
+            "value": -2.0,
+            "layout_fp": int(bridge._model.layout_fp),
+            "state_revision": 0,
+            "origin_session_id": link_sess - 1,
+        })
+        after_stale_param = bridge.get_state()["param_live"]["by_id"][pid2]
+        assert after_stale_param.get("status") == "pending", after_stale_param
+        assert abs(float(after_stale_param.get("pending", 0)) - 5.0) < 1e-6
+        bridge._transport._on_param_status({
+            "ok": True,
             "kind": "confirmed",
             "status": "confirmed",
-            "generation": int(hit2["generation"]),
+            "param_id": pid2,
+            "index": idx2,
             "value": -2.0,
+            "generation": new_gen,
             "intent": {
-                "session_id": stale_sess,
-                "boot_id": link_boot,
-                "generation": int(hit2["generation"]),
-                "index": _index(b.module, pid2),
+                "session_id": link_sess,
+                "boot_id": link_boot - 1,
+                "generation": new_gen,
+                "index": idx2,
+                "param_id": pid2,
             },
         })
-        still = bridge.get_state()["param_live"]["by_id"][pid2]
-        assert still.get("status") != "pending" and abs(float(still["value"]) + 2.0) < 1e-6
+        after_stale_boot = bridge.get_state()["param_live"]["by_id"][pid2]
+        assert after_stale_boot.get("status") == "pending", after_stale_boot
+        assert abs(float(after_stale_boot.get("pending", 0)) - 5.0) < 1e-6
+        frame4 = _wait_set_param(b, len(b.frames()) - 1, set_param_type)
+        _complete_set_param_production(b, frame4, bridge, pid2, param_write)
+        live_new = assert_param_live(bridge, pid2, 5.0)
+        confirmed.append((pid2 + "@5.0", live_new))
         return confirmed
     finally:
         b.stop()

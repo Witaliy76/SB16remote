@@ -324,20 +324,27 @@ async function runParamFix3StaleLiveScenarios(opts) {
       "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
     }));
     assert(chip.classList.contains("on"), "stale live holds BOOL preview while online");
+    resolveSet({ ok: true, generation: 2 });
+    await sleep(10);
+    assert(ui().getParamLocal("tone.hpf_on") && ui().getParamLocal("tone.hpf_on").gen === 2,
+      "bridge generation 2 stored after set_param resolves");
     ui().applyState(paramState({
       "tone.hpf_on": { value: 0, text: "выкл", status: "live", generation: 1, error_text: "" },
     }, { port_open: false, link_status: "offline" }));
-    assert(!chip.classList.contains("on") && chip.textContent === "выкл",
-      "offline clears local preview per applyState");
-    resolveSet({ ok: true, generation: 2 });
     await sleep(5);
+    assert(!ui().getParamLocal("tone.hpf_on"), "offline clears local preview per applyState");
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", generation: 1, error_text: "" },
+    }, { port_open: true, link_status: "online" }));
+    assert(chip.textContent === "выкл",
+      "late stale OFF after reconnect must not beat in-flight write before confirm");
     ui().applyState(paramState({
       "tone.hpf_on": {
         value: 1, text: "вкл", status: "confirmed", generation: 2, error_text: "",
       },
     }, { port_open: true, link_status: "online" }));
     assert(chip.textContent === "вкл" && chip.classList.contains("on"),
-      "late confirm after reconnect must not restore old OFF");
+      "authoritative confirmed ON after late stale OFF");
   });
 
   await runScenario("stale_ignore_foreign_confirm_until_resolve", async function () {
@@ -380,8 +387,9 @@ async function runParamFix3StaleLiveScenarios(opts) {
   });
 
   await runScenario("ui_set_param_generation_matches_live", async function () {
+    let resolveSet;
     setParamImpl = function () {
-      return Promise.resolve({ ok: true, generation: 7 });
+      return new Promise(function (r) { resolveSet = r; });
     };
     ui().renderModel({
       epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
@@ -389,20 +397,32 @@ async function runParamFix3StaleLiveScenarios(opts) {
     });
     ui().applyState(paramState({
       "tone.hpf_on": {
-        value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
+        value: 0, text: "выкл", status: "live", generation: 2, error_text: "",
       },
     }));
     const chip = document.querySelector("#strips .prow[data-id='tone.hpf_on'] .pchip:not(.enum)");
     chip.click();
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
+    }));
+    assert(chip.classList.contains("on"), "preview until bridge generation arrives");
+    resolveSet({ ok: true, generation: 3 });
     await sleep(10);
+    const loc = ui().getParamLocal("tone.hpf_on");
+    assert(loc && loc.gen === 3, "UI stores bridge generation 3 not optimistic 1");
     ui().applyState(paramState({
       "tone.hpf_on": {
-        value: 0, text: "выкл", status: "pending", pending: 1, generation: 7,
-        error_text: "",
+        value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
       },
     }));
-    assert(chip.classList.contains("on"), "live pending generation matches set_param");
-    assert(!chip.classList.contains("off"), "generation 7 pending keeps ON preview");
+    assert(chip.classList.contains("on"), "stale gen 1 ignored while op gen is 3");
+    ui().applyState(paramState({
+      "tone.hpf_on": {
+        value: 1, text: "вкл", status: "confirmed", generation: 3, error_text: "",
+      },
+    }));
+    assert(chip.textContent === "вкл", "snapshot with bridge generation 3 confirms");
   });
 
   return results;

@@ -33,6 +33,7 @@ runParamFix3StaleLiveScenarios({ softFail: true, appPath: tmpApp }).then(functio
     "stale_then_reject",
     "stale_disconnect_reconnect",
     "stale_ignore_foreign_confirm_until_resolve",
+    "ui_set_param_generation_matches_live",
   ];
   const failed = results.filter(function (r) { return r.outcome === "fail"; });
   const unexpected = results.filter(function (r) {

@@ -1588,8 +1588,14 @@
         && item.status !== "pending" && item.status !== "rejected") {
       return true;
     }
-    if (loc.preview != null && item.generation != null
-        && Number(item.generation) !== Number(loc.gen)
+    var locGen = loc.gen != null && loc.gen !== undefined ? Number(loc.gen) : null;
+    if (loc.preview != null && locGen == null
+        && item.generation != null
+        && (item.status === "live" || item.status === "confirmed")) {
+      return true;
+    }
+    if (loc.preview != null && item.generation != null && locGen != null
+        && Number(item.generation) !== locGen
         && (item.status === "live" || item.status === "confirmed")) {
       var snapVal = item.pending != null ? Number(item.pending) : Number(item.value);
       var agrees = Math.abs(snapVal - Number(loc.preview)) < 1e-6;
@@ -1597,7 +1603,8 @@
     }
     if (item.generation == null || item.generation === undefined) return false;
     if (!snapshotFreshForLocal(item, loc)) return true;
-    return Number(loc.gen) > Number(item.generation);
+    if (locGen == null) return false;
+    return locGen > Number(item.generation);
   }
 
   function awaitingBridgeReply(id, item, loc) {
@@ -1671,10 +1678,13 @@
     const showPending = item && (
       item.status === "pending" || item.status === "readback" || item.status === "ambiguous"
     );
+    const locGenPaint = loc && loc.gen != null && loc.gen !== undefined ? Number(loc.gen) : null;
     const genMatchesOp = !loc || loc.preview == null || !item
       ? true
-      : Number(item.generation) === Number(loc.gen)
-      || (Number(item.generation) > Number(loc.gen)
+      : locGenPaint == null
+      ? false
+      : Number(item.generation) === locGenPaint
+      || (Number(item.generation) > locGenPaint
         && (item.status === "live" || item.status === "confirmed")
         && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6);
     const authWins = !editing && item && item.generation != null && loc
@@ -2182,12 +2192,10 @@
 
   async function sendParam(id, value, control) {
     const token = control && control._paramGestureToken;
-    const prev = paramLocalById[id] || {};
-    const optimisticGen = Number(prev.gen || 0) + 1;
     const ctx = paramContextForIntent(id);
     const liveAtSend = liveItemForId(id);
     const intent = {
-      gen: optimisticGen,
+      gen: null,
       preview: value,
       control: control,
       token: token,
@@ -2203,11 +2211,11 @@
       res = { ok: false, reason: "exception" };
     }
     const cur = paramLocalById[id];
-    if (cur && (cur.token !== token || cur.gen > optimisticGen)) {
+    if (cur && cur.token !== token) {
       return res;
     }
     if (res && res.generation != null) {
-      intent.gen = Math.max(optimisticGen, Number(res.generation));
+      intent.gen = Number(res.generation);
       paramLocalById[id] = intent;
     }
     if (res && res.ok === false) {
@@ -3677,6 +3685,10 @@
     applyAuthoritativeParams: applyAuthoritativeParams,
     applyState: applyState,
     getParamGesture: function () { return paramGesture; },
+    getParamLocal: function (id) {
+      const loc = paramLocalById[id];
+      return loc ? Object.assign({}, loc) : null;
+    },
     disarmParamGesture: disarmParamGesture,
     pollState: pollState,
     paintParamValueCell: paintParamValueCell,
