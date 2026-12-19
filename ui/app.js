@@ -1588,6 +1588,13 @@
         && item.status !== "pending" && item.status !== "rejected") {
       return true;
     }
+    if (loc.preview != null && item.generation != null
+        && Number(item.generation) !== Number(loc.gen)
+        && (item.status === "live" || item.status === "confirmed")) {
+      var snapVal = item.pending != null ? Number(item.pending) : Number(item.value);
+      var agrees = Math.abs(snapVal - Number(loc.preview)) < 1e-6;
+      if (!agrees) return true;
+    }
     if (item.generation == null || item.generation === undefined) return false;
     if (!snapshotFreshForLocal(item, loc)) return true;
     return Number(loc.gen) > Number(item.generation);
@@ -1664,8 +1671,15 @@
     const showPending = item && (
       item.status === "pending" || item.status === "readback" || item.status === "ambiguous"
     );
+    const genMatchesOp = !loc || loc.preview == null || !item
+      ? true
+      : Number(item.generation) === Number(loc.gen)
+      || (Number(item.generation) > Number(loc.gen)
+        && (item.status === "live" || item.status === "confirmed")
+        && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6);
     const authWins = !editing && item && item.generation != null && loc
       && snapshotFreshForLocal(item, loc)
+      && genMatchesOp
       && Number(item.generation) >= Number(loc.gen)
       && !showPending
       && (item.status === "live" || item.status === "confirmed");

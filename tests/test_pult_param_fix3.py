@@ -39,7 +39,11 @@ class TestFix3GenerationRed(unittest.TestCase):
 
 class TestFix3GenerationGreen(unittest.TestCase):
     def test_refuse_refuse_write_e2e_confirms_and_coalesces(self) -> None:
-        run_refuse_refuse_write_green()
+        rows = run_refuse_refuse_write_green()
+        self.assertEqual(len(rows), 3)
+        for _tag, live in rows:
+            self.assertNotEqual(live.get("status"), "pending")
+            self.assertIsNone(live.get("pending"))
 
 
 class TestFix3StaleLiveDom(unittest.TestCase):
@@ -60,6 +64,8 @@ class TestFix3StaleLiveDom(unittest.TestCase):
         self.assertIn("stale_bool_before_bridge_reply: FAIL", proc.stdout)
         self.assertIn("stale_range_after_gesture_end: FAIL", proc.stdout)
         self.assertIn("stale_enum_after_change: FAIL", proc.stdout)
+        self.assertIn("stale_then_reject: FAIL", proc.stdout)
+        self.assertIn("stale_disconnect_reconnect: FAIL", proc.stdout)
 
     def test_stale_live_green_on_head(self) -> None:
         node = shutil.which("node")

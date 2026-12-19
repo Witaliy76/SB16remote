@@ -26,7 +26,14 @@ runParamFix3StaleLiveScenarios({ softFail: true, appPath: tmpApp }).then(functio
       console.log("  " + r.id + ": FAIL — " + r.detail);
     }
   });
-  const mustFail = ["stale_bool_before_bridge_reply", "stale_range_after_gesture_end", "stale_enum_after_change"];
+  const mustFail = [
+    "stale_bool_before_bridge_reply",
+    "stale_range_after_gesture_end",
+    "stale_enum_after_change",
+    "stale_then_reject",
+    "stale_disconnect_reconnect",
+    "stale_ignore_foreign_confirm_until_resolve",
+  ];
   const failed = results.filter(function (r) { return r.outcome === "fail"; });
   const unexpected = results.filter(function (r) {
     return mustFail.indexOf(r.id) >= 0 && r.outcome === "pass";

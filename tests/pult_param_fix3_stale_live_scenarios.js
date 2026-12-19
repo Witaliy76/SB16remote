@@ -10,7 +10,8 @@ const SCENARIO_IDS = [
   "stale_then_reject",
   "stale_second_sequential",
   "stale_disconnect_reconnect",
-  "stale_authoritative_confirm_wins",
+  "stale_ignore_foreign_confirm_until_resolve",
+  "ui_set_param_generation_matches_live",
 ];
 
 async function runParamFix3StaleLiveScenarios(opts) {
@@ -249,6 +250,8 @@ async function runParamFix3StaleLiveScenarios(opts) {
     ui().applyState(paramState({
       "tone.ls_gain": { value: 0, text: "0.00", status: "live", error_text: "" },
     }));
+    assert(row.querySelector(".pval").textContent.indexOf("6") >= 0,
+      "stale generation=null must keep RANGE preview before reject");
     resolveSet({ ok: true, generation: 2 });
     await sleep(5);
     ui().applyState(paramState({
@@ -258,8 +261,9 @@ async function runParamFix3StaleLiveScenarios(opts) {
       },
     }));
     assert(row.querySelector(".perr").textContent.indexOf("нет связи") >= 0,
-      "reject after stale path");
+      "reject shows refusal reason");
     assert(!row.classList.contains("param-preview"), "reject clears preview");
+    assert(!row.classList.contains("param-pending"), "reject clears pending");
   });
 
   await runScenario("stale_second_sequential", async function () {
@@ -318,21 +322,29 @@ async function runParamFix3StaleLiveScenarios(opts) {
     await sleep(5);
     ui().applyState(paramState({
       "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
+    }));
+    assert(chip.classList.contains("on"), "stale live holds BOOL preview while online");
+    ui().applyState(paramState({
+      "tone.hpf_on": { value: 0, text: "выкл", status: "live", generation: 1, error_text: "" },
     }, { port_open: false, link_status: "offline" }));
-    assert(chip.classList.contains("on"), "preview through disconnect stale live");
+    assert(!chip.classList.contains("on") && chip.textContent === "выкл",
+      "offline clears local preview per applyState");
     resolveSet({ ok: true, generation: 2 });
     await sleep(5);
     ui().applyState(paramState({
-      port_open: true, link_status: "online",
       "tone.hpf_on": {
         value: 1, text: "вкл", status: "confirmed", generation: 2, error_text: "",
       },
-    }));
-    assert(chip.textContent === "вкл", "reconnect confirm wins");
+    }, { port_open: true, link_status: "online" }));
+    assert(chip.textContent === "вкл" && chip.classList.contains("on"),
+      "late confirm after reconnect must not restore old OFF");
   });
 
-  await runScenario("stale_authoritative_confirm_wins", async function () {
-    setParamImpl = function () { return new Promise(function () {}); };
+  await runScenario("stale_ignore_foreign_confirm_until_resolve", async function () {
+    let resolveSet;
+    setParamImpl = function () {
+      return new Promise(function (r) { resolveSet = r; });
+    };
     ui().renderModel({
       epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
       read_only: false, columns: [boolColumn()],
@@ -349,15 +361,48 @@ async function runParamFix3StaleLiveScenarios(opts) {
     ui().applyState(paramState({
       "tone.hpf_on": { value: 0, text: "выкл", status: "live", error_text: "" },
     }));
-    assert(chip.classList.contains("on"), "user chose ON");
+    assert(chip.classList.contains("on"), "preview while set_param unresolved");
     ui().applyState(paramState({
       "tone.hpf_on": {
         value: 0, text: "выкл", status: "confirmed", generation: 5, error_text: "",
       },
     }));
-    assert(!chip.classList.contains("on") && chip.textContent === "выкл",
-      "authoritative confirmed snapshot must win over stuck preview");
-    assert(!row.classList.contains("param-preview"), "authoritative clears preview");
+    assert(chip.classList.contains("on"), "foreign confirmed must not beat in-flight user ON");
+    resolveSet({ ok: true, generation: 2 });
+    await sleep(5);
+    ui().applyState(paramState({
+      "tone.hpf_on": {
+        value: 1, text: "вкл", status: "confirmed", generation: 2, error_text: "",
+      },
+    }));
+    assert(chip.textContent === "вкл" && !row.classList.contains("param-preview"),
+      "operation confirm wins and clears preview");
+  });
+
+  await runScenario("ui_set_param_generation_matches_live", async function () {
+    setParamImpl = function () {
+      return Promise.resolve({ ok: true, generation: 7 });
+    };
+    ui().renderModel({
+      epoch: 1, proto: 1, layout_fp: 1, param_count: 1, slot_count: 1,
+      read_only: false, columns: [boolColumn()],
+    });
+    ui().applyState(paramState({
+      "tone.hpf_on": {
+        value: 0, text: "выкл", status: "live", generation: 1, error_text: "",
+      },
+    }));
+    const chip = document.querySelector("#strips .prow[data-id='tone.hpf_on'] .pchip:not(.enum)");
+    chip.click();
+    await sleep(10);
+    ui().applyState(paramState({
+      "tone.hpf_on": {
+        value: 0, text: "выкл", status: "pending", pending: 1, generation: 7,
+        error_text: "",
+      },
+    }));
+    assert(chip.classList.contains("on"), "live pending generation matches set_param");
+    assert(!chip.classList.contains("off"), "generation 7 pending keeps ON preview");
   });
 
   return results;

@@ -36,7 +36,7 @@ def _index(module, param_id: str) -> int:
     raise AssertionError(param_id)
 
 
-def _wire_bridge_ack(bench, bridge, proto_v1) -> None:
+def _wire_bridge_transport(bench, bridge, proto_v1) -> None:
     orig = bench.t._cb
 
     def on_ack(ev: dict) -> None:
@@ -44,7 +44,14 @@ def _wire_bridge_ack(bench, bridge, proto_v1) -> None:
         if orig.on_param_ack:
             orig.on_param_ack(ev)
 
-    bench.t._cb = dataclasses.replace(orig, on_param_ack=on_ack)
+    def on_param(ev: dict) -> None:
+        bridge._on_param(ev)
+        if orig.on_param:
+            orig.on_param(ev)
+
+    bench.t._cb = dataclasses.replace(
+        orig, on_param_ack=on_ack, on_param=on_param,
+    )
 
 
 def _coalescer_intent(co, pid: str) -> dict | None:
@@ -63,35 +70,37 @@ def _wait_set_param(bench, before: int, set_param_type: int) -> Any:
     raise AssertionError("timed out for SET_PARAM")
 
 
-def _assert_write_confirmed(bridge, pid: str, value: float) -> dict:
-    with bridge._lock:
-        wr = dict(bridge._param_write[pid])
-    assert wr.get("status") in ("confirmed", "unchanged"), wr
-    assert wr.get("pending") is None, wr
-    assert abs(float(wr.get("confirmed", 0)) - value) < 1e-6, wr
-    return wr
+def assert_param_live(bridge, pid: str, value: float) -> dict:
+    live = bridge.get_state()["param_live"]["by_id"][pid]
+    assert live.get("status") != "pending", live
+    assert live.get("pending") is None, live
+    assert live.get("status") in ("live", "confirmed", "unchanged"), live
+    assert abs(float(live["value"]) - value) < 1e-6, live
+    return live
 
 
-def _complete_set_param(
+def _complete_set_param_production(
     bench, frame, bridge, pid: str, param_write,
 ) -> dict:
+    """ACK/PARAM/readback only — no manual coalescer injection."""
     bench.answer_with_module(frame)
-    bench.quiet(0.1)
-    idx = _index(bench.module, pid)
-    val = struct.unpack_from("<f", frame.payload, 7)[0]
-    bench.t._params.note_param(idx, val, bench.clock())
-    bench.quiet(0.05)
-    bench.clock.advance(param_write.PARAM_CONFIRM_S + 0.15)
-    bench.quiet(0.08)
+    deadline = float(bench.clock()) + 8.0
+    while float(bench.clock()) < deadline:
+        bench.quiet(0.04)
+        bench.clock.advance(0.04)
+        live = bridge.get_state()["param_live"]["by_id"][pid]
+        if live.get("status") != "pending" and live.get("pending") is None:
+            if live.get("status") in ("confirmed", "unchanged", "live"):
+                break
+        if float(bench.clock()) > deadline - 3.0:
+            bench.clock.advance(param_write.PARAM_CONFIRM_S + 0.1)
     return bridge.get_state()["param_live"]["by_id"][pid]
 
 
 def run_refuse_refuse_write_probe() -> dict[str, Any]:
-    """Two host refusals, allowed write; report gen mismatch and/or stuck pending."""
     param_write, PultBridge, proto_v1 = _modules()
     Bench, temp_settings_path = _bench_deps()
     set_param_type = proto_v1.MSG_SET_PARAM
-
     pid = "tone.hpf_on"
     b = Bench()
     out: dict[str, Any] = {
@@ -100,6 +109,7 @@ def run_refuse_refuse_write_probe() -> dict[str, Any]:
         "mismatch": False,
         "pending_after_ack": False,
         "status_after_ack": None,
+        "value_after_ack": None,
         "error": None,
     }
     try:
@@ -116,16 +126,12 @@ def run_refuse_refuse_write_probe() -> dict[str, Any]:
         }
         bridge._state["port_open"] = True
         bridge._state["link_status"] = "online"
-
         bridge._transport = None
-        r1 = bridge.set_param(pid, 1.0)
-        r2 = bridge.set_param(pid, 0.0)
-        if r1.get("ok") or r2.get("ok"):
+        if bridge.set_param(pid, 1.0).get("ok") or bridge.set_param(pid, 0.0).get("ok"):
             out["error"] = "expected two host refusals"
             return out
-
         bridge._transport = b.t
-        _wire_bridge_ack(b, bridge, proto_v1)
+        _wire_bridge_transport(b, bridge, proto_v1)
         hit = bridge.set_param(pid, 1.0)
         if not hit.get("ok"):
             out["error"] = "expected allowed write: " + str(hit)
@@ -146,10 +152,10 @@ def run_refuse_refuse_write_probe() -> dict[str, Any]:
                 out["co_gen"] = int(q["generation"])
         if out["co_gen"] is not None and out["bridge_gen"] is not None:
             out["mismatch"] = int(out["co_gen"]) != int(out["bridge_gen"])
-
         frame = _wait_set_param(b, before, set_param_type)
-        live = _complete_set_param(b, frame, bridge, pid, param_write)
+        live = _complete_set_param_production(b, frame, bridge, pid, param_write)
         out["status_after_ack"] = live.get("status")
+        out["value_after_ack"] = live.get("value")
         out["pending_after_ack"] = live.get("status") == "pending"
     except Exception as exc:  # noqa: BLE001
         out["error"] = str(exc)
@@ -158,13 +164,14 @@ def run_refuse_refuse_write_probe() -> dict[str, Any]:
     return out
 
 
-def run_refuse_refuse_write_green() -> None:
+def run_refuse_refuse_write_green() -> list[tuple[str, dict]]:
+    """Returns public param_live rows after each confirm."""
     param_write, PultBridge, proto_v1 = _modules()
     Bench, temp_settings_path = _bench_deps()
     set_param_type = proto_v1.MSG_SET_PARAM
-
     pid = "tone.hpf_on"
     pid2 = "tone.ls_gain"
+    confirmed: list[tuple[str, dict]] = []
     b = Bench()
     try:
         b.bring_up()
@@ -172,25 +179,27 @@ def run_refuse_refuse_write_green() -> None:
             clock=b.clock, settings_path=temp_settings_path("fix3_gen_green"),
         )
         bridge._model = b.t._model.model
+        link_sess = int(b.t._link.session_id)
+        link_boot = int(b.t._link.device.boot_id)
         bridge._state["link"] = {
             "can_write": True,
             "role": proto_v1.ROLE_CONTROLLER,
-            "session_id": int(b.t._link.session_id),
-            "boot_id": int(b.t._link.device.boot_id),
+            "session_id": link_sess,
+            "boot_id": link_boot,
         }
         bridge._state["port_open"] = True
         bridge._state["link_status"] = "online"
-
         bridge._transport = None
         assert not bridge.set_param(pid, 1.0).get("ok")
         assert not bridge.set_param(pid, 0.0).get("ok")
-
         bridge._transport = b.t
-        _wire_bridge_ack(b, bridge, proto_v1)
+        _wire_bridge_transport(b, bridge, proto_v1)
         hit = bridge.set_param(pid, 1.0)
         assert hit.get("ok"), hit
         bridge_gen = int(hit["generation"])
-
+        pending_live = bridge.get_state()["param_live"]["by_id"][pid]
+        assert pending_live["status"] == "pending"
+        assert int(pending_live["generation"]) == bridge_gen
         before = len(b.frames())
         for _ in range(100):
             b.quiet(0.02)
@@ -199,33 +208,48 @@ def run_refuse_refuse_write_green() -> None:
             if q is not None and [f for f in b.frames()[before:] if f.type == set_param_type]:
                 break
         q = _coalescer_intent(b.t._params, pid)
-        assert q is not None
-        assert int(q["generation"]) == bridge_gen
-
+        assert q is not None and int(q["generation"]) == bridge_gen
         frame = _wait_set_param(b, before, set_param_type)
-        _complete_set_param(b, frame, bridge, pid, param_write)
-        _assert_write_confirmed(bridge, pid, 1.0)
-
+        _complete_set_param_production(b, frame, bridge, pid, param_write)
+        live1 = assert_param_live(bridge, pid, 1.0)
+        confirmed.append((pid + "@1.0", live1))
         hit_c1 = bridge.set_param(pid, 1.0)
         hit_c2 = bridge.set_param(pid, 0.0)
         assert hit_c1.get("ok") and hit_c2.get("ok")
         assert int(hit_c2["generation"]) > int(hit_c1["generation"])
-        before2 = len(b.frames())
-        frame2 = _wait_set_param(b, before2, set_param_type)
+        pl = bridge.get_state()["param_live"]["by_id"][pid]
+        assert int(pl["generation"]) == int(hit_c2["generation"])
+        frame2 = _wait_set_param(b, len(b.frames()) - 1, set_param_type)
         val = struct.unpack_from("<f", frame2.payload, 7)[0]
-        assert abs(val - 0.0) < 1e-6, "coalesced value must be newest"
-        q2 = _coalescer_intent(b.t._params, pid)
-        if q2 is not None:
-            assert int(q2["generation"]) == int(hit_c2["generation"])
-
-        _complete_set_param(b, frame2, bridge, pid, param_write)
-        _assert_write_confirmed(bridge, pid, 0.0)
-
+        assert abs(val) < 1e-6
+        _complete_set_param_production(b, frame2, bridge, pid, param_write)
+        live_c = assert_param_live(bridge, pid, 0.0)
+        confirmed.append((pid + "@coalesce0", live_c))
         hit2 = bridge.set_param(pid2, -2.0)
         assert hit2.get("ok"), hit2
-        before3 = len(b.frames())
-        frame3 = _wait_set_param(b, before3, set_param_type)
-        _complete_set_param(b, frame3, bridge, pid2, param_write)
-        _assert_write_confirmed(bridge, pid2, -2.0)
+        assert int(bridge.get_state()["param_live"]["by_id"][pid2]["generation"]) == int(
+            hit2["generation"],
+        )
+        frame3 = _wait_set_param(b, len(b.frames()) - 1, set_param_type)
+        _complete_set_param_production(b, frame3, bridge, pid2, param_write)
+        live2 = assert_param_live(bridge, pid2, -2.0)
+        confirmed.append((pid2, live2))
+        stale_sess = int(bridge._state["link"]["session_id"]) - 1
+        bridge._on_param_ack({
+            "param_id": pid2,
+            "kind": "confirmed",
+            "status": "confirmed",
+            "generation": int(hit2["generation"]),
+            "value": -2.0,
+            "intent": {
+                "session_id": stale_sess,
+                "boot_id": link_boot,
+                "generation": int(hit2["generation"]),
+                "index": _index(b.module, pid2),
+            },
+        })
+        still = bridge.get_state()["param_live"]["by_id"][pid2]
+        assert still.get("status") != "pending" and abs(float(still["value"]) + 2.0) < 1e-6
+        return confirmed
     finally:
         b.stop()

@@ -1007,12 +1007,16 @@ class PultBridge:
         for param in model.params:
             value = model.value(param.index)
             extra = self._param_write.get(param.param_id) or {}
+            status = str(extra.get("status") or "live")
+            confirmed_val = extra.get("confirmed")
+            if status in ("confirmed", "unchanged") and confirmed_val is not None:
+                value = float(confirmed_val)
             link = self._state.get("link") or {}
             by_id[param.param_id] = {
                 "value": None if value is None else float(value),
                 "text": ui_model.format_value(param, value),
                 "pending": extra.get("pending"),
-                "status": extra.get("status") or "live",
+                "status": status,
                 "generation": extra.get("generation"),
                 "error": extra.get("error") or "",
                 "error_text": extra.get("error_text") or "",
@@ -1640,9 +1644,19 @@ class PultBridge:
             if not pid:
                 return
             spid = str(pid)
+            intent = info.get("intent") or {}
+            link = self._state.get("link") or {}
+            link_sess = int(link.get("session_id") or 0)
+            link_boot = int(link.get("boot_id") or 0)
+            if intent.get("session_id") is not None and link_sess:
+                if int(intent["session_id"]) != link_sess:
+                    return
+            if intent.get("boot_id") is not None and link_boot:
+                if int(intent["boot_id"]) != link_boot:
+                    return
             ack_gen = int(
                 info.get("generation")
-                or (info.get("intent") or {}).get("generation")
+                or intent.get("generation")
                 or 0
             )
             cur = self._param_write.get(spid) or {}
