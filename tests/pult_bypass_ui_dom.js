@@ -10,7 +10,8 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
-const APP = path.join(__dirname, "..", "ui", "app.js");
+const APP = process.env.PULT_APP_JS
+  || path.join(__dirname, "..", "ui", "app.js");
 
 function fail(msg) {
   console.error("FAIL " + msg);

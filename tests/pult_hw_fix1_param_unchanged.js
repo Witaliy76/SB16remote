@@ -1,8 +1,8 @@
 "use strict";
 
 /**
- * HPF stale confirmedText: primes paramLocal via the real chip+set_param path
- * (no seedParamLocal). Fails on base 35001f15 before paramWriteSettled fix.
+ * HPF stale confirmedText: chip + set_param (no seedParamLocal).
+ * RED on base 35001f15: paramLocal keeps confirmedText after unchanged readback.
  */
 
 const { bootApp } = require("./pult_d164_meter_display_dom.js");
@@ -16,16 +16,13 @@ function sleep(ms) {
 }
 
 async function main() {
-  const calls = [];
-  window.call = function (method, id, value) {
-    if (method === "set_param") {
-      calls.push({ method: method, id: id, value: value });
-      return Promise.resolve({ ok: true, generation: 2, value: value });
-    }
-    if (method === "get_state") {
-      return Promise.resolve(null);
-    }
-    return Promise.resolve({ ok: true });
+  window.pywebview = {
+    api: {
+      set_param: function (_id, value) {
+        return Promise.resolve({ ok: true, generation: 2, value: value });
+      },
+      get_state: function () { return Promise.resolve(null); },
+    },
   };
 
   bootApp();
@@ -89,12 +86,14 @@ async function main() {
   const chip = row && row.querySelector(".pchip");
   assert(chip, "chip missing");
   chip.click();
-  await sleep(30);
+  await sleep(20);
+  chip.dispatchEvent({ type: "blur" });
+  await sleep(5);
 
   const loc = ui.getParamLocal("tone.hpf_on");
-  assert(loc && loc.confirmedText === "выкл",
+  assert(loc && loc.gen === 2, "set_param generation expected");
+  assert(loc.confirmedText === "выкл",
     "expected confirmedText from send-time live, got " + (loc && loc.confirmedText));
-  assert(loc.preview === 1, "expected preview 1 after click");
 
   ui.applyState({
     demo: false,
@@ -126,6 +125,9 @@ async function main() {
   assert(chip.textContent === "вкл", "chip must follow readback, got " + chip.textContent);
   assert(!meta || meta.textContent.indexOf("выкл") === -1,
     "stale confirmedText in meta: " + (meta && meta.textContent));
+  const locAfter = ui.getParamLocal("tone.hpf_on");
+  assert(!locAfter || locAfter.confirmedText !== "выкл",
+    "stale confirmedText still in paramLocal: " + (locAfter && locAfter.confirmedText));
 
   console.log("OK hw-fix1 param unchanged");
 }
