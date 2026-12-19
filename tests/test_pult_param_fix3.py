@@ -13,7 +13,10 @@ _ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(_ROOT / "tests"))
 
-from pult_param_fix3_generation_e2e import run_refuse_refuse_write_green  # noqa: E402
+from pult_param_fix3_generation_e2e import (  # noqa: E402
+    run_refuse_refuse_write_green,
+    run_stale_layout_wire_leaves_bridge_pending,
+)
 
 
 def _optional_evidence_dir() -> pathlib.Path | None:
@@ -38,6 +41,9 @@ class TestFix3GenerationRed(unittest.TestCase):
 
 
 class TestFix3GenerationGreen(unittest.TestCase):
+    def test_stale_layout_wire_leaves_bridge_pending(self) -> None:
+        run_stale_layout_wire_leaves_bridge_pending()
+
     def test_refuse_refuse_write_e2e_confirms_and_coalesces(self) -> None:
         rows = run_refuse_refuse_write_green()
         self.assertEqual(len(rows), 4)
