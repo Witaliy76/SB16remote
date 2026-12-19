@@ -1030,6 +1030,53 @@ class PultBridge:
             "by_id": by_id,
         }
 
+    def _request_eq_curve_refresh_unlocked(self) -> None:
+        transport = self._transport
+        if transport is not None:
+            transport._eq_curve.mark_dirty()
+
+    def _merge_bypass_from_write_ack_unlocked(self, entry: dict) -> None:
+        """Keep polled bypass.on aligned with a settled write before BYPASS_STATE arrives."""
+        if entry.get("on") is None:
+            return
+        bp = dict(self._state.get("bypass") or {})
+        if not bp.get("available"):
+            return
+        kind = str(entry.get("status") or "")
+        if kind in ("rejected", "unconfirmed") or entry.get("error"):
+            return
+        bp["on"] = int(entry["on"])
+        if entry.get("transitioning") is not None:
+            bp["transitioning"] = int(entry["transitioning"])
+        self._state["bypass"] = bp
+
+    def _patch_block_catalog_enabled_unlocked(self, name: str, enabled: int) -> None:
+        cat = self._blocks_catalog
+        if cat is None or not name:
+            return
+        on = bool(int(enabled))
+        records = []
+        touched = False
+        for rec in cat.get("records") or []:
+            r = dict(rec)
+            if str(r.get("name") or "") != name:
+                records.append(r)
+                continue
+            touched = True
+            r["enabled"] = on
+            flags = int(r.get("flags") or 0)
+            if on:
+                flags |= proto_v1.SLOT_FLAG_ENABLED
+            else:
+                flags &= ~proto_v1.SLOT_FLAG_ENABLED
+            r["flags"] = flags
+            records.append(r)
+        if not touched:
+            return
+        cat = dict(cat)
+        cat["records"] = records
+        self._blocks_catalog = cat
+
     def _block_live_unlocked(self) -> Optional[dict]:
         cat = self._blocks_catalog
         if cat is None:
@@ -1697,6 +1744,7 @@ class PultBridge:
                 self._param_write_gen[spid] = wire_gen
             if spid.startswith("tone.") and kind in ("confirmed", "readback"):
                 self._eq_config_epoch += 1
+                self._request_eq_curve_refresh_unlocked()
 
     def _on_blocks(self, info: Optional[dict]) -> None:
         with self._lock:
@@ -1741,6 +1789,12 @@ class PultBridge:
                 entry["error"] = reason or kind or "failed"
                 entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
             self._block_write[name] = entry
+            if kind == "confirmed" and info.get("enabled") is not None:
+                stt = str(entry.get("status") or "")
+                if stt in ("confirmed", "unchanged", "readback", "clamped"):
+                    self._patch_block_catalog_enabled_unlocked(
+                        name, int(info["enabled"]),
+                    )
 
     def _on_block(self, ev: dict) -> None:
         with self._lock:
@@ -1821,6 +1875,7 @@ class PultBridge:
                         }
             if param_id.startswith("tone.") and float(model.values[index]) != float(ev["value"]):
                 self._eq_config_epoch += 1
+                self._request_eq_curve_refresh_unlocked()
             self._model = replace(
                 model,
                 values=tuple(values),
@@ -1966,6 +2021,8 @@ class PultBridge:
                 entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
             self._bypass_write = entry
             self._state["bypass_write"] = dict(entry)
+            if kind in ("confirmed", "readback", "transitioning"):
+                self._merge_bypass_from_write_ack_unlocked(entry)
 
     def _on_eq_curve(self, snap: Optional[dict]) -> None:
         with self._lock:

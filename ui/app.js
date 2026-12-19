@@ -776,6 +776,28 @@
     return BYPASS_WARN_TEXT;
   }
 
+  function authoritativeBypassOn(st) {
+    const bp = st.bypass || {};
+    const wr = st.bypass_write || {};
+    if (!bp.available) return 0;
+    const pending = wr.status === "pending" || wr.pending != null;
+    if (pending && wr.on != null) {
+      return Number(wr.on) === 1 ? 1 : 0;
+    }
+    if (wr.on != null && !pending
+        && (wr.status === "confirmed" || wr.status === "unchanged"
+          || wr.status === "readback" || wr.status === "transitioning")) {
+      if (bp.on == null || Number(bp.on) !== Number(wr.on)) {
+        return Number(wr.on) === 1 ? 1 : 0;
+      }
+    }
+    if (wr.on != null && !pending && wr.status === "confirmed"
+        && Number(bp.transitioning) === 1 && Number(wr.transitioning) === 0) {
+      return Number(wr.on) === 1 ? 1 : 0;
+    }
+    return Number(bp.on) === 1 ? 1 : 0;
+  }
+
   function applyBypassUi(st) {
     const btn = document.querySelector(".btn.bypass");
     if (!btn) return;
@@ -784,13 +806,14 @@
     const offline = !st.port_open || st.link_status === "offline" || !bp || !bp.available;
     const pending = wr.status === "pending" || wr.pending != null;
     const rejected = wr.status === "rejected";
-    const transitioning = !!(bp && Number(bp.transitioning) === 1);
+    const transitioning = !!(bp && Number(bp.transitioning) === 1)
+      || wr.status === "transitioning";
     let phase = "confirmed";
     if (offline) phase = "unavailable";
     else if (pending) phase = "pending";
     else if (rejected) phase = "rejected";
     else if (transitioning) phase = "transitioning";
-    const on = !!(bp && Number(bp.on) === 1);
+    const on = authoritativeBypassOn(st) === 1;
     btn.dataset.bypassState = phase;
     btn.disabled = phase === "unavailable" || phase === "pending"
       || !!(st.model && st.model.read_only === true);
@@ -812,8 +835,7 @@
       btn.addEventListener("click", function () {
         if (btn.disabled) return;
         const cur = lastState || {};
-        const curBp = cur.bypass || {};
-        const onNow = Number(curBp.on) === 1 ? 1 : 0;
+        const onNow = authoritativeBypassOn(cur);
         const next = onNow ? 0 : 1;
         // The warning is only before enabling. Returning to processed does not ask.
         if (next === 1 && !window.confirm(bypassWarning(cur))) return;
@@ -1661,6 +1683,11 @@
     }
   }
 
+  function paramWriteSettled(item) {
+    return !!(item && (item.status === "live" || item.status === "confirmed"
+      || item.status === "unchanged"));
+  }
+
   function paintParamRowDisplay(row, item, options) {
     options = options || {};
     const id = row.dataset.id;
@@ -1670,7 +1697,13 @@
     let editing = options.editing != null
       ? options.editing
       : ((control && paramGesture === control) || (chipCtl && paramGesture === chipCtl));
-    const loc = paramLocalById[id];
+    let loc = paramLocalById[id];
+    if (loc && item && snapshotFreshForLocal(item, loc) && paramWriteSettled(item)
+        && loc.preview != null
+        && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6) {
+      delete paramLocalById[id];
+      loc = undefined;
+    }
     const foreignSnap = !!(loc && item && !snapshotFreshForLocal(item, loc));
     const metaItem = foreignSnap && loc && loc.confirmedText != null
       ? Object.assign({}, item, { text: loc.confirmedText })
@@ -1692,7 +1725,7 @@
       && genMatchesOp
       && Number(item.generation) >= Number(loc.gen)
       && !showPending
-      && (item.status === "live" || item.status === "confirmed");
+      && paramWriteSettled(item);
     if (authWins) {
       if (control && paramGesture === control) {
         disarmParamGesture(control, control._paramGestureToken);
@@ -3691,6 +3724,10 @@
     getParamLocal: function (id) {
       const loc = paramLocalById[id];
       return loc ? Object.assign({}, loc) : null;
+    },
+    seedParamLocal: function (id, loc) {
+      if (loc) paramLocalById[id] = loc;
+      else delete paramLocalById[id];
     },
     disarmParamGesture: disarmParamGesture,
     pollState: pollState,

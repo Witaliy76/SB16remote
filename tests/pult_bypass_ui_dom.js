@@ -423,6 +423,20 @@ async function main() {
   assert(btn().dataset.bypassState === "unavailable", "unavailable state is " + btn().dataset.bypassState);
   assert(btn().disabled, "unavailable stayed enabled");
 
+  apply(state({
+    bypass: { on: 0, transitioning: 0 },
+    bypass_write: {
+      status: "confirmed", pending: null, on: 1, transitioning: 0,
+      error: "", error_text: "",
+    },
+  }));
+  assert(btn().classList.contains("on"),
+    "confirmed bypass write ahead of BYPASS_STATE, class=" + btn().className);
+  calls.length = 0;
+  btn().click();
+  assert(JSON.stringify(calls) === "[0]",
+    "authoritative ON must map next click to OFF, got " + JSON.stringify(calls));
+
   apply(state({ bypass: { on: 0, available: true } }));
   nextResult = { ok: false, reason: "unauthorized" };
   calls.length = 0;
