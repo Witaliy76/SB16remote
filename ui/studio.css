@@ -292,3 +292,35 @@
 .sg-editor.sg-ms .agc-col:not(.sg-side) .m-lab::after{content:" · Mid"}
 
 @media(max-width:960px){.sg-agc-details{grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr))}}
+
+/* Studio multiband editor */
+#strips.studio .sg-editor[data-strip=multiband] > :is(.meter-fixed,.adv-toggle,.strip-sep){display:none}
+#strips.studio .sg-editor[data-strip=multiband] .plist{display:flex;flex-direction:column;gap:5px;overflow:visible;padding:0}
+.sg-editor[data-strip=multiband] .plist > *{flex:none}
+.mb-rack,.mb-top,.mb-cross,.mb-master,.mb-quality .pctl{display:flex;gap:6px}
+.sg-editor[data-strip=multiband] .plist .mb-rack{flex:1 0 auto}
+.mb-band,.mb-cross,.mb-master,.mb-quality{border:1px solid #53605c;border-radius:7px;background:linear-gradient(#252b2a,#111414);padding:4px}
+.mb-band{display:flex;flex:1;min-width:0;flex-direction:column}
+.mb-title{color:#acf0b3;font-size:14px;font-weight:600;text-align:center}
+.mb-top{flex:1;min-height:118px;margin:4px 0;gap:2px}
+.mb-level{flex:1;display:flex;flex-direction:column;align-items:center;font-size:11px;gap:5px;min-width:0}
+.mb-level i{position:relative;width:min(21px,85%);flex:1;background:#0a100e;mask-image:repeating-linear-gradient(#000 0 4px,transparent 4px 6px)}
+.mb-level i::after{content:"";position:absolute;inset:0;transform-origin:bottom;transform:scaleY(var(--level,0));background:linear-gradient(#a9ff38,#26d968)}
+.mb-level.gr i::after{transform-origin:top;background:#ffbe38}
+.mb-level output{color:#61edf5;font:600 11px "Segoe UI";font-variant-numeric:tabular-nums}
+#strips.studio .sg-editor[data-strip=multiband] .prow{display:grid;grid-template-areas:"lab val" "ctl ctl" "pmeta pmeta";grid-template-columns:1fr auto;align-items:center;gap:0 2px;padding:1px 0}
+#strips.studio .sg-editor[data-strip=multiband] [hidden],.sg-editor[data-strip=multiband] .adv-mark::after,.sg-editor[data-strip=multiband] .pmeta:empty,.mb-quality:has(select) .pval{display:none}
+.sg-editor[data-strip=multiband] .plab{font-size:12px;color:#ddd}
+.sg-editor[data-strip=multiband] .pval{font-size:12px;color:#56edf4;background:#080e0f;border-radius:3px;padding:1px 3px}
+#strips.studio .sg-editor[data-strip=multiband] .mb-band .mb-offset{grid-template-areas:"lab" "ctl" "val";grid-template-columns:1fr;grid-template-rows:auto 1fr auto;justify-items:center;order:1;padding:0;min-width:40px}
+.mb-offset .pctl{position:relative;align-self:stretch;width:25px}
+#strips.studio .mb-offset input[type=range]{position:absolute;inset:0;writing-mode:vertical-lr;direction:rtl;width:25px;height:100%;margin:0;background:linear-gradient(90deg,transparent 32%,#030505 35% 65%,#777 68%,transparent 71%)}
+#strips.studio .mb-offset input[type=range]::-webkit-slider-thumb{width:24px;height:16px;background:var(--steel);border-radius:3px}
+.mb-offset .punit{display:none}
+#strips.studio .sg-editor[data-strip=multiband] .prow:not(.mb-offset) input{display:block;width:100%;min-width:0;height:17px;margin:0}
+#strips.studio .sg-editor[data-strip=multiband] .prow:not(.mb-offset) input::-webkit-slider-thumb{width:13px;height:13px}
+#strips.studio .sg-editor[data-strip=multiband] .mb-quality .prow{grid-template-areas:"lab ctl" "pmeta pmeta";grid-template-columns:auto 1fr;gap:0 15px}
+.mb-quality button,.mb-cross .prow,.mb-master .prow{flex:1}
+.mb-quality button[aria-pressed=true]{color:#a6ff70;background:#133e1e;border-color:#76cc50}
+.mb-cross,.mb-master{align-items:center;gap:15px}
+@media(max-width:980px){.mb-rack,.mb-cross,.mb-master{flex-wrap:wrap}.mb-band{min-width:135px}.mb-cross .prow,.mb-master .prow{min-width:118px}}

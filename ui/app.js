@@ -774,6 +774,7 @@
   var EMPTY_LUFS = { m: null, s: null, station: null, station_valid: false };
 
   function applyWidgetMeters(w) {
+    paintBandLevels(w?.multiband);
     applyAgc(w && w.agc2 ? w.agc2 : EMPTY_AGC);
     if (w && w.multiband) applyMultiband(w.multiband);
     else blankMultiband();
@@ -1955,6 +1956,7 @@
       if (!item) continue;
       paintParamRowDisplay(row, item, {});
     }
+    syncMultiband(document.querySelector('#strips [data-strip="multiband"]'),live.by_id["multiband.quality"]);
     syncAgc(document.querySelector('#strips [data-strip="agc2"]'),live.by_id["agc2.mode"]);
     studioSync(document.querySelector('section[data-strip="tone"]'));
   }
@@ -2672,7 +2674,7 @@
   }
 
   function applyAdvancedVisibility(slotName, section) {
-    const show = !!advShown[slotName];
+    const show = slotName==="multiband" && !!section.querySelector(".mb-rack") || !!advShown[slotName];
     const rows = section.querySelectorAll(".plist .prow");
     for (let i = 0; i < rows.length; i++) {
       if (rows[i].dataset.advanced === "1") rows[i].classList.toggle("hidden", !show);
@@ -2762,6 +2764,7 @@
         for (const other of grid.children) other.inert = other !== card;
         grid.classList.add("sg-editing");
         card.classList.add("sg-editor");
+        if (card.dataset.strip==="multiband") paintBandLevels(null);
         if (card._toneInModel) {
           studioGraph(card);
           card._sgGraph?.sync();
@@ -3155,6 +3158,106 @@
     node.insertBefore(wrap, anchor);
   }
 
+  function setupMultiband(card) {
+    const list = card.querySelector(".plist");
+    const rows = new Map(Array.from(list.querySelectorAll(".prow"), r=>[r.dataset.id,r]));
+    const box = (parent, name) => {
+      const el = document.createElement("div");
+      el.className = name;
+      parent.append(el);
+      return el;
+    };
+    function place(parent,id,title) {
+      const row = rows.get("multiband."+id);
+      if (!row) return null;
+      const label = row.querySelector(".plab");
+      if (label) {
+        label.title = label.textContent;
+        label.textContent = title;
+      }
+      parent.append(row);
+      return row;
+    }
+    const quality = box(list,"mb-quality");
+    const q = place(quality,"quality","Mode");
+    const select = q?.querySelector("select");
+    if (select?.options.length) {
+      select.hidden = true;
+      for (const opt of select.options) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.value = opt.value;
+        button.textContent = ({eco:"Eco 3",normal:"Normal 4",hq:"HQ 6"})[opt.text] || opt.text;
+        button.disabled = select.disabled;
+        button.onclick = () => {
+          if (select.disabled || select.value===button.value) return;
+          armParamGesture(select);
+          select.value = button.value;
+          select.dispatchEvent(new Event("change",{bubbles:true}));
+          disarmParamGesture(select,select._paramGestureToken);
+        };
+        select.parentNode.append(button);
+      }
+    }
+    const rack = box(list,"mb-rack");
+    for (let i=1;i<=6;i++) {
+      const band = box(rack,"mb-band");
+      box(band,"mb-title").textContent = "Band "+i;
+      const top = box(band,"mb-top");
+      for (const key of ["in","gr","out"]) {
+        const level = box(top,"mb-level "+key);
+        level.dataset.key = key+"_db";
+        level.title = key==="gr" ? "Ослабление от 0 до −24 дБ" : "Уровень от −60 до 0 dBFS";
+        level.innerHTML = "<span>"+key.toUpperCase()+"</span><i></i><output>—</output>";
+      }
+      place(top,"thr_"+i+"_ofs_db","Offset")?.classList.add("mb-offset");
+      place(band,"ratio_"+i,"Ratio");
+      place(band,"attack_"+i+"_ms","Attack");
+      place(band,"release_"+i+"_ms","Release");
+      place(band,"makeup_"+i+"_db","Makeup");
+    }
+    const cross = box(list,"mb-cross");
+    box(cross,"mb-title").textContent = "Crossover · oct";
+    for (let i=1;i<=5;i++) {
+      const row = place(cross,"xover_"+i+"_ofs_oct",i+" / "+(i+1));
+      if (row) row.dataset.boundary = i;
+    }
+    const master = box(list,"mb-master");
+    place(master,"knee_db","Knee");
+    place(master,"master_attack","Master Attack");
+    place(master,"master_release","Master Release");
+    for (const r of rows.values()) if (r.parentElement===list) list.append(r);
+    syncMultiband(card,lastState?.param_live?.by_id?.["multiband.quality"]);
+  }
+
+  function syncMultiband(card,item) {
+    if (!card) return;
+    const select = card.querySelector(".mb-quality select");
+    for (const button of card.querySelectorAll(".mb-quality button")) {
+      button.disabled = !select || select.disabled;
+      button.setAttribute("aria-pressed",String(item?.value!=null && Number(button.value)===Number(item.value)));
+    }
+    const name = item?.value!=null ? select?.options[Number(item.value)]?.text || item.text : null;
+    const count = ({eco:3,normal:4,hq:6})[name] || 6;
+    card.querySelectorAll(".mb-band").forEach((band,i)=>{band.hidden=i>=count;});
+    for (const row of card.querySelectorAll("[data-boundary]")) row.hidden=Number(row.dataset.boundary)>=count;
+  }
+
+  function paintBandLevels(w) {
+    const card = els.mbMeters?.closest(".sg-editor");
+    if (!card) return;
+    card.querySelectorAll(".mb-band").forEach((panel,i)=>{
+      const band = i<w?.active_bands && w.bands?.[i];
+      for (const el of panel.querySelectorAll(".mb-level")) {
+        const db = band && !band.neutral ? band[el.dataset.key] : null;
+        const valid = Number.isFinite(db);
+        const ratio = el.dataset.key==="gr_db" ? -db/24 : 1+db/60;
+        el.style.setProperty("--level",valid ? Math.min(1,Math.max(0,ratio)) : 0);
+        el.querySelector("output").textContent = valid ? dbText(db) : "—";
+      }
+    });
+  }
+
   function setupAgc(card) {
     const list = card.querySelector(".plist");
     const rows = new Map(Array.from(list.querySelectorAll(".prow"), r=>[r.dataset.id,r]));
@@ -3237,6 +3340,7 @@
     wrapMeterWidgetBlock(node);
     node.appendChild(buildParamList(col));
     if (col.slot_name==="agc2") setupAgc(node);
+    if (col.slot_name==="multiband") setupMultiband(node);
     const adv = buildAdvancedToggle(col, node);
     if (adv) node.appendChild(adv);
     applyAdvancedVisibility(col.slot_name, node);
