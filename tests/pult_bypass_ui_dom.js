@@ -111,6 +111,10 @@ class El {
     (this._listeners[type] || (this._listeners[type] = [])).push(fn);
   }
   removeEventListener() {}
+  closest(selector) {
+    for (let node=this; node; node=node.parent) if (matches(node,selector)) return node;
+    return null;
+  }
   appendChild(child) {
     if (child.parent && child.parent.removeChild) child.parent.removeChild(child);
     child.parent = this;

@@ -134,6 +134,30 @@ class El {
     for (let i = 0; i < fns.length; i++) fns[i](ev || { preventDefault: function () {} });
     return true;
   }
+  get parentNode() { return this.parent; }
+  get parentElement() { return this.parent; }
+  get childElementCount() { return this.children.length; }
+  get options() { return this._options || this.children; }
+  set options(v) { this._options=v; }
+  cloneNode(deep) {
+    const copy = new El(this.tagName);
+    copy.className = this.className;
+    copy.dataset = {...this.dataset};
+    copy._text = this._text;
+    if (deep) for (const child of this.children) copy.appendChild(child.cloneNode(true));
+    return copy;
+  }
+  removeAttribute(name) {
+    delete this._attr[name];
+    if (name.startsWith("data-")) delete this.dataset[name.slice(5)];
+  }
+  append(...nodes) {
+    for (const node of nodes) this.appendChild(typeof node==="string" ? Object.assign(new El("text"),{textContent:node}) : node);
+  }
+  prepend(node) { this.insertBefore(node,this.children[0]); }
+  before(node) { this.parent.insertBefore(node,this); }
+  after(node) { this.parent.insertBefore(node,this.nextSibling); }
+  matches(sel) { return matches(this,sel); }
   appendChild(child) {
     if (child.parent && child.parent.removeChild) child.parent.removeChild(child);
     child.parent = this;
@@ -455,6 +479,8 @@ const document = {
   body: body,
   activeElement: null,
   getElementById: getElementById,
+  createComment: function () { return new El("comment"); },
+  createElementNS: function (_,tag) { return new El(tag); },
   createElement: function (tag) { return new El(tag); },
   querySelector: function (sel) {
     const all = document.querySelectorAll(sel);

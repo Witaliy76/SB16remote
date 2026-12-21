@@ -134,6 +134,25 @@ class TestModelColumnsUi(unittest.TestCase):
             time.sleep(0.1)
         return False
 
+    def _assert_model_coverage(self, js, dom):
+        # The single EQ editor mounts Frequency/Q only for the selected band.
+        count = js("""(() => {
+          const tone = document.querySelector('#strips > [data-strip=tone]');
+          tone.querySelector('.sg-open').click();
+          const buttons = tone.querySelectorAll('.eq-f-sel');
+          if (buttons.length !== 8) throw Error('expected eight EQ sections');
+          const all = new Set();
+          for (const button of buttons) {
+            button.click();
+            const ids = Array.from(document.querySelectorAll('#strips > section .prow'), r => r.dataset.id);
+            if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw Error('duplicate or missing ID');
+            ids.forEach(id => all.add(id));
+          }
+          tone.querySelector('.sg-open').click();
+          return all.size;
+        })()""")
+        self.assertEqual(count, dom["model"]["params"])
+
     def test_columns_are_built_from_the_model(self):
         def body(bridge, results):
             self.assertTrue(self._wait_model(bridge), "no model from the demo")
@@ -147,8 +166,7 @@ class TestModelColumnsUi(unittest.TestCase):
                 ["tone", "agc2", "multiband", "limiter", "out"],
                 "chain order D-106",
             )
-            total = sum(c["rows"] for c in dom["columns"])
-            self.assertEqual(total, dom["model"]["params"])
+            self._assert_model_coverage(js, dom)
             for col in dom["columns"]:
                 self.assertIn("strip-model", col["cls"])
                 self.assertFalse(col["hasNeed"], "a model column keeps the 'need' note")
@@ -261,11 +279,7 @@ class TestModelColumnsUi(unittest.TestCase):
                 [c["strip"] for c in after["columns"]],
                 ["tone", "agc2", "multiband", "limiter", "out"],
             )
-            self.assertEqual(
-                sum(c["rows"] for c in after["columns"]),
-                after["model"]["params"],
-                "every parameter of the new model is present again",
-            )
+            self._assert_model_coverage(js, after)
 
         results = self._run(1, body)
         self.assertIsNone(results.get("error"), results)
@@ -351,7 +365,8 @@ class TestModelColumnsUi(unittest.TestCase):
             for _ in range(120):
                 dom = js(DOM_PROBE)
                 if dom.get("model") is None and dom["columns"] and \
-                        dom["columns"][0]["strip"] == "eq":
+                        dom["columns"][0]["strip"] == "eq" and js(
+                            "document.querySelector('#volFader')?.offsetWidth > 0"):
                     restored = dom
                     break
                 time.sleep(0.1)

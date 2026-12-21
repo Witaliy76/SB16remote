@@ -124,6 +124,9 @@ def main() -> int:
             result["mb_eco"] = w.evaluate_js(f"{MB_MODE_JS}(3)")
             result["mb_normal"] = w.evaluate_js(f"{MB_MODE_JS}(4)")
             result["mb_hq"] = w.evaluate_js(f"{MB_MODE_JS}(6)")
+            # The dashboard shows only the curve. Inspect the faders in the editor.
+            w.evaluate_js("document.querySelector('[data-strip=tone] .sg-open').click()")
+            assert w.evaluate_js("!!document.querySelector('[data-strip=tone].sg-editor')")
             result["accept"] = w.evaluate_js(f"{ACCEPT_JS}(88)")
             time.sleep(0.1)
         except Exception as exc:

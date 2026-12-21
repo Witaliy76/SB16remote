@@ -331,7 +331,10 @@
     if (bodyScroll) issues.push({ kind: "page_scroll" });
 
     document.querySelectorAll(".strip, .strips").forEach(function (el) {
-      if (el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2) {
+      // Studio can have several rows of cards. Only the outer grid may scroll vertically.
+      const scrollableGrid = el === els.strips && el.classList.contains("studio") &&
+        ["auto","scroll"].includes(getComputedStyle(el).overflowY);
+      if ((!scrollableGrid && el.scrollHeight > el.clientHeight + 2) || el.scrollWidth > el.clientWidth + 2) {
         issues.push({
           kind: "column_scroll",
           el: el.className,
@@ -2718,12 +2721,14 @@
       if (!row) continue;
       const marker = document.createComment(id);
       row.before(marker);
-      moved.push({row,marker});
+      const label = id === "tone.tilt_gain" && row.querySelector(".plab");
+      moved.push({row,marker,label,caption:label && label.textContent});
     }
     card.append(strip);
     if (!ids) studioCompression(card,strip);
     card._quick = open => {
-      for (const {row,marker} of moved) {
+      for (const {row,marker,label,caption} of moved) {
+        if (label) label.textContent = open ? caption : "Tilt";
         if (open) marker.after(row);
         else strip.append(row);
       }

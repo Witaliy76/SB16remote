@@ -121,7 +121,7 @@ PLACEHOLDERS = r"""
     // A placeholder toggle and a model row for the same parameter would show it
     // twice; count both shapes for the three ids that have placeholders.
     normSwitches: toggles?toggles.querySelectorAll('.sw').length:0,
-    normRowInList: list?!!list.querySelector('.prow[data-id="out.norm_on"]'):null,
+    groupedToggles: list?Array.from(list.querySelectorAll('.sg-output-group > .prow.placeholder-swap'), el=>el.dataset.id):[],
     duplicates: Object.keys(ids).filter(function(k){return ids[k]>1;}),
     toggleTexts: toggles?Array.prototype.map.call(toggles.children,
       function(c){return (c.textContent||'').trim();}):[]
@@ -175,7 +175,10 @@ class TestOutputColumnRegressions(unittest.TestCase):
                         w.resize(int(w.width) + dw, int(w.height) + dh)
                         time.sleep(0.35)
                 for _ in range(150):
-                    if w.evaluate_js("!!window.__pultModel") or model_version == 0:
+                    # v0 becomes visible after the startup model grace period.
+                    ready = ("!!window.__pultModel" if model_version else
+                             "document.querySelector('#strips.legacy #volFader')?.offsetWidth > 0")
+                    if w.evaluate_js(ready):
                         break
                     time.sleep(0.1)
                 time.sleep(0.6)
@@ -220,7 +223,17 @@ class TestOutputColumnRegressions(unittest.TestCase):
                 "if(" + ("false" if drawer == "expanded" else "true") + "&&open)"
                 "{document.getElementById('logToggle').click();}})()"
             )
+            time.sleep(0.35)
+            dashboard = w.evaluate_js(GEOMETRY)
+            results["dashboard"] = dashboard
+            self.assertFalse(dashboard["balOverFader"], f"dashboard balance over fader at {size}")
+            self.assertFalse(dashboard["muteOverFader"], f"dashboard mute over fader at {size}")
+            self.assertGreaterEqual(dashboard["fader"]["h"], 36)
+            self.assertGreaterEqual(dashboard["fixed"]["h"], 100)
+            # Studio exposes the parameter list when the Output editor opens.
+            w.evaluate_js("document.querySelector('[data-strip=out] .sg-open').click()")
             time.sleep(0.5)
+            self.assertTrue(w.evaluate_js("!!document.querySelector('[data-strip=out].sg-editor')"))
             g = w.evaluate_js(GEOMETRY)
             results["g"] = g
             self.assertTrue(g["fader"] and g["fader"]["visible"], "fader missing")
@@ -282,8 +295,8 @@ class TestOutputColumnRegressions(unittest.TestCase):
             # The three placeholder toggles became model controls in place.
             self.assertEqual(p["switches"], 0, "placeholder toggle left next to the model control")
             self.assertEqual(p["swaps"], 3)
-            # ... and "Нормализация" is NOT also in the list.
-            self.assertFalse(p["normRowInList"])
+            # All three toggles move to their processing groups, once each.
+            self.assertCountEqual(p["groupedToggles"], ["out.norm_on", "out.loud_on", "out.night_on"])
 
         results = self._with_page(1, body)
         self.assertIsNone(results.get("error"), results)

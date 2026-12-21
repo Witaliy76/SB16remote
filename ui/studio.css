@@ -59,7 +59,7 @@
 #app:has(.studio) .device-presets:not(.sg-expanded){padding:2px 10px}
 #app:has(.studio) .device-presets:not(.sg-expanded) header{margin:0}
 .sg-presets{border:1px solid #68706e;border-radius:5px;padding:4px 10px;color:#dcf3ed;background:#1e2926;cursor:pointer}
-#strips.studio{grid-auto-rows:minmax(190px,1fr);gap:7px;padding:7px}
+#strips.studio{grid-auto-rows:minmax(232px,1fr);gap:7px;padding:7px}
 #strips.studio .strip{padding:5px;gap:3px}
 #strips.studio .strip-h{padding:3px 5px;min-height:30px;gap:5px}
 #strips.studio .strip-h .ro-badge:not(.is-readonly){display:none}
@@ -435,8 +435,9 @@
 #strips.studio .sg-quick .pval,.sg-compression output{display:block;font:600 13px "Segoe UI";min-width:62px;padding:2px 4px;color:#65edf8;background:#080e0f;border-radius:4px;text-align:center}
 #strips.studio .sg-quick .eq-special-on-row{display:flex;flex:none}
 #strips.studio .sg-quick .eq-special-on-row :is(.plab,.pval){display:none}
-#strips.studio .sg-quick .sg-filter-control .plab{font-size:0}
-#strips.studio .sg-quick .sg-filter-control .plab::before{content:"Tilt";font-size:13px}
 .sg-compression small{grid-column:1/-1;color:#ffc36a}
 
 #app:has(#strips:not(.studio,.legacy)) .device-presets{display:none}
+
+/* A read-only fader must not advertise a drag gesture. */
+#strips.studio .strip input[type=range]:disabled{cursor:not-allowed!important}

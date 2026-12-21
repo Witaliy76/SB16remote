@@ -111,6 +111,11 @@ class El {
     const i = list.indexOf(fn);
     if (i >= 0) list.splice(i, 1);
   }
+  closest(selector) {
+    for (let node=this; node; node=node.parent) if (matches(node,selector)) return node;
+    return null;
+  }
+  append(...nodes) { for (const node of nodes) this.appendChild(node); }
   appendChild(child) {
     if (child.parent && child.parent.removeChild) child.parent.removeChild(child);
     child.parent = this;

@@ -173,6 +173,17 @@ class TestMinimumSizeShotMatchesMeasurements(unittest.TestCase):
                 hwnd = find_pult_window("SB16 2-2b shot")
                 if hwnd:
                     res["bmp"] = capture(hwnd, bmp_path)
+                # Verify the bottom controls can actually be reached on a short screen.
+                self.assertTrue(ev("""(() => {
+                    const grid = document.getElementById('strips');
+                    grid.scrollTop = grid.scrollHeight;
+                    const b = document.getElementById('balSlider').getBoundingClientRect();
+                    const g = grid.getBoundingClientRect();
+                    return b.bottom <= g.bottom + 1 && b.top >= g.top && grid.scrollWidth <= grid.clientWidth + 1;
+                })()"""))
+                ev("document.querySelector('[data-strip=out] .sg-open').click()")
+                time.sleep(0.3)
+                res["editor"] = ev(RECTS)
             except Exception as exc:
                 res["error"] = repr(exc)
             finally:
@@ -205,14 +216,12 @@ class TestMinimumSizeShotMatchesMeasurements(unittest.TestCase):
         self.assertGreaterEqual(bal_top, fader_bottom, "balance overlaps the fader")
         self.assertGreater(r["fader"][3], 40, "fader is a sliver")
 
-        # The list is entirely below the volume block and above the strip end.
-        fixed_bottom = r["fixed"][1] + r["fixed"][3]
-        list_top = r["list"][1]
-        self.assertGreaterEqual(list_top, fixed_bottom - 1.5,
-                                "the parameter list overlaps the volume block")
-        strip_bottom = r["strip"][1] + r["strip"][3]
-        self.assertLessEqual(list_top + r["list"][3], strip_bottom + 1.5,
-                             "the parameter list runs past the column")
+        # Dashboard hides processing controls. Editor shows them beside Volume.
+        self.assertEqual(r["list"][3], 0)
+        e = res["editor"]
+        self.assertGreater(e["list"][3], 0)
+        self.assertGreaterEqual(e["list"][0], e["fixed"][0] + e["fixed"][2] - 1.5)
+        self.assertLessEqual(e["list"][0] + e["list"][2], e["strip"][0] + e["strip"][2] + 1.5)
 
         # The note's own text is not clipped.
         self.assertFalse(r["noteTextClipped"])
