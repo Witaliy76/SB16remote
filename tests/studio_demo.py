@@ -44,7 +44,7 @@ def check():
         assert js("document.querySelectorAll('#strips>section').length") == len(b.get_model(-1)["columns"])
         opened = js("!!document.querySelector('.sg-open')")
         if opened:
-            shot("Dashboard")
+            pass
             js("document.querySelector('[data-strip=tone] .sg-open').click()")
         js("document.querySelector('.eq-f-sel[data-eq-sel=p2]').click()")
         ids = js("Array.from(document.querySelectorAll('.eq-detail-body .prow'),e=>e.dataset.id)")
@@ -58,9 +58,36 @@ def check():
             print(pid,live)
             assert live
         print("EQ points",len((b.get_state().get('eq_curve') or {}).get('points',[])))
+        # Exercise the actual DOM handlers, without injecting parameter state.
+        def pointer(kind, x=0, y=0):
+            js(f"""(()=>{{
+              const el=document.querySelector('.sg-dot[data-band=p2]');
+              const box=el.parentElement.getBoundingClientRect();
+              el.dispatchEvent(new PointerEvent('{kind}',{{pointerId:8,button:0,bubbles:true,
+                clientX:box.left+box.width*(.4+{x}),clientY:box.top+box.height*(.5+{y})}}))
+            }})()""")
+        assert js("document.querySelectorAll('.sg-dot:not([hidden])').length")==8
+        pointer('pointerdown')
+        pointer('pointermove',.04,-.2)
+        time.sleep(.45)
+        assert js("!!document.querySelector('.sg-dot.moving')")
+        assert js("document.querySelector('[data-param=\"tone.p2_gain\"]').valueAsNumber") > 7
+        assert wait_param_live(b,"tone.p2_gain",3,tol=.02)
+        pointer('pointercancel')
+        assert js("document.querySelector('[data-param=\"tone.p2_gain\"]').valueAsNumber")==3
+        pointer('pointerdown')
+        pointer('pointermove',.25,-.2)
+        preview=js("Array.from(document.querySelectorAll('.sg-number'),n=>n.valueAsNumber)")
+        print('Preview',preview)
+        assert 250<preview[0]<600 and preview[1]>7
+        pointer('pointerup',.25,-.2)
+        assert wait_param_live(b,"tone.p2_gain",preview[1],tol=.02)
+        assert wait_param_live(b,"tone.p2_freq",preview[0],tol=.02)
+        assert wait_param_live(b,"tone.p2_on",0)
+        print("PASS drag, neighbour clamp, cancel and disabled band")
         js("document.querySelector('.eq-f-col.eq-selected .pchip').click()")
         time.sleep(.6)
-        shot("Tone-EQ")
+        shot("Tone-EQ-Drag")
         assert js("document.querySelector('.sg-editor').scrollHeight <= document.querySelector('.sg-editor').clientHeight+2")
         js("document.querySelector('.eq-f-col.eq-selected input').value='-2'; document.querySelector('.eq-f-col.eq-selected input').dispatchEvent(new Event('input',{bubbles:true}))")
         assert wait_param_live(b,"tone.p2_gain",-2,tol=.02)

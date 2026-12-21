@@ -84,3 +84,18 @@
 #strips.studio .eq-plot polyline{stroke:#45edf4}
 #strips.studio .eq-plot.eq-stale polyline{opacity:.5;stroke-dasharray:3 2}
 #strips.studio .strip:not(.sg-editor) .ro-badge{font-size:10px}
+
+/* EQ handles and telemetry are independent layers. */
+.sg-handles{display:none}
+.sg-editor .sg-handles{display:block;position:absolute;inset:0;pointer-events:none;z-index:2}
+.sg-legend{position:absolute;right:5px;bottom:2px;color:#acd0c9;font-size:11px}
+.sg-dot{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;touch-action:none;pointer-events:auto;background:none;border:0;padding:0;cursor:grab}
+.sg-dot:after{content:"";display:block;width:10px;height:10px;background:#10292b;border:2px solid #65ced6;border-radius:50%;margin:auto}
+.sg-dot.enabled:after{background:#45edf4}
+.sg-dot.selected{z-index:3}
+.sg-dot.selected:after,.sg-dot:hover:after{border-color:#ffbe47;box-shadow:0 0 7px #ffae33}
+.sg-dot.selected.enabled:after{background:#ffbe47}
+.sg-dot.moving:after,.sg-dot.waiting:after{border-style:dashed}
+.sg-dot.moving{cursor:grabbing}
+.sg-dot:focus-visible{outline:1px solid #fff}
+#strips.studio .sg-editor .eq-curve{grid-template-columns:42px 1fr}

@@ -904,9 +904,21 @@
       svg.setAttribute("preserveAspectRatio", "none");
       plot.appendChild(svg);
     }
+    if (section._toneInModel && curve.f_min_hz>0 && curve.f_max_hz>curve.f_min_hz) {
+      const lo = curve.f_min_hz, hi = curve.f_max_hz;
+      section.querySelectorAll(".eq-x span").forEach((tick,i,all)=>{
+        const hz = [lo,100,500,1000,5000,hi][i];
+        tick.hidden = i>0 && i<all.length-1 && (hz<=lo || hz>=hi);
+        if (!tick.hidden) {
+          tick.style.left = 100*Math.log(hz/lo)/Math.log(hi/lo)+"%";
+          const label = hz>=1000 ? hz/1000+"k" : String(hz);
+          if (tick.textContent!==label) tick.textContent=label;
+        }
+      });
+    }
     const coords = curve.points.map(function (p) {
       const x = Number(p.x) * 100;
-      const y = 50 - (Number(p.db) / 12) * 50;
+      const y = 50 - (Number(p.db) / (section._toneInModel ? 15 : 12)) * 50;
       const clamped = Math.max(2, Math.min(98, y));
       return x.toFixed(1) + "," + clamped.toFixed(1);
     }).join(" ");
@@ -2066,6 +2078,7 @@
       while (box.firstChild) node.insertBefore(box.firstChild, box);
       box.remove();
     }
+    node._sgGraph?.dispose();
     if (node._toneInModel) {
       for (const part of node.querySelectorAll(".eq-detail,.eq-controls")) part.remove();
       node._toneInModel = null;
@@ -2679,6 +2692,7 @@
     function closeEditor() {
       if (!active) return;
       const card = active;
+      card._sgGraph?.cancel();
       active = null;
       card.classList.remove("sg-editor");
       card.querySelector(".sg-open").textContent = "Открыть ›";
@@ -2689,7 +2703,10 @@
     }
     grid.classList.remove("sg-editing");
     grid.onkeydown = e => {
-      if (e.key === "Escape" && !e.defaultPrevented) closeEditor();
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        if (active?.querySelector(".sg-dot.moving")) active._sgGraph.cancel();
+        else closeEditor();
+      }
     };
     grid.onclick = e => {
       if (e.target === grid) closeEditor();
@@ -2720,12 +2737,166 @@
         for (const other of grid.children) other.inert = other !== card;
         grid.classList.add("sg-editing");
         card.classList.add("sg-editor");
+        if (card._toneInModel) {
+          studioGraph(card);
+          card._sgGraph?.sync();
+        }
         card.scrollTop = 0;
         button.textContent = "Закрыть ×";
         button.focus({preventScroll:true});
 
       };
     }
+  }
+
+  // Handles represent individual parameter settings, not samples of EQ_CURVE.
+  function studioGraph(section) {
+    const plot = section.querySelector(".eq-plot");
+    const model = section._toneInModel;
+    if (!plot || !model || !plot.getBoundingClientRect || section._sgGraph) return;
+    const layer = document.createElement("div");
+    layer.className = "sg-handles";
+    plot.closest(".eq-curve").removeAttribute("aria-hidden");
+    plot.appendChild(layer);
+    const tip = document.createElement("span");
+    tip.className = "sg-legend";
+    layer.appendChild(tip);
+    const handles = new Map();
+    const read = id => liveItemForId(id)?.value;
+    const axis = () => {
+      const curve = lastState?.eq_curve;
+      const lo = Number(curve?.f_min_hz), hi = Number(curve?.f_max_hz);
+      return lo > 0 && hi > lo ? [lo,hi] : [20,20000];
+    };
+    let drag = null;
+    function valid(d) {
+      const ctx = paramContextForIntent(d.band.gain);
+      return section.isConnected && section.classList.contains("sg-editor")
+        && section.dataset.eqSelected === d.band.key && blockWritesAllowed(lastState)
+        && ctx.session_id === d.ctx.session_id && ctx.epoch === d.ctx.epoch
+        && axis().join() === d.axis.join()
+        && d.ids.every(id => read(id) === d.start[id] && liveItemForId(id)?.pending == null
+          && !paramLocalById[id] && d.ranges[id].isConnected && !d.ranges[id].disabled);
+    }
+    function finish(commit) {
+      const d = drag;
+      if (!d) return;
+      drag = null;
+      if (d.el.hasPointerCapture(d.pointer)) d.el.releasePointerCapture(d.pointer);
+      const send = commit && valid(d);
+      for (const id of d.ids) {
+        const input = d.ranges[id];
+        const row = input.closest(".prow");
+        if (!row || !input.isConnected) continue;
+        if (send && d.value[id] !== d.start[id]) {
+          armParamGesture(input);
+          input.value = String(sliderPositionFromValue(d.value[id],model[id]));
+          input.dispatchEvent(new Event("input",{bubbles:true}));
+          input.dispatchEvent(new Event("change",{bubbles:true}));
+        } else if (liveItemForId(id)) {
+          paintParamRowDisplay(row,liveItemForId(id),{});
+        }
+      }
+      if (section._sgGraph) studioSync(section);
+    }
+    function begin(e,band,el) {
+      if (drag || e.button !== 0) return;
+      el.focus({preventScroll:true});
+      setToneEqSelection(section,band.key);
+      const ranges = {}, start = {};
+      for (const id of [band.freq,band.gain]) {
+        const range = section.querySelector('.prow[data-id="'+id+'"] input[type=range]');
+        if (!range || model[id]?.read_only !== false || range.disabled || !Number.isFinite(read(id))) continue;
+        ranges[id] = range;
+        start[id] = read(id);
+      }
+      const ids = Object.keys(start);
+      const d = {el,band,ids,ranges,start,value:{...start},pointer:e.pointerId,
+        x:e.clientX,y:e.clientY,axis:axis(),box:layer.getBoundingClientRect(),
+        ctx:paramContextForIntent(band.gain)};
+      if (!ids.length || !valid(d)) return;
+      if (e.isTrusted) el.setPointerCapture(e.pointerId);
+      drag = d;
+    }
+    function move(e) {
+      const d = drag;
+      if (!d || d.pointer !== e.pointerId) return;
+      if (!valid(d)) return finish(false);
+      for (const id of d.ids) {
+        const p = model[id];
+        const freq = id === d.band.freq;
+        const delta = freq ? e.clientX-d.x : d.y-e.clientY;
+        let x = d.start[id];
+        if (Math.abs(delta) >= 2) {
+          x = freq ? x*Math.pow(d.axis[1]/d.axis[0],delta/d.box.width)
+            : x + 30*delta/d.box.height;
+          if (freq) {
+            x = Math.round(x);
+            const j = TONE_EQ_FADER_BANDS.indexOf(d.band);
+            if (j>=1 && j<=6) {
+              const low = j>1 ? read(TONE_EQ_FADER_BANDS[j-1].freq) : null;
+              const high = j<6 ? read(TONE_EQ_FADER_BANDS[j+1].freq) : null;
+              if (low != null) x = Math.max(x,Math.min(d.start[id],low+1));
+              if (high != null) x = Math.min(x,Math.max(d.start[id],high-1));
+            }
+          }
+          x = quantizeParamValue(x,p.min,p.max,p.step);
+        }
+        d.value[id] = x;
+      }
+      sync();
+    }
+    function sync() {
+      if (drag && !valid(drag)) return finish(false);
+      if (!section.classList.contains("sg-editor")) return;
+      const [lo,hi] = axis();
+      const selected = section.dataset.eqSelected;
+      const value = id => drag?.value[id] ?? liveItemForId(id)?.pending ?? paramLocalById[id]?.preview ?? read(id);
+      for (const [band,el] of handles) {
+        const hz = value(band.freq), db = value(band.gain);
+        el.hidden = !Number.isFinite(hz) || !Number.isFinite(db) || hz < lo || hz > hi;
+        if (el.hidden) continue;
+        el.style.left = 100*Math.log(hz/lo)/Math.log(hi/lo)+"%";
+        el.style.top = (50-100*db/30)+"%";
+        el.classList.toggle("selected",selected===band.key);
+        el.classList.toggle("enabled",Number(read(band.on))>=.5);
+        el.classList.toggle("moving",drag?.band===band);
+        el.classList.toggle("waiting",[band.freq,band.gain].some(id=>liveItemForId(id)?.pending!=null || paramLocalById[id]));
+        el.title = band.label+" · "+Math.round(hz)+" Hz · "+db.toFixed(1)+" dB";
+      }
+      tip.textContent = drag ? "Предпросмотр · Esc отменяет" : "Точки — настройки полос";
+      if (!drag) return;
+      for (const id of drag.ids) {
+        const range = drag.ranges[id];
+        range.value = String(sliderPositionFromValue(drag.value[id],model[id]));
+        const field = section.querySelector('.sg-number[data-param="'+id+'"]');
+        if (field) field.value = String(+drag.value[id].toFixed(paramDecimals(model[id])));
+        if (id===drag.band.gain) paintParamPreviewCell(range.closest(".prow"),liveItemForId(id),drag.value[id]);
+      }
+    }
+    for (const band of TONE_EQ_FADER_BANDS) {
+      if (!model[band.freq] || !model[band.gain]) continue;
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "sg-dot";
+      el.dataset.band = band.key;
+      el.hidden = true;
+      el.onpointerdown = e=>begin(e,band,el);
+      el.onpointermove = move;
+      el.onpointerup = e=>{if (drag?.pointer===e.pointerId) finish(true);};
+      el.onlostpointercapture = el.onpointercancel = ()=>finish(false);
+      el.onclick = e=>{if (e.detail===0) setToneEqSelection(section,band.key);};
+      layer.appendChild(el);
+      handles.set(band,el);
+    }
+    const cancel = ()=>finish(false);
+    window.addEventListener("blur",cancel);
+    section._sgGraph = {sync,cancel, dispose(){
+      window.removeEventListener("blur",cancel);
+      drag = null;
+      layer.remove();
+      section._sgGraph = null;
+    }};
   }
 
   function studioNumber(section, host, p, label) {
@@ -2784,6 +2955,7 @@
       const caption = band.label + (item && item.value != null ? " · " + formatEqFreqLabel(item) : "");
       if (button && button.textContent !== caption) button.textContent = caption;
     }
+    section._sgGraph?.sync();
   }
 
   function renderModel(model) {
@@ -3332,6 +3504,7 @@
     node._toneInModel = inModel;
     node._toneSwapped = swapped;
     ensureEqCurveBlock(node);
+    node.querySelectorAll(".eq-y span").forEach((tick,i)=>{tick.textContent=["+15","+7.5","0","−7.5","−15"][i];});
     const controls = ensureEqControls(node);
     // Discard neutral placeholder controls; retain the original curve receiver.
     for (const el of node.querySelectorAll(":scope > .eq-faders,:scope > .eq-btns")) el.remove();
