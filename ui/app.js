@@ -629,7 +629,7 @@
 
   function applyAgc(w) {
     if (!els.agcMeters) return;
-    var cols = els.agcMeters.querySelectorAll(".agc-col");
+    var cols = els.agcMeters.querySelectorAll(".agc-col:not(.sg-side)");
     if (!cols.length) return;
     var pairs = [
       [w.gain_low_db, w.gain_s_low_db],
@@ -640,8 +640,21 @@
       var bar = cols[i].querySelector(".bidir-bar");
       var lr = pairs[i][0];
       var ms = pairs[i][1];
-      // The column shows the L/R reading; M/S goes to the tooltip, since the
-      // mockup has one number per column.
+      let side = els.agcMeters.querySelector('[data-side="'+i+'"]');
+      if (!side?.classList.contains("sg-side")) {
+        side = cols[i].cloneNode(true);
+        side.classList.add("sg-side");
+        side.removeAttribute("data-agc");
+        side.querySelector(".m-lab").textContent = cols[i].querySelector(".m-lab").textContent + " · Side";
+        side.dataset.side = String(i);
+        cols[i].style.order = String(i*2);
+        side.style.order = String(i*2+1);
+        els.agcMeters.append(side);
+      }
+      const sideRead = side.querySelector(".m-read");
+      sideRead.textContent = dbText(ms) + " dB";
+      sideRead.classList.toggle("live",ms != null);
+      setBidir(side.querySelector(".bidir-bar"),ms,6);
       if (read) {
         read.textContent = dbText(lr) + " dB";
         read.classList.toggle("live", lr !== null && lr !== undefined);
@@ -1942,6 +1955,7 @@
       if (!item) continue;
       paintParamRowDisplay(row, item, {});
     }
+    syncAgc(document.querySelector('#strips [data-strip="agc2"]'),live.by_id["agc2.mode"]);
     studioSync(document.querySelector('section[data-strip="tone"]'));
   }
 
@@ -3141,6 +3155,76 @@
     node.insertBefore(wrap, anchor);
   }
 
+  function setupAgc(card) {
+    const list = card.querySelector(".plist");
+    const rows = new Map(Array.from(list.querySelectorAll(".prow"), r=>[r.dataset.id,r]));
+    const main = document.createElement("div");
+    main.className = "sg-agc-main";
+    list.prepend(main);
+    const details = document.createElement("div");
+    details.className = "sg-agc-details";
+    list.append(details);
+    function group(title, fields) {
+      const box = document.createElement("div");
+      box.className = "sg-agc-group";
+      const cap = document.createElement("strong");
+      cap.textContent = title;
+      box.append(cap);
+      for (const [key,label] of Object.entries(fields)) {
+        const row = rows.get("agc2."+key);
+        if (!row) continue;
+        const lab = row.querySelector(".plab");
+        lab.title = lab.textContent;
+        lab.textContent = label;
+        row.dataset.role = key;
+        (title ? box : main).append(row);
+      }
+      if (title && box.childElementCount>1) details.append(box);
+    }
+    group("",{mode:"Mode",target_db:"Target",amount:"Amount"});
+    group("Frequency",{crossover_hz:"Crossover",low_offset_db:"Low Offset",high_offset_db:"High Offset"});
+    group("Gain Limits",{max_boost_db:"Max Boost",max_cut_db:"Max Cut"});
+    group("Timing",{attack_low_s:"Attack Low",attack_high_s:"Attack High",release_s:"Release"});
+    group("Detector",{rms_ms:"RMS Window",gate_db:"Gate",band_gate_db:"Band Gate"});
+    group("Linking",{band_link_db:"Band Link",ms_width_db:"M/S Width"});
+    group("Source Change",{station_ramp_ms:"Station Ramp",capture_s:"Capture",capture_speed:"Speed",silence_reset_s:"Silence Reset"});
+    for (const row of rows.values()) if (row.parentElement===list) details.append(row);
+    const sel = main.querySelector("[data-role=mode] select");
+    if (sel && sel.options.length) {
+      sel.hidden = true;
+      for (const opt of sel.options) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.mode = opt.text.toLowerCase().replace("/","");
+        button.value = opt.value;
+        button.textContent = ({ms:"M/S",linked:"Linked"})[button.dataset.mode] || opt.text;
+        button.disabled = sel.disabled;
+        button.onclick = () => {
+          if (sel.disabled || sel.value === button.value) return;
+          armParamGesture(sel);
+          sel.value = button.value;
+          sel.dispatchEvent(new Event("change",{bubbles:true}));
+          disarmParamGesture(sel,sel._paramGestureToken);
+        };
+        sel.parentNode.append(button);
+      }
+    }
+    syncAgc(card,lastState?.param_live?.by_id?.["agc2.mode"]);
+  }
+
+  function syncAgc(card,item) {
+    if (!card) return;
+    const sel = card.querySelector("[data-role=mode] select");
+    let ms = false;
+    for (const button of card.querySelectorAll("button[data-mode]")) {
+      button.disabled = !sel || sel.disabled;
+      const active = item?.value != null && Number(button.value) === Number(item.value);
+      button.setAttribute("aria-pressed",String(active));
+      if (active && button.dataset.mode==="ms") ms = true;
+    }
+    card.classList.toggle("sg-ms",ms);
+  }
+
   function buildMeterStripColumn(col, node) {
     node.classList.add("strip-model");
     node.classList.toggle("strip-generic", !col.known);
@@ -3152,6 +3236,7 @@
     decorateModelStripHead(node, col);
     wrapMeterWidgetBlock(node);
     node.appendChild(buildParamList(col));
+    if (col.slot_name==="agc2") setupAgc(node);
     const adv = buildAdvancedToggle(col, node);
     if (adv) node.appendChild(adv);
     applyAdvancedVisibility(col.slot_name, node);
