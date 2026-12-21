@@ -1996,6 +1996,17 @@
     // decides whether to ask for it; see pollModel().
     if (Object.prototype.hasOwnProperty.call(st, "model")) {
       applyModelSummary(st.model);
+      const waiting = !st.model && st.connected && !st.link?.proto;
+      if (!waiting) {
+        clearTimeout(els.strips._fallback);
+        els.strips._fallback = null;
+        els.strips.classList.remove("legacy");
+      } else if (!els.strips._fallback) {
+        els.strips._fallback = setTimeout(()=> {
+          if (!lastState?.model && lastState?.connected) els.strips.classList.add("legacy");
+        }, 4000);
+      }
+      els.strips.dataset.wait = st.model || st.connected ? "Загрузка параметров DSP…" : "Ожидание устройства…";
     }
   }
 
@@ -2097,7 +2108,11 @@
     node.onclick = null;
     node.classList.remove("sg-editor");
     restoreOutputPlaceholders(node);
-    const extra = node.querySelectorAll(".sg-open, .plist, .adv-toggle, .gen-note, .ro-badge, .block-toggle");
+    node._quick?.(true);
+    delete node._quick;
+    delete node._syncCompression;
+    delete node._compressing;
+    const extra = node.querySelectorAll(".sg-quick, .sg-open, .plist, .adv-toggle, .gen-note, .ro-badge, .block-toggle");
     for (let i = 0; i < extra.length; i++) extra[i].remove();
     // Unwrap .out-fixed so the step-4a flex layout applies again.
     const fixed = node.querySelectorAll(":scope > .out-fixed, :scope > .meter-fixed, :scope > .eq-fixed");
@@ -2689,6 +2704,121 @@
 
   // Keep the original strip in #strips so existing parameter, meter and
   // EQ_CURVE subscribers keep their single, authoritative DOM target.
+
+  // Move the existing model controls, preserving all listeners and pending state.
+  function studioQuick(card) {
+    const ids = {tone:["tone.tilt_on","tone.tilt_gain"],agc2:["agc2.amount"],
+      limiter:["limiter.ceiling_db"]}[card.dataset.strip];
+    if (!ids && card.dataset.strip!=="multiband") return;
+    const strip = document.createElement("div");
+    strip.className = "sg-quick";
+    const moved = [];
+    for (const id of ids || []) {
+      const row = card.querySelector('.prow[data-id="'+id+'"]');
+      if (!row) continue;
+      const marker = document.createComment(id);
+      row.before(marker);
+      moved.push({row,marker});
+    }
+    card.append(strip);
+    if (!ids) studioCompression(card,strip);
+    card._quick = open => {
+      for (const {row,marker} of moved) {
+        if (open) marker.after(row);
+        else strip.append(row);
+      }
+    };
+    card._quick(false);
+  }
+
+  // Compression is the negative mean threshold offset. Move all active
+  // thresholds equally, limiting the common delta before the first write.
+  function studioCompression(card,host) {
+    const controls = Array.from(card.querySelectorAll(".mb-offset input[type=range]"));
+    if (!controls.length) return;
+    host.innerHTML = '<div class="sg-compression"><label for="sgComp">Compression</label><input id="sgComp" type="range" disabled><output>—</output><small role="status"></small></div>';
+    const slider = host.querySelector("input"), out = host.querySelector("output");
+    const note = host.querySelector("small");
+    host.title = "Вправо — больше сжатия. Пороги активных полос снижаются на одинаковое число дБ.";
+    let drag;
+    function snapshot() {
+      const q = liveItemForId("multiband.quality");
+      if (!host.isConnected || !blockWritesAllowed(lastState) || !paramWriteSettled(q)) return;
+      const name = card.querySelector(".mb-quality select")?.options[q.value]?.text;
+      const n = ({eco:3,normal:4,hq:6})[name];
+      if (!n) return;
+      const bands = [];
+      for (let i=1;i<=n;i++) {
+        const id = "multiband.thr_"+i+"_ofs_db";
+        const el = controls.find(c=>c.closest(".prow").dataset.id===id);
+        const item = liveItemForId(id);
+        if (!el || el.disabled || !paramWriteSettled(item) || !Number.isFinite(item.value)) return;
+        bands.push({id,el,value:item.value,min:+el.min,max:+el.max,step:+el.step});
+      }
+      const step = bands[0].step;
+      if (!(step>0) || bands.some(b=>b.step!==step)) return;
+      const mean = -bands.reduce((a,b)=>a+b.value,0)/n;
+      return {bands,step,mean,key:[q.session_id,q.epoch,q.value,q.generation].join("/")};
+    }
+    const show = v=>{out.textContent=Number(v).toFixed(1)+" dB";};
+    function sync() {
+      if (drag || card._compressing) return;
+      const s = snapshot();
+      slider.disabled = !s;
+      if (!s) {out.textContent="—";return;}
+      slider.min = Math.ceil(Math.max(...s.bands.map(b=>b.value-b.max))/s.step-1e-4);
+      slider.max = Math.floor(Math.min(...s.bands.map(b=>b.value-b.min))/s.step+1e-4);
+      slider.value = 0;
+      slider.disabled = slider.min===slider.max;
+      show(s.mean);
+    }
+    card._syncCompression = sync;
+    slider.onpointerdown = ()=>{drag=snapshot();};
+    slider.oninput = ()=>{
+      drag ||= snapshot();
+      if (drag) show(drag.mean+slider.valueAsNumber*drag.step);
+    };
+    const cancel = ()=>{drag=null;sync();};
+    slider.onpointercancel = slider.onblur = cancel;
+    slider.onpointerup = ()=>{if (drag && !slider.valueAsNumber) cancel();};
+    slider.onchange = async ()=>{
+      const start = drag;
+      const delta = slider.valueAsNumber*(start?.step || 0);
+      if (!start || !delta) return cancel();
+      card._compressing = true;
+      slider.disabled = true;
+      drag = null;
+      let done = 0;
+      const n = start.bands.length;
+      try {
+        for (const b of start.bands) {
+          const now = snapshot();
+          if (!now || now.key!==start.key || now.bands[done].value!==b.value) break;
+          const value = quantizeParamValue(b.value-delta,b.min,b.max,b.step);
+          note.textContent = "Подтверждено "+done+" / "+n;
+          const res = await sendParam(b.id,value,b.el);
+          if (!res?.ok || res.generation==null) break;
+          let confirmed = false;
+          for (let j=0;j<80 && host.isConnected;j++) {
+            await new Promise(resolve=>setTimeout(resolve,50));
+            const live = liveItemForId(b.id);
+            if (!live || !blockWritesAllowed(lastState) || !host.isConnected) break;
+            if (live.generation!==res.generation) continue;
+            if (paramWriteSettled(live) && Number.isFinite(live.value) && Math.abs(live.value-value)<1e-4) confirmed=true;
+            if (confirmed || live.error) break;
+          }
+          if (!confirmed) break;
+          done++;
+        }
+      } finally {
+        if (host.isConnected) card._compressing = false;
+        note.textContent = done===n ? "" : "Подтверждено "+done+" / "+n+". Проверь пороги.";
+        sync();
+      }
+    };
+    sync();
+  }
+
   function studioDashboard() {
     const grid = els.strips;
     grid.classList.add("studio");
@@ -2720,6 +2850,7 @@
       if (!active) return;
       const card = active;
       card._sgGraph?.cancel();
+      card._quick?.(false);
       active = null;
       card.classList.remove("sg-editor");
       card.querySelector(".sg-open").textContent = "Параметры ›";
@@ -2749,11 +2880,13 @@
       button.className = "sg-open";
       button.textContent = "Параметры ›";
       header.appendChild(button);
+      studioQuick(card);
       card.onclick = e => {
         if (active) {
           if (e.target === button) closeEditor();
           return;
         }
+        if (e.target.closest(".sg-quick") || card._compressing) return;
         if (e.target !== button && e.target.closest("input,select,button,.pchip,.tog,.gear,label")) return;
         fitEditor();
         active = card;
@@ -2763,6 +2896,7 @@
         grid.insertBefore(spacer,card);
         for (const other of grid.children) other.inert = other !== card;
         grid.classList.add("sg-editing");
+        card._quick?.(true);
         card.classList.add("sg-editor");
         if (card.dataset.strip==="multiband") paintBandLevels(null);
         if (card._toneInModel) {
@@ -3268,6 +3402,7 @@
       button.disabled = !select || select.disabled;
       button.setAttribute("aria-pressed",String(item?.value!=null && Number(button.value)===Number(item.value)));
     }
+    card._syncCompression?.();
     const name = item?.value!=null ? select?.options[Number(item.value)]?.text || item.text : null;
     const count = ({eco:3,normal:4,hq:6})[name] || 6;
     card.querySelectorAll(".mb-band").forEach((band,i)=>{band.hidden=i>=count;});

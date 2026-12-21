@@ -227,7 +227,7 @@
 #strips.studio .eq-special .sg-field{gap:5px;font-size:13px}
 #strips.studio .eq-special .sg-number{width:75px}
 #strips.studio .sg-filter-control{display:flex;align-items:center;gap:2px;width:auto;min-width:0;padding:0;margin:0}
-#strips.studio .sg-filter-control :is(.plab,.pval,.pmeta:empty,select[hidden]),#strips.studio .sg-pivot .pctl{display:none}
+#strips.studio .eq-special .sg-filter-control :is(.plab,.pval,.pmeta:empty,select[hidden]),#strips.studio .sg-pivot .pctl{display:none}
 #strips.studio .sg-filter-control .pctl{min-width:0;width:auto}
 #strips.studio .sg-filter-control input[type=range]{width:clamp(72px,9vw,140px);height:30px}
 #strips.studio .sg-dial .pctl{position:relative;width:38px;height:38px;border-radius:50%;box-shadow:0 2px 4px #000,inset 0 0 0 1px #999;background:conic-gradient(#888,#fff,#777,#ccc,#888,#fff,#888)}
@@ -418,3 +418,25 @@
 .sg-editor.strip-out .placeholder-swap .pchip::before{content:"\23FB ";font-family:"Segoe UI Symbol"}
 
 .sg-output-fields{padding-top:6px}
+
+/* Neutral strips are data templates until the module answers. */
+#app{--cyan:#45edf4;--text:#f2f5f4;--muted:#bec8c5;--green:#82f844;--panel:#202324;--border:#525859}
+#app .topbar{background:linear-gradient(#126630,#002b13);color:white;border-bottom:1px solid #539563}
+#strips:not(.studio,.legacy){display:grid;place-items:center;background:radial-gradient(ellipse at center,#153024,#0c1011 65%)}
+#strips:not(.studio,.legacy)>section{display:none!important}
+#strips:not(.studio,.legacy)::before{content:attr(data-wait);grid-column:1/-1;color:#bbddcb;font:500 17px "Segoe UI";letter-spacing:.4px}
+.sg-editor .sg-quick,.sg-quick:empty{display:none}
+.sg-quick{display:flex;align-items:center;gap:8px;flex:none;border-top:1px solid #484e4c;padding:4px 3px 0;cursor:default}
+#strips.studio .sg-quick .prow,.sg-compression{display:grid;grid-template-columns:auto minmax(35px,1fr) auto;grid-template-areas:"lab ctl val" "pmeta pmeta pmeta";align-items:center;gap:1px 9px;flex:1;min-width:0}
+#strips.studio .sg-quick .plab,.sg-compression label{display:block;width:auto;font:600 13px "Segoe UI";color:#e1e9e5}
+.sg-quick .adv-mark::after,.sg-quick .pmeta:empty{display:none}
+#strips.studio .sg-quick .pctl{display:flex;width:auto;min-width:0;justify-content:center}
+#strips.studio .sg-quick input[type=range]{width:100%;margin:0;min-width:0;height:22px;display:block}
+#strips.studio .sg-quick .pval,.sg-compression output{display:block;font:600 13px "Segoe UI";min-width:62px;padding:2px 4px;color:#65edf8;background:#080e0f;border-radius:4px;text-align:center}
+#strips.studio .sg-quick .eq-special-on-row{display:flex;flex:none}
+#strips.studio .sg-quick .eq-special-on-row :is(.plab,.pval){display:none}
+#strips.studio .sg-quick .sg-filter-control .plab{font-size:0}
+#strips.studio .sg-quick .sg-filter-control .plab::before{content:"Tilt";font-size:13px}
+.sg-compression small{grid-column:1/-1;color:#ffc36a}
+
+#app:has(#strips:not(.studio,.legacy)) .device-presets{display:none}
