@@ -56,7 +56,16 @@ def check():
         print('panels',panels)
         assert panels == [['hpf',1,0],['tilt',2,0],['lpf',1,0]], panels
         assert js("document.querySelectorAll('.eq-f-col > .eq-f-en:first-child').length")==8
+        geometry=js("""(()=>{
+          const editor=document.querySelector('.sg-editor');
+          const tracks=Array.from(editor.querySelectorAll('.eq-gain-row input[type=range]'),e=>e.offsetHeight);
+          const bottom=editor.querySelector('.eq-btns').getBoundingClientRect().bottom;
+          return [tracks,Math.round(editor.getBoundingClientRect().bottom-bottom),innerHeight];
+        })()""")
+        print('travel geometry',geometry)
         shot("EQ-Panels")
+        tracks,gap,_=geometry
+        assert len(tracks)==8 and max(tracks)-min(tracks)<=1 and 0<=gap<=16,geometry
         overflow=js("document.querySelector('.sg-editor').scrollHeight-document.querySelector('.sg-editor').clientHeight")
         print('panels overflow',overflow)
         assert overflow<=2,overflow
