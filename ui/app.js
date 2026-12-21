@@ -1765,9 +1765,15 @@
         && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6) {
       const unchangedSettled = item.status === "unchanged";
       if (unchangedSettled || !gesturing) {
+        studioEvent(id,(unchangedSettled ? "без изменений · " : "подтверждено · ")+(item.text ?? item.value));
         delete paramLocalById[id];
         loc = undefined;
       }
+    }
+    if (loc && item?.status==="rejected" && loc.gen!=null && !loc.loggedRejection &&
+        Number(loc.gen)===Number(item.generation) && snapshotFreshForLocal(item,loc)) {
+      loc.loggedRejection = true;
+      studioEvent(id,"отказ · "+(item.error || "изменение отклонено"));
     }
     const foreignSnap = !!(loc && item && !snapshotFreshForLocal(item, loc));
     const metaItem = foreignSnap && loc && loc.confirmedText != null
@@ -1792,6 +1798,7 @@
       && !showPending
       && paramWriteSettled(item);
     if (authWins) {
+      if (loc.gen != null) studioEvent(id,"подтверждено · "+(item.text ?? item.value));
       if (control && paramGesture === control) {
         disarmParamGesture(control, control._paramGestureToken);
       }
@@ -2336,6 +2343,7 @@
       confirmedText: liveAtSend && liveAtSend.text != null ? liveAtSend.text : null,
     };
     paramLocalById[id] = intent;
+    studioEvent(id,"запрос · "+Number(Number(value).toFixed(4)));
     let res;
     try {
       res = await call("set_param", id, value);
@@ -2355,6 +2363,7 @@
       paramLocalById[id] = intent;
     }
     if (res && res.ok === false) {
+      studioEvent(id,"отказ · "+(res.reason || "нет ответа"));
       disarmParamGesture(control, token);
       delete paramLocalById[id];
       try {
@@ -2824,7 +2833,81 @@
     sync();
   }
 
+  function studioHint(target) {
+    const id = target.closest("[data-param]")?.dataset.param || target.closest(".prow")?.dataset.id || "";
+    const rules = [
+      [/^tone\..+_on$/, "Включи фильтр, чтобы услышать его настройки. Выключение сохраняет значения."],
+      [/tilt_freq/, "Частота, вокруг которой наклоняется АЧХ. Здесь уровень почти не меняется."],
+      [/tilt/, "Вправо — ярче, влево — теплее. Tilt меняет баланс баса и верхов."],
+      [/hpf.*slope|lpf.*slope/, "Чем больше дБ/окт, тем резче ослабляются частоты за границей фильтра."],
+      [/hpf/, "Убирает гул ниже частоты среза. Слишком высокий срез сделает бас тонким."],
+      [/lpf/, "Ослабляет верхние частоты выше среза. Слишком низкий срез сделает звук глухим."],
+      [/^tone\..+_gain/, "Двойной щелчок по ручке фейдера или числу дБ вернёт эту полосу к 0 дБ."],
+      [/^tone\.(ls|hs).*freq/, "Частота перехода полочного фильтра. Сдвигает область подъёма или ослабления."],
+      [/^tone\..+_freq/, "Выбери частоту, которую хочешь подчеркнуть или приглушить."],
+      [/^tone\.(ls|hs).*_q/, "Добротность меняет форму перехода полки. Высокое значение может дать выброс."],
+      [/_q$/, "Чем выше добротность Q, тем уже область вокруг выбранной частоты."],
+      [/agc2.amount/, "Уменьши Amount, если громкость слишком заметно плавает."],
+      [/agc2.mode/, "Linked сохраняет стереобаланс. M/S регулирует центр и боковую составляющую отдельно."],
+      [/agc2.target/, "Уровень, к которому AGC плавно подводит сигнал."],
+      [/cross/, "Частота раздела задаёт границу между соседними полосами."],
+      [/max_boost/, "Ограничивает усиление тихих фрагментов, в том числе фонового шума."],
+      [/attack/, "Более короткая атака быстрее реагирует на скачок уровня и может смягчить удар."],
+      [/release/, "Более долгое восстановление сглаживает перепады после громких звуков."],
+      [/thr_.*ofs/, "Опусти порог, чтобы компрессор чаще приглушал эту полосу."],
+      [/ratio/, "Чем выше отношение, тем слабее растёт уровень выше порога."],
+      [/makeup/, "Возвращает громкость полосы после сжатия."],
+      [/quality/, "Eco — три полосы, Normal — четыре, HQ — шесть. Следи за нагрузкой DSP."],
+      [/ceiling/, "Верхняя граница уровня после лимитера. Ниже — больше запас до перегрузки."],
+      [/lookahead/, "Лимитер заранее видит пики. Увеличение времени добавляет задержку."],
+      [/hold/, "Задаёт, как долго лимитер удерживает ослабление перед восстановлением."],
+      [/norm_target/, "Целевая средняя громкость источника в LUFS."],
+      [/out.norm/, "Нормализация выравнивает среднюю громкость разных источников."],
+      [/out.loud/, "Тонкомпенсация помогает сохранить слышимость баса и верхов на малой громкости."],
+      [/out.night/, "Ночной режим уменьшает перепады между тихими и громкими фрагментами."]
+    ];
+    const hit = rules.find(([pattern])=>pattern.test(id));
+    if (hit) return hit[1]+(target.closest(".sg-dial") ? "  В фокусе — колесо, Shift для точной настройки." : "");
+    for (const [selector,text] of [
+      [".sg-compression","Вправо — сильнее сжатие. Меняются пороги всех активных полос по очереди."],
+      [".eq-f-col","Выбери полосу для точной настройки. Кнопка питания включает только эту полосу."],
+      [".eq-curve","Тяни точку вверх или вниз для усиления, влево или вправо для частоты. Линия — АЧХ модуля."],
+      [".agc-meters","Выше нуля — усиление, ниже — ослабление. В M/S у каждой полосы две шкалы."],
+      [".mb-meters,.lim-meter","GR показывает, на сколько децибел сейчас приглушён сигнал."],
+      ["#volFader","Меняет общую громкость выхода."],["#balSlider","Сдвигает звук влево или вправо."],
+      [".sg-open","Открой параметры блока для точной настройки. Esc вернёт к обзору."]
+    ]) if (target.closest(selector)) return text;
+    return "Наведи указатель на регулятор, чтобы узнать, что изменится на слух.";
+  }
+
+  function studioFeedback() {
+    const hint = document.getElementById("studioHint");
+    if (!hint || hint.dataset.ready) return;
+    hint.dataset.ready = "1";
+    for (const event of ["mouseover","focusin"]) els.strips.addEventListener(event,e=>{
+      hint.classList.add("active");
+      hint.textContent = studioHint(e.target);
+      hint.title = hint.textContent;
+    });
+    els.strips.addEventListener("mouseleave",()=>hint.classList.remove("active"));
+    els.strips.addEventListener("focusout",e=>{
+      if (!els.strips.contains(e.relatedTarget)) hint.classList.remove("active");
+    });
+    document.getElementById("studioEvents").onclick = ()=>document.getElementById("studioHistory").showModal();
+  }
+
+  function studioEvent(id, message) {
+    const list = document.getElementById("studioEntries");
+    if (!list || !list.prepend) return;
+    const line = document.createElement("li");
+    line.textContent = new Date().toLocaleTimeString()+"  "+id+" · "+message;
+    list.prepend(line);
+    if (list.childElementCount>100) list.lastElementChild.remove();
+    document.getElementById("studioEvents").textContent = "Действия · "+list.childElementCount;
+  }
+
   function studioDashboard() {
+    studioFeedback();
     const grid = els.strips;
     grid.classList.add("studio");
     const presets = els.devicePresetsPanel;
@@ -3775,7 +3858,22 @@
           const label = id === spec.gain ? "Gain" : key === "tilt" ? "Pivot" : "Cutoff";
           range.setAttribute("aria-label",spec.label+" "+label);
           if (label === "Pivot") control.classList.add("sg-pivot");
-          if (label === "Cutoff") control.classList.add("sg-dial");
+          if (label === "Cutoff") {
+            control.classList.add("sg-dial");
+            range.addEventListener("wheel", e=>{
+              if (range.disabled || document.activeElement!==range || !e.deltaY || e.ctrlKey) return;
+              e.preventDefault();
+              const direction = -Math.sign(e.deltaY);
+              const current = paramUsesLogScale(p) ? valueFromSliderPosition(range.valueAsNumber,p) : range.valueAsNumber;
+              const delta = Math.max(Number(p.step)||1, e.shiftKey ? 0 : current*.02);
+              const next = sliderPositionFromValue(current+direction*delta,p);
+              if (next===range.valueAsNumber) return;
+              armParamGesture(range);
+              range.value = String(next);
+              range.dispatchEvent(new Event("input",{bubbles:true}));
+              range.dispatchEvent(new Event("change",{bubbles:true}));
+            },{passive:false});
+          }
           studioNumber(section,line,p,label);
         } else if (select && select.options.length) {
           select.hidden = true;
@@ -3835,7 +3933,17 @@
       enHost.className = "eq-f-en";
       colEl.prepend(enHost);
       if (inModel[band.gain]) {
-        mountToneParamRow(gainHost, inModel[band.gain], swapped, "eq-gain-row");
+        const p = inModel[band.gain];
+        const gainRow = mountToneParamRow(gainHost,p,swapped,"eq-gain-row");
+        const slider = gainRow.querySelector("input[type=range]");
+        gainRow.addEventListener("dblclick",e=>{
+          if (!slider || slider.disabled || !slider.isConnected || p.min>0 || p.max<0) return;
+          e.preventDefault();
+          armParamGesture(slider);
+          slider.value = String(sliderPositionFromValue(0,p));
+          slider.dispatchEvent(new Event("input",{bubbles:true}));
+          slider.dispatchEvent(new Event("change",{bubbles:true}));
+        });
       }
       if (inModel[band.on]) mountToneParamRow(enHost, inModel[band.on], swapped, "eq-on-row");
       if (inModel[band.freq]) swapped[band.freq] = true;

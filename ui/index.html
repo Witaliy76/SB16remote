@@ -33,7 +33,7 @@
 
       <span class="tb-sep" aria-hidden="true"></span>
 
-      <div class="presets disabled-block" title="нужен протокол v0.1">
+      <div class="presets disabled-block">
         <button type="button" class="btn preset" disabled>Эфир</button>
         <button type="button" class="btn preset" disabled>Речь</button>
         <button type="button" class="btn preset" disabled>Ночь</button>
@@ -41,7 +41,7 @@
 
       <span class="tb-sep" aria-hidden="true"></span>
 
-      <button type="button" class="btn bypass unknown" disabled title="нужен протокол v0.1">BYPASS</button>
+      <button type="button" class="btn bypass unknown" disabled>BYPASS</button>
 
       <span class="tb-sep" aria-hidden="true"></span>
 
@@ -57,7 +57,7 @@
         chain order tone > agc2 > multiband > limiter > out (D-106).
       -->
       <!-- Tone / EQ -->
-      <section class="strip strip-eq disabled-block" data-strip="eq" title="нужен протокол v0.1">
+      <section class="strip strip-eq disabled-block" data-strip="eq">
         <header class="strip-h">
           <h2>Тон / EQ</h2>
           <span class="cpu-badge">—</span>
@@ -65,7 +65,7 @@
           <button type="button" class="gear" disabled aria-label="Настройки">⚙</button>
         </header>
         <div class="strip-sep"></div>
-        <div class="need">нужен протокол v0.1</div>
+        <div class="need">Ожидание данных модуля</div>
 
         <div class="eq-btns">
           <button type="button" class="chip-btn unknown" disabled>HPF 32 Гц</button>
@@ -103,7 +103,7 @@
       </section>
 
       <!-- AGC2 -->
-      <section class="strip strip-agc disabled-block" data-strip="agc2" title="нужен протокол v0.1">
+      <section class="strip strip-agc disabled-block" data-strip="agc2">
         <header class="strip-h">
           <h2>AGC2</h2>
           <span class="cpu-badge">—</span>
@@ -111,7 +111,7 @@
           <button type="button" class="gear" disabled>⚙</button>
         </header>
         <div class="strip-sep"></div>
-        <div class="need">нужен протокол v0.1</div>
+        <div class="need">Ожидание данных модуля</div>
 
         <div class="chip-row">
           <span class="chip unknown">Активен</span>
@@ -162,7 +162,7 @@
       </section>
 
       <!-- Multiband -->
-      <section class="strip strip-mb disabled-block" data-strip="mb" title="нужен протокол v0.1">
+      <section class="strip strip-mb disabled-block" data-strip="mb">
         <header class="strip-h">
           <h2>Мультибенд</h2>
           <span class="cpu-badge">—</span>
@@ -170,7 +170,7 @@
           <button type="button" class="gear" disabled>⚙</button>
         </header>
         <div class="strip-sep"></div>
-        <div class="need">нужен протокол v0.1</div>
+        <div class="need">Ожидание данных модуля</div>
 
         <div class="chip-row">
           <span class="chip unknown">Eco · 3 пол.</span>
@@ -189,7 +189,7 @@
       </section>
 
       <!-- Limiter -->
-      <section class="strip strip-lim disabled-block" data-strip="lim" title="нужен протокол v0.1">
+      <section class="strip strip-lim disabled-block" data-strip="lim">
         <header class="strip-h">
           <h2>Лимитер</h2>
           <span class="cpu-badge">—</span>
@@ -197,7 +197,7 @@
           <button type="button" class="gear" disabled>⚙</button>
         </header>
         <div class="strip-sep"></div>
-        <div class="need">нужен протокол v0.1</div>
+        <div class="need">Ожидание данных модуля</div>
 
         <div class="lim-readout" id="limReadout">— dB</div>
 
@@ -223,9 +223,9 @@
       <section class="strip strip-out out-strip" data-strip="out">
         <header class="strip-h">
           <h2>Выход</h2>
-          <span class="cpu-badge" title="нужен протокол v0.1">—</span>
+          <span class="cpu-badge">—</span>
           <label class="tog unknown" title="состояние неизвестно"><input type="checkbox" disabled /><span></span></label>
-          <button type="button" class="gear" disabled title="нужен протокол v0.1">⚙</button>
+          <button type="button" class="gear" disabled>⚙</button>
         </header>
         <div class="strip-sep"></div>
 
@@ -273,7 +273,7 @@
         </label>
 
         <div class="out-foot">
-          <div class="out-toggles disabled-block" title="нужен протокол v0.1">
+          <div class="out-toggles disabled-block">
             <label class="sw"><input type="checkbox" disabled /><span></span> Нормализация</label>
             <label class="sw"><input type="checkbox" disabled /><span></span> Тонкомпенсация</label>
             <label class="sw"><input type="checkbox" disabled /><span></span> Ночной режим</label>
@@ -322,11 +322,14 @@
 
     <footer class="log-drawer collapsed" id="logDrawer" style="--log-h: 220px">
       <div class="log-resize" id="logResize" title="Потяните, чтобы изменить высоту"></div>
+      <dialog id="studioHistory"><form method="dialog"><button>Закрыть</button></form>Последние действия в этом окне<ol id="studioEntries"></ol></dialog>
       <div class="log-bar" id="logBar">
         <button type="button" class="drawer-toggle" id="logToggle">
           <span id="logTitle">Логи</span>
           <span id="logChevron">▴</span>
         </button>
+        <button id="studioEvents" type="button">Действия</button>
+      <div id="studioHint">Наведи указатель на регулятор, чтобы узнать, что изменится на слух.</div>
         <span class="log-preview" id="logPreview">—</span>
       </div>
       <div class="log-tools" id="logTools">

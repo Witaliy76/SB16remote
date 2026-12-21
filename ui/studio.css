@@ -288,7 +288,7 @@
 #strips.studio .sg-editor .agc-col .m-lab{order:-1;font-weight:bold;color:white;font-size:14px}
 #strips.studio .sg-editor .agc-col .m-read{order:2}
 #strips.studio .agc-col.sg-side{display:none}
-#strips.studio .sg-editor.sg-ms .agc-col.sg-side{display:flex}
+#strips.studio .sg-ms .agc-col.sg-side{display:flex}
 .sg-editor.sg-ms .agc-col:not(.sg-side) .m-lab::after{content:" · Mid"}
 
 @media(max-width:960px){.sg-agc-details{grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr))}}
@@ -441,3 +441,16 @@
 
 /* A read-only fader must not advertise a drag gesture. */
 #strips.studio .strip input[type=range]:disabled{cursor:not-allowed!important}
+
+#strips.studio .sg-ms:not(.sg-editor) .agc-col :is(.m-read,.m-lab){font-size:11px;white-space:nowrap;padding-inline:0;min-width:0}
+.sg-ms:not(.sg-editor) .agc-col:not(.sg-side) .m-lab::after{content:" Mid"}
+.sg-ms:not(.sg-editor) .agc-col.sg-side .m-scale{display:none}
+
+#studioHint,#studioEvents{display:none}
+#app:has(.studio) #studioHint.active + #logPreview{display:none}
+#app:has(.studio) #studioHint.active{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d0f7df;background:#101c17;padding:3px 10px;font:13px "Segoe UI";line-height:18px}
+#app:has(.studio) #studioEvents{display:block;flex:none}
+#studioHistory{background:#121b17;color:#deeee5;border:1px solid #478563;border-radius:8px;width:min(620px,85vw);max-height:65vh}
+#studioHistory form{float:right}
+#studioEntries{font:14px Consolas;line-height:1.6}
+#studioHistory::backdrop{background:#0008}

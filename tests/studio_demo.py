@@ -78,7 +78,11 @@ def check():
         for pid,val in [('tone.hpf_freq',45),('tone.tilt_gain',1),('tone.lpf_freq',16000)]:
             js(f"""(()=>{{const n=document.querySelector('.sg-number[data-param="{pid}"]');n.focus();n.value='{val}';n.dispatchEvent(new Event('change',{{bubbles:true}}));n.blur()}})()""")
             assert wait_param_live(b,pid,val,tol=.015),pid
-        print("PASS filters")
+        time.sleep(.4)
+        js("""(()=>{const el=document.querySelector('[data-id="tone.hpf_freq"] input[type=range]');
+          el.focus();el.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,shiftKey:true,cancelable:true}))})()""")
+        assert wait_param_live(b,'tone.hpf_freq',46,tol=.01)
+        print("PASS filters and wheel")
         for key,val in [('gain',3),('freq',250),('q',1.4)]:
             pid='tone.p2_'+key
             js(f"""(()=>{{const n=document.querySelector('.sg-number[data-param="{pid}"]');n.focus();n.value='{val}';n.dispatchEvent(new Event('change',{{bubbles:true}}));n.blur()}})()""")
@@ -130,6 +134,16 @@ def check():
         }
         return [...keys]})()""")
         print('Coverage',len(ids))
+        js("document.querySelector('.eq-f-col.eq-selected .eq-gain-row input').dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))")
+        assert js("document.getElementById('studioHint').textContent.includes('0 ')")
+        js("document.querySelector('.eq-f-col:has([data-id=\"tone.p2_gain\"]) .eq-gain-row input').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))")
+        assert wait_param_live(b,'tone.p2_gain',0,tol=.01)
+        assert js("document.querySelector('#studioEntries').childElementCount>0")
+        time.sleep(.5)
+        js("document.getElementById('studioEvents').click()")
+        assert js("document.querySelector('#studioHistory').open && document.querySelector('#studioEntries').innerText.includes('подтверждено')")
+        js("document.querySelector('#studioHistory').close()")
+        print('PASS reset, hint, history')
         assert len(ids)==41
         print(js("Array.from(document.querySelectorAll('#strips>section'),e=>[e.dataset.strip,e.offsetHeight,e.scrollHeight])"))
         print(js("""Array.from(document.querySelectorAll('.sg-editor,.eq-fixed,.eq-f-col:first-child,.eq-detail,.eq-btns,.eq-curve,.eq-plot')).map(e=>[e.className,e.offsetWidth,e.offsetHeight,e.scrollHeight])"""))

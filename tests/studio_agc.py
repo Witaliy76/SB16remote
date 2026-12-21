@@ -70,12 +70,18 @@ def check():
         time.sleep(.6)
         verify(4)
         shot('AGC-MS')
+        js("ag.querySelector('.sg-open').click()")
+        visible = "Array.from(ag.querySelectorAll('.agc-col')).filter(c=>c.offsetWidth && c.querySelector('.bidir-bar').offsetHeight).length"
+        assert js(visible)==4
+        shot('Dashboard-MS')
+        js("ag.querySelector('.sg-open').click()")
         js("ag.querySelector('[data-mode=linked]').click()")
         assert wait_param_live(b,'agc2.mode',0,tol=.01)
         time.sleep(.4)
         verify(2)
         js("ag.querySelector('.sg-open').click()")
         assert js("!document.querySelector('.sg-editor') && !ag.querySelector('.sg-agc-main').offsetHeight")
+        assert js(visible)==2
         print('PASS AGC')
     except Exception:
         errors.append(traceback.format_exc())
