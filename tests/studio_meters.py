@@ -46,6 +46,29 @@ def check():
             !card.querySelector('.strip-h').innerText.includes('управление') &&
             card.querySelector('.sg-open').textContent === 'Параметры ›')"""), "ambiguous dashboard header"
         shot("Studio-Headers")
+        js("document.querySelector('[data-strip=limiter] .sg-open').click()")
+        time.sleep(.4)
+        metrics=js("""(()=>{
+            const card=document.querySelector('.sg-editor');
+            const rows=Array.from(card.querySelectorAll('.prow'));
+            const ceiling=card.querySelector('[data-id="limiter.ceiling_db"] input');
+            return [rows.map(r=>[r.dataset.id,r.offsetHeight]),ceiling.offsetHeight,
+                card.scrollHeight-card.clientHeight,card.scrollWidth-card.clientWidth,
+                card.querySelector('.block-toggle').disabled,ceiling.min,ceiling.max,ceiling.value]
+        })()""")
+        print('Limiter',metrics)
+        assert len(metrics[0])==4 and all(h>0 for _,h in metrics[0])
+        assert metrics[1]>150 and metrics[2:5]==[0,0,True],metrics
+        js("""(()=>{
+            const input=document.querySelector('.sg-editor [data-id="limiter.ceiling_db"] input');
+            input.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+            input.value='-2';
+            for(const type of ['input','change']) input.dispatchEvent(new Event(type,{bubbles:true}));
+        })()""")
+        assert wait_param_live(b,'limiter.ceiling_db',-2,tol=.01)
+        shot("Limiter")
+        js("document.querySelector('.sg-editor .sg-open').click()")
+        print("PASS Limiter")
         results=js("""(()=>{
           const ui=window.__pultUi;
           const all=s=>Array.from(document.querySelectorAll(s));

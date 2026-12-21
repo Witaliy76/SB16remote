@@ -2674,7 +2674,7 @@
   }
 
   function applyAdvancedVisibility(slotName, section) {
-    const show = slotName==="multiband" && !!section.querySelector(".mb-rack") || !!advShown[slotName];
+    const show = slotName==="limiter" || slotName==="multiband" && !!section.querySelector(".mb-rack") || !!advShown[slotName];
     const rows = section.querySelectorAll(".plist .prow");
     for (let i = 0; i < rows.length; i++) {
       if (rows[i].dataset.advanced === "1") rows[i].classList.toggle("hidden", !show);
@@ -3158,6 +3158,37 @@
     node.insertBefore(wrap, anchor);
   }
 
+  function setupLimiter(card) {
+    const labels = {
+      ceiling_db: ["Ceiling","Максимальный уровень на выходе лимитера."],
+      lookahead_ms: ["Lookahead","Даёт лимитеру время отреагировать до пика сигнала."],
+      hold_ms: ["Hold","Как долго сохраняется ослабление после пика."],
+      release_ms: ["Release","Как быстро громкость восстанавливается после ослабления."]
+    };
+    for (const [key,[name,hint]] of Object.entries(labels)) {
+      const row = card.querySelector('.prow[data-id="limiter.'+key+'"]');
+      const label = row?.querySelector(".plab");
+      if (!label) continue;
+      label.textContent = name;
+      label.title = hint;
+      row.dataset.lim = key;
+      const range = row.querySelector("input[type=range]");
+      if (!range) continue;
+      range.setAttribute("aria-label",name);
+      if (key!=="ceiling_db") continue;
+      const scale = document.createElement("div");
+      scale.className = "sg-ceiling-scale";
+      scale.setAttribute("aria-hidden","true");
+      for (let i=0;i<=6;i++) {
+        const tick = document.createElement("span");
+        const val = Number(range.max)-(range.max-range.min)*i/6;
+        tick.textContent = String(+val.toFixed(2));
+        scale.append(tick);
+      }
+      range.parentElement.append(scale);
+    }
+  }
+
   function setupMultiband(card) {
     const list = card.querySelector(".plist");
     const rows = new Map(Array.from(list.querySelectorAll(".prow"), r=>[r.dataset.id,r]));
@@ -3340,6 +3371,7 @@
     wrapMeterWidgetBlock(node);
     node.appendChild(buildParamList(col));
     if (col.slot_name==="agc2") setupAgc(node);
+    if (col.slot_name==="limiter") setupLimiter(node);
     if (col.slot_name==="multiband") setupMultiband(node);
     const adv = buildAdvancedToggle(col, node);
     if (adv) node.appendChild(adv);

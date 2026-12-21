@@ -324,3 +324,47 @@
 .mb-quality button[aria-pressed=true]{color:#a6ff70;background:#133e1e;border-color:#76cc50}
 .mb-cross,.mb-master{align-items:center;gap:15px}
 @media(max-width:980px){.mb-rack,.mb-cross,.mb-master{flex-wrap:wrap}.mb-band{min-width:135px}.mb-cross .prow,.mb-master .prow{min-width:118px}}
+
+/* Limiter: GR and ceiling have independent scales. */
+#strips.studio .sg-editor.strip-lim{
+ display:grid;grid-template-columns:24% 22% 1fr;
+ grid-template-rows:auto repeat(3,minmax(75px,1fr)) minmax(62px,.7fr);gap:10px;
+}
+.sg-editor.strip-lim .strip-h{grid-column:1/-1}
+.sg-editor.strip-lim :is(.adv-toggle,.strip-sep,.pmeta:empty),.sg-editor.strip-lim .adv-mark::after{display:none}
+#strips.studio .sg-editor.strip-lim :is(.meter-fixed,.plist){display:contents}
+.sg-editor.strip-lim .lim-meter,.sg-editor.strip-lim .prow,.sg-editor.strip-lim .clip-box{
+ border:1px solid #525b57;background:linear-gradient(#262c2b,#101414);border-radius:8px;
+}
+#strips.studio .sg-editor.strip-lim .lim-meter{
+ grid-area:2/1/5/2;position:relative;margin:0;padding:53px 0 24px;min-height:0;max-height:none;gap:12px;
+}
+.sg-editor.strip-lim .lim-meter::before{
+ content:"Gain Reduction";position:absolute;top:14px;left:0;right:0;text-align:center;font-size:17px;font-weight:600;
+}
+#strips.studio .sg-editor.strip-lim .lim-scale{font-size:14px}
+#strips.studio .sg-editor.strip-lim .lim-bar{width:55px;flex-basis:55px}
+#strips.studio .sg-editor.strip-lim .lim-readout{grid-area:5/1;justify-self:center;font-size:21px;padding:6px 12px}
+#strips.studio .sg-editor.strip-lim .prow{display:grid;grid-template-areas:"lab val" "ctl ctl" "pmeta pmeta";grid-template-columns:1fr auto;padding:10px 18px;align-content:center;gap:6px}
+.sg-editor.strip-lim .plab{font-size:17px;color:#eff4ef;font-weight:600}
+.sg-editor.strip-lim .pval{font:600 19px "Segoe UI";color:#55ecfa;background:#070b0b;padding:4px 10px;border-radius:5px;text-align:center;min-width:100px}
+.sg-editor.strip-lim .pval .punit{font-size:13px}
+#strips.studio .sg-editor.strip-lim [data-lim=ceiling_db]{
+ grid-area:2/2/6/3;grid-template-areas:"lab" "ctl" "val" "pmeta";grid-template-columns:1fr;
+ grid-template-rows:auto 1fr auto auto;justify-items:center;padding:14px 5px;
+}
+.sg-editor.strip-lim [data-lim=ceiling_db] .pctl{position:relative;align-self:stretch;width:42px}
+.sg-ceiling-scale{display:flex;flex-direction:column;justify-content:space-between;position:absolute;inset:4px 100% 4px auto;font-size:14px;color:#ccd5d3;text-align:right}
+.sg-ceiling-scale span{white-space:nowrap}
+.sg-ceiling-scale span::after{content:" ─";color:#82958d}
+#strips.studio .sg-editor.strip-lim [data-lim=ceiling_db] input{
+ writing-mode:vertical-lr;direction:rtl;position:absolute;inset:0;margin:0;height:100%;width:42px;
+ background:linear-gradient(90deg,transparent 35%,#050606 38% 62%,#8d9291 64%,transparent 67%);
+}
+#strips.studio .sg-editor.strip-lim [data-lim=ceiling_db] input::-webkit-slider-thumb{width:39px;height:24px;border-radius:4px;background:var(--steel)}
+.sg-editor.strip-lim [data-lim=lookahead_ms]{grid-area:2/3}
+.sg-editor.strip-lim [data-lim=hold_ms]{grid-area:3/3}
+.sg-editor.strip-lim [data-lim=release_ms]{grid-area:4/3}
+.sg-editor.strip-lim .clip-box{grid-area:5/3;display:flex;align-items:center;justify-content:space-between;padding:8px 18px;color:#65edf8;font-size:18px}
+.sg-editor.strip-lim .clip-box::before{content:"За сессию";color:#c3cdca;font-size:14px}
+.sg-editor.strip-lim .block-toggle[data-block-state=mandatory]::after{content:" · обязательный блок"}
