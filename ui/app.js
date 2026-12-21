@@ -661,11 +661,9 @@
       if (read) {
         read.textContent = dbText(lr) + " dB";
         read.classList.toggle("live", lr !== null && lr !== undefined);
-        read.title = "L/R " + dbText(lr) + " dB · M/S " + dbText(ms) + " dB";
       }
       if (bar) {
         setBidir(bar, lr, 6);
-        bar.title = "M/S " + dbText(ms) + " dB";
       }
     }
   }
@@ -2553,6 +2551,7 @@
     // The range is part of "shown": the tooltip carries min…max and the step,
     // which is what a disabled slider cannot say by itself.
     const dec = paramDecimals(p);
+    const help = studioParamHint(p.id);
     row.title = p.name + " · " + p.id + "\n" +
       fmtNum(p.min, dec) + " … " + fmtNum(p.max, dec) +
       (p.unit ? " " + p.unit : "") +
@@ -2560,6 +2559,7 @@
       "\n" + (p.read_only !== false ? READ_ONLY_TIP : WRITE_TIP) +
       (p.requires_restart ? "\nновое значение вступит после перезагрузки модуля" : "") +
       (p.protected ? "\nлимитер и выход подтверждает только модуль" : "");
+    if (help) row.title += "\n\n"+help;
     return row;
   }
 
@@ -2833,8 +2833,38 @@
     sync();
   }
 
-  function studioHint(target) {
-    const id = target.closest("[data-param]")?.dataset.param || target.closest(".prow")?.dataset.id || "";
+  function studioMeterHint(target) {
+    const agc = target.closest(".agc-col");
+    if (agc) {
+      const side = agc.classList.contains("sg-side");
+      const low = side ? agc.dataset.side==="0" : agc.dataset.agc==="low";
+      const part = !agc.closest(".sg-ms") ? "Linked — оба канала вместе" :
+        side ? "Side — разница каналов" : "Mid — общая составляющая каналов";
+      return (low ? "НЧ" : "ВЧ")+" · "+part+". Выше нуля — усиление, ниже — ослабление.";
+    }
+    const mb = target.closest(".mb-level,.gr-col");
+    if (mb) {
+      const band = mb.closest(".mb-band") || mb;
+      const n = Array.from(band.parentElement.children).indexOf(band)+1;
+      const text = {in_db:"IN — уровень до сжатия, dBFS.",out_db:"OUT — уровень после обработки, dBFS.",
+        gr_db:"GR — ослабление компрессором. Чем дальше вниз, тем сильнее сжатие."};
+      return "Полоса "+n+" · "+text[mb.dataset.key || "gr_db"];
+    }
+    for (const [selector,text] of [
+      ["#limReadout,.lim-meter","Limiter · GR — на сколько дБ лимитер сейчас снижает пики сигнала."],
+      ["#clipBox","Safety Clips — число срабатываний защиты от перегрузки. Следи, растёт ли счётчик."],
+      ["#lufsM","Momentary — громкость за последние 400 мс."],
+      ["#lufsS","Short-term — средняя громкость за последние 3 секунды."],
+      ["#lufsStation","Station — оценка средней громкости текущей станции."],
+      ["#lufsBox","LUFS — воспринимаемая громкость. Чем ближе к нулю, тем громче."],
+      ["#barsL,#sgPeakL","L — левый выход. Peak показывает пики, светлая середина шкалы — среднеквадратичный уровень RMS."],
+      ["#barsR,#sgPeakR","R — правый выход. Peak показывает пики, светлая середина шкалы — среднеквадратичный уровень RMS."],
+      ["#outMeters","Уровень выхода в dBFS. Чем ближе пики к нулю, тем меньше запас до перегрузки."]
+    ]) if (target.closest(selector)) return text;
+    return "";
+  }
+
+  function studioParamHint(id) {
     const rules = [
       [/^tone\..+_on$/, "Включи фильтр, чтобы услышать его настройки. Выключение сохраняет значения."],
       [/tilt_freq/, "Частота, вокруг которой наклоняется АЧХ. Здесь уровень почти не меняется."],
@@ -2867,7 +2897,14 @@
       [/out.night/, "Ночной режим уменьшает перепады между тихими и громкими фрагментами."]
     ];
     const hit = rules.find(([pattern])=>pattern.test(id));
-    if (hit) return hit[1]+(target.closest(".sg-dial") ? "  В фокусе — колесо, Shift для точной настройки." : "");
+    if (!hit) return "";
+    return hit[1]+(/^tone\.(hpf|lpf)_freq$/.test(id) ? " В фокусе — колесо, Shift для точной настройки." : "");
+  }
+
+  function studioHint(target) {
+    const id = target.closest("[data-param]")?.dataset.param || target.closest(".prow")?.dataset.id || "";
+    const message = studioParamHint(id) || studioMeterHint(target);
+    if (message) return message;
     for (const [selector,text] of [
       [".sg-compression","Вправо — сильнее сжатие. Меняются пороги всех активных полос по очереди."],
       [".eq-f-col","Выбери полосу для точной настройки. Кнопка питания включает только эту полосу."],
@@ -2887,7 +2924,11 @@
     for (const event of ["mouseover","focusin"]) els.strips.addEventListener(event,e=>{
       hint.classList.add("active");
       hint.textContent = studioHint(e.target);
+      const row = e.target.closest(".prow");
+      if (row?.title && e.target.matches(".plab, input[type=range]")) e.target.title = row.title;
       hint.title = hint.textContent;
+      const meter = e.target.closest(".agc-col,.mb-level,.gr-col,.lim-meter,#limReadout,#barsL,#barsR,#sgPeakL,#sgPeakR,#lufsM,#lufsS");
+      if (meter && meter.title!==hint.textContent) meter.title = hint.textContent;
     });
     els.strips.addEventListener("mouseleave",()=>hint.classList.remove("active"));
     els.strips.addEventListener("focusout",e=>{
@@ -3160,6 +3201,7 @@
     input.className = "sg-number";
     input.type = "number";
     input.dataset.param = p.id;
+    input.title = row.title;
     input.min = p.min;
     input.max = p.max;
     input.step = p.step > 0 ? p.step : "any";
@@ -3580,6 +3622,10 @@
       if (active && button.dataset.mode==="ms") ms = true;
     }
     card.classList.toggle("sg-ms",ms);
+    for (const col of card.querySelectorAll(".agc-col")) {
+      const text = studioMeterHint(col);
+      if (col.title!==text) col.title = text;
+    }
   }
 
   function buildMeterStripColumn(col, node) {

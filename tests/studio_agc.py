@@ -64,25 +64,47 @@ def check():
         time.sleep(.4)
         assert js("ag.querySelectorAll('.sg-agc-group').length")==6
         verify(2)
+        def hover(selector):
+            return js("""(selector=>{
+              const el=document.querySelector(selector);
+              el.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+              return [document.querySelector('#studioHint').textContent,el.closest('[title]')?.title || ''];
+            })("""+repr(selector)+")")
+        message, tip = hover('[data-id="agc2.amount"] input')
+        assert 'Amount' in message and message in tip and 'agc2.amount' in tip and '%' in tip, (message,tip)
         shot('AGC-Linked')
         js("ag.querySelector('[data-mode=ms]').click()")
         assert wait_param_live(b,'agc2.mode',1,tol=.01)
         time.sleep(.6)
         verify(4)
+        assert 'Mid' in hover('[data-agc=low] .bidir-bar')[0]
+        assert 'Side' in hover('.sg-side[data-side="0"] .bidir-bar')[0]
         shot('AGC-MS')
         js("ag.querySelector('.sg-open').click()")
         visible = "Array.from(ag.querySelectorAll('.agc-col')).filter(c=>c.offsetWidth && c.querySelector('.bidir-bar').offsetHeight).length"
         assert js(visible)==4
+        assert 'ВЧ' in hover('.sg-side[data-side="1"] .bidir-bar')[0]
+        assert 'L —' in hover('#barsL')[0] and 'R —' in hover('#barsR')[0]
+        assert 'Limiter' in hover('#limBar')[0]
+        assert 'Полоса 1' in hover('.gr-col .seg-bar')[0]
+        assert 'Side' in hover('.sg-side[data-side="1"] .bidir-bar')[0]
         shot('Dashboard-MS')
         js("ag.querySelector('.sg-open').click()")
         js("ag.querySelector('[data-mode=linked]').click()")
         assert wait_param_live(b,'agc2.mode',0,tol=.01)
-        time.sleep(.4)
+        started=time.monotonic()
+        while js(visible)!=2 and time.monotonic()-started<4:
+            time.sleep(.05)
+        print("Linked render delay",time.monotonic()-started)
         verify(2)
+        assert "Linked" in hover('[data-agc=low] .bidir-bar')[0]
         js("ag.querySelector('.sg-open').click()")
         assert js("!document.querySelector('.sg-editor') && !ag.querySelector('.sg-agc-main').offsetHeight")
         assert js(visible)==2
-        print('PASS AGC')
+        js("document.querySelector('[data-strip=multiband] .sg-open').click()")
+        for key in ('in','gr','out'):
+            assert key.upper()+' —' in hover('.mb-level.'+key+' i')[0]
+        print('PASS AGC and meter tips')
     except Exception:
         errors.append(traceback.format_exc())
     finally:
