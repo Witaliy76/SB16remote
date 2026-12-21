@@ -1919,6 +1919,7 @@
       if (!item) continue;
       paintParamRowDisplay(row, item, {});
     }
+    studioSync(document.querySelector('section[data-strip="tone"]'));
   }
 
   function applyState(st) {
@@ -2024,6 +2025,8 @@
     if (!strips) return;
     // Re-insert the original nodes in their original order (they were detached,
     // not cloned, so all their listeners and live meter elements survive).
+    strips.classList.remove("studio","sg-editing");
+    strips.onclick = strips.onkeydown = null;
     strips.innerHTML = "";
     if (neutralStrips) {
       for (let i = 0; i < neutralStrips.length; i++) {
@@ -2051,7 +2054,10 @@
   /** Remove the model-only parts a reused node may have gained. */
   function stripModelAdditions(node) {
     if (!node || !node.querySelectorAll) return;
-    const extra = node.querySelectorAll(".plist, .adv-toggle, .gen-note, .ro-badge, .block-toggle");
+    node.inert = false;
+    node.onclick = null;
+    node.classList.remove("sg-editor");
+    const extra = node.querySelectorAll(".sg-open, .plist, .adv-toggle, .gen-note, .ro-badge, .block-toggle");
     for (let i = 0; i < extra.length; i++) extra[i].remove();
     // Unwrap .out-fixed so the step-4a flex layout applies again.
     const fixed = node.querySelectorAll(":scope > .out-fixed, :scope > .meter-fixed, :scope > .eq-fixed");
@@ -2059,6 +2065,11 @@
       const box = fixed[i];
       while (box.firstChild) node.insertBefore(box.firstChild, box);
       box.remove();
+    }
+    if (node._toneInModel) {
+      for (const part of node.querySelectorAll(".eq-detail,.eq-controls")) part.remove();
+      node._toneInModel = null;
+      node._toneSwapped = null;
     }
     restoreOutputPlaceholders(node);
   }
@@ -2274,7 +2285,8 @@
       res = { ok: false, reason: "exception" };
     }
     const cur = paramLocalById[id];
-    if (cur && cur.token !== token) {
+    // An offline reset or a newer write invalidates this particular request.
+    if (cur !== intent) {
       return res;
     }
     if (res && res.generation != null) {
@@ -2459,6 +2471,7 @@
             paintParamRowDisplay(row, item, { editing: true, preview: sent });
           }
           sendParam(p.id, sent, input);
+          studioSync(input.closest('section[data-strip="tone"]'));
         });
       }
       ctl.appendChild(input);
@@ -2634,6 +2647,145 @@
     applyAdvancedVisibility(slotName, section);
   }
 
+  // Keep the original strip in #strips so existing parameter, meter and
+  // EQ_CURVE subscribers keep their single, authoritative DOM target.
+  function studioDashboard() {
+    const grid = els.strips;
+    grid.classList.add("studio");
+    const presets = els.devicePresetsPanel;
+    if (presets && presets.querySelector("header") && !presets.querySelector(".sg-presets")) {
+      const toggle = document.createElement("button");
+      toggle.className = "sg-presets";
+      toggle.type = "button";
+      toggle.textContent = "Показать";
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.onclick = () => {
+        const open = presets.classList.toggle("sg-expanded");
+        toggle.setAttribute("aria-expanded",String(open));
+        toggle.textContent = open ? "Свернуть" : "Показать";
+      };
+      presets.querySelector("header").appendChild(toggle);
+    }
+    function fitEditor() {
+      const box = grid.getBoundingClientRect();
+      grid.style.setProperty("--sg-top", (box.top+5)+"px");
+      grid.style.setProperty("--sg-bottom", (window.innerHeight-box.bottom+5)+"px");
+    }
+    if (!grid._studioSize && typeof ResizeObserver !== "undefined") {
+      grid._studioSize = new ResizeObserver(fitEditor);
+      grid._studioSize.observe(grid);
+    }
+    let active = null;
+    function closeEditor() {
+      if (!active) return;
+      const card = active;
+      active = null;
+      card.classList.remove("sg-editor");
+      card.querySelector(".sg-open").textContent = "Открыть ›";
+      grid.classList.remove("sg-editing");
+      for (const other of grid.children) other.inert = false;
+      grid.querySelector(".sg-space")?.remove();
+      card.querySelector(".sg-open").focus({preventScroll:true});
+    }
+    grid.classList.remove("sg-editing");
+    grid.onkeydown = e => {
+      if (e.key === "Escape" && !e.defaultPrevented) closeEditor();
+    };
+    grid.onclick = e => {
+      if (e.target === grid) closeEditor();
+    };
+    for (const card of Array.from(grid.children)) {
+      card.inert = false;
+      card.classList.remove("sg-editor");
+      const header = card.querySelector(".strip-h");
+      if (!header) continue;
+      header.querySelector(".sg-open")?.remove();
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "sg-open";
+      button.textContent = "Открыть ›";
+      header.appendChild(button);
+      card.onclick = e => {
+        if (active) {
+          if (e.target === button) closeEditor();
+          return;
+        }
+        if (e.target !== button && e.target.closest("input,select,button,.pchip,.tog,.gear,label")) return;
+        fitEditor();
+        active = card;
+        const spacer = document.createElement("div");
+        spacer.className = "sg-space";
+        spacer.style.gridColumn = getComputedStyle(card).gridColumn;
+        grid.insertBefore(spacer,card);
+        for (const other of grid.children) other.inert = other !== card;
+        grid.classList.add("sg-editing");
+        card.classList.add("sg-editor");
+        card.scrollTop = 0;
+        button.textContent = "Закрыть ×";
+        button.focus({preventScroll:true});
+
+      };
+    }
+  }
+
+  function studioNumber(section, host, p, label) {
+    const row = Array.from(section.querySelectorAll(".prow")).find(el => el.dataset.id === p.id);
+    const range = row && row.querySelector('input[type="range"]');
+    if (!range) return;
+    const wrap = document.createElement("label");
+    wrap.className = "sg-field";
+    wrap.append(label);
+    const input = document.createElement("input");
+    input.className = "sg-number";
+    input.type = "number";
+    input.dataset.param = p.id;
+    input.min = p.min;
+    input.max = p.max;
+    input.step = p.step > 0 ? p.step : "any";
+    input.disabled = range.disabled;
+    wrap.append(input, p.unit || "");
+    host.appendChild(wrap);
+    input.onkeydown = e => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        input.value = "";
+        input.blur();
+      } else if (e.key === "Enter") input.blur();
+    };
+    input.onchange = () => {
+      if (range.disabled || !range.isConnected || !Number.isFinite(input.valueAsNumber)) return;
+      const n = quantizeParamValue(input.valueAsNumber,p.min,p.max,p.step);
+      armParamGesture(range);
+      range.value = String(sliderPositionFromValue(n,p));
+      range.dispatchEvent(new Event("input",{bubbles:true}));
+      range.dispatchEvent(new Event("change",{bubbles:true}));
+    };
+    input.onblur = () => studioSync(section);
+  }
+
+  function studioSync(section) {
+    if (!section) return;
+    for (const number of section.querySelectorAll(".sg-number")) {
+      const id = number.dataset.param;
+      const row = section.querySelector('.prow[data-id="'+id+'"]');
+      const range = row && row.querySelector('input[type="range"]');
+      if (!range) continue;
+      number.disabled = range.disabled;
+      if (document.activeElement === number) continue;
+      const p = section._toneInModel[id];
+      const item = liveItemForId(id);
+      const val = item && item.value != null || row.matches(".param-preview,.param-pending")
+        ? previewValueFromControl(row,range) : null;
+      number.value = val == null ? "" : Number(Number(val).toFixed(paramDecimals(p)));
+    }
+    for (const band of TONE_EQ_FADER_BANDS) {
+      const button = section.querySelector('.eq-f-sel[data-eq-sel="'+band.key+'"]');
+      const item = liveItemForId(band.freq);
+      const caption = band.label + (item && item.value != null ? " · " + formatEqFreqLabel(item) : "");
+      if (button && button.textContent !== caption) button.textContent = caption;
+    }
+  }
+
   function renderModel(model) {
     if (!els.strips || !model || !model.columns) return;
     if (model.epoch !== modelEpoch && modelEpoch >= 0) {
@@ -2665,6 +2817,7 @@
     }
     modelEpoch = model.epoch;
     setStripsColumns(true);
+    studioDashboard();
 
     let note = document.getElementById("modelNote");
     if (!note) {
@@ -2982,8 +3135,6 @@
     const detail = section.querySelector(".eq-detail");
     if (fixed && detail && detail.parentElement !== fixed) {
       fixed.appendChild(detail);
-    } else if (fixed && detail) {
-      fixed.appendChild(detail);
     }
   }
 
@@ -3013,6 +3164,7 @@
 
   function setToneEqSelection(section, key) {
     if (!section || !key) return;
+    section = section.closest ? section.closest("section") || section : section;
     section.dataset.eqSelected = key;
     const all = section.querySelectorAll("[data-eq-sel]");
     for (let i = 0; i < all.length; i++) {
@@ -3033,8 +3185,14 @@
       const pid = fields[f];
       if (inModel[pid]) mountToneParamRow(detail, inModel[pid], swapped, "eq-detail-row");
     }
+    const numeric = document.createElement("div");
+    numeric.className = "sg-numbers";
+    detail.appendChild(numeric);
+    for (const [pid,label] of [[band.freq,"Frequency"],[band.gain,"Gain"],[band.q,"Q"]]) {
+      if (pid && inModel[pid]) studioNumber(section,numeric,inModel[pid],label);
+    }
     const cap = section.querySelector(".eq-detail-cap");
-    if (cap) cap.textContent = band.label + " — частота и форма";
+    if (cap) cap.textContent = band.label;
     if (lastState && lastState.param_live) {
       applyAuthoritativeParams(lastState);
     }
@@ -3112,6 +3270,12 @@
       if (inModel[band.on]) mountToneParamRow(enHost, inModel[band.on], swapped, "eq-on-row");
       if (inModel[band.freq]) swapped[band.freq] = true;
       if (inModel[band.q]) swapped[band.q] = true;
+      function chooseBand() {
+        const section = colEl.closest("section");
+        if (section && section.dataset.eqSelected !== band.key) setToneEqSelection(section, band.key);
+      }
+      colEl.addEventListener("focusin", chooseBand);
+      colEl.addEventListener("pointerdown", chooseBand);
       faders.appendChild(colEl);
     }
   }
@@ -3169,6 +3333,8 @@
     node._toneSwapped = swapped;
     ensureEqCurveBlock(node);
     const controls = ensureEqControls(node);
+    // Discard neutral placeholder controls; retain the original curve receiver.
+    for (const el of node.querySelectorAll(":scope > .eq-faders,:scope > .eq-btns")) el.remove();
     buildToneEqFaders(controls, inModel, swapped);
     buildToneSpecialChips(controls, col, inModel, swapped);
     buildToneEqDetail(node);

@@ -1,0 +1,86 @@
+/* Studio Green — model-driven overview and in-place editor */
+#app:has(.studio){--cyan:#45edf4;--text:#f2f5f4;--muted:#bec8c5;--green:#82f844;--panel:#202324;--border:#525859}
+#app:has(.studio) .topbar,.studio .sg-editor .strip-h{
+ background:linear-gradient(#126630,#002b13);color:white;border-bottom:1px solid #539563}
+#strips.studio{position:relative;grid-template-columns:repeat(auto-fit,minmax(min(30%,310px),1fr))!important;grid-auto-rows:minmax(255px,1fr);gap:10px;padding:10px;overflow:auto;background:#0c1011}
+#strips.studio:has(>section:nth-of-type(5):last-of-type){grid-template-columns:repeat(3,minmax(0,1fr))!important}
+.studio:has(>section:nth-of-type(5):last-of-type) .strip-eq:not(.sg-editor){grid-column:span 2}
+#strips.studio .strip{border-radius:10px;border:1px solid #626767;box-shadow:inset 0 1px 2px #fff3,0 3px 6px #000;overflow:auto;background:repeating-linear-gradient(#ffffff04 0 1px,#0001 1px 3px),linear-gradient(112deg,#353637,#17191a 60%,#292b2c);padding:8px;gap:6px}
+.studio .strip:not(.sg-editor){cursor:pointer}
+#strips.studio .strip:hover{border-color:#90bd9e}
+#strips.studio .strip-h{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:5px 8px;min-height:36px}
+#strips.studio h2{font:600 17px "Segoe UI",sans-serif;margin:0 auto 0 0}
+.sg-open,.studio .eq-f-sel,.studio .eq-special-chip{font:600 14px "Segoe UI",sans-serif;border:1px solid #656967;padding:4px 9px;background:linear-gradient(#393b3b,#101112);color:#fff;border-radius:5px;cursor:pointer}
+.studio .sg-open:hover{border-color:#83ff38}
+#strips.studio .strip:not(.sg-editor):is(.strip-eq,.strip-agc,.strip-mb,.strip-lim,.strip-out) > :is(.plist,.adv-toggle),
+.studio .strip-eq:not(.sg-editor) :is(.eq-controls,.eq-detail,.eq-btns,.eq-faders),
+.studio .strip-out:not(.sg-editor) .out-foot{display:none!important}
+#strips.studio .strip:not(.sg-editor) :is(.meter-fixed,.out-fixed,.eq-fixed,.eq-curve){flex:1;min-height:0;max-height:none}
+#strips.studio .strip:not(.sg-editor) :is(.agc-meters,.mb-meters,.lim-meter,.out-main){flex:1;min-height:125px;max-height:none}
+#strips.studio .strip:not(.sg-editor) .meter-fixed{overflow:auto}
+#strips.studio.sg-editing{overflow:hidden}
+.studio.sg-editing>.strip:not(.sg-editor){filter:brightness(.28)}
+#strips.studio .strip.sg-editor{position:fixed;z-index:80;inset:var(--sg-top) 6vw var(--sg-bottom);max-width:1240px;margin:auto;width:auto;height:auto;padding:0 12px 12px;box-shadow:0 9px 30px #000;cursor:auto}
+.studio .sg-editor .strip-h{position:sticky;top:0;z-index:5;margin:0 -12px;flex:none}
+#strips .sg-editor .plist{flex:1;min-height:90px}
+#strips .sg-editor .plist:empty{display:none}
+#strips.studio .eq-curve{grid-template-columns:38px 1fr;grid-template-rows:1fr 22px;min-height:133px;max-height:none;padding-right:16px}
+#strips.studio .eq-plot{min-height:100px;background-color:#071c19;border-color:#366057}
+.studio .eq-y,.studio .eq-x,.studio .eq-caption{font-size:12px!important}
+#strips.studio .sg-editor .eq-curve{flex:0 0 clamp(148px,23vh,260px)}
+#strips.studio .sg-editor .eq-fixed{gap:8px;flex:none}
+#strips.studio .sg-editor .eq-controls{flex:none;gap:8px;max-height:none}
+#strips.studio .eq-faders{display:grid;grid-template-columns:repeat(8,minmax(80px,1fr));gap:6px;align-items:stretch;flex:none;overflow:auto;max-height:none}
+#strips.studio .eq-f-col{background:#141718;border:1px solid #4f5655;border-radius:7px;padding:5px;max-width:none;min-width:0;gap:5px}
+#strips.studio .eq-f-col.eq-selected{background:linear-gradient(#634109,#261c09);border-color:#ffc34a}
+#strips.studio .eq-selected:is(.eq-f-sel,.eq-special-chip){color:#ffc34a;border-color:#ffc34a}
+#strips.studio .eq-f-sel{padding:3px;font-size:13px;width:100%;min-height:27px;white-space:normal}
+#strips.studio .eq-f-gain{width:100%}
+#strips.studio .eq-gain-row .pctl{display:flex;justify-content:center;width:100%}
+#strips.studio .eq-gain-row input[type=range]{height:clamp(86px,15vh,184px);width:30px;appearance:none;background:linear-gradient(90deg,transparent 32%,#050606 34% 63%,#888 65%,transparent 68%);cursor:ns-resize}
+#strips.studio .eq-gain-row input::-webkit-slider-thumb{appearance:none;width:28px;height:20px;border-radius:4px;background:linear-gradient(#fff,#878787 43%,#111 45% 54%,white 56%,#999);box-shadow:0 2px 4px #000}
+#strips.studio .eq-embed .pval,.sg-number{font:600 14px "Segoe UI";background:#050a0a;border:1px solid #525859;color:#45edf4;border-radius:5px;text-align:center;padding:3px}
+#strips.studio .eq-embed .pchip{font-size:13px;padding:2px 9px}
+#strips.studio .eq-embed .pchip.on{color:#83ff38}
+#strips.studio .eq-btns{display:flex;justify-content:space-evenly;gap:10px;flex:none}
+#strips.studio .eq-detail{border-top:1px solid #555;flex-direction:row;align-items:center;gap:12px}
+.studio .eq-detail-cap{color:#ffc34a;font-size:16px;font-weight:bold}
+#strips.studio .eq-detail-body,.sg-numbers,.sg-field{display:flex;align-items:center;justify-content:center;gap:12px;flex-direction:row;flex-wrap:wrap}
+#strips.studio .eq-detail-body{flex:1}
+#strips.studio .eq-detail-row:has(input[type=range]) :is(.plab,.pctl,.pval){display:none}
+#strips.studio .eq-detail-row .plab{font-size:13px}
+.sg-number{width:100px}
+.sg-number:focus{outline:2px solid #83ff38}
+.studio .param-pending .pval{outline:1px solid #ffc34a}
+.studio .param-preview .pval{outline:1px dashed #ffc34a}
+
+#app:has(.studio) .device-presets:not(.sg-expanded) > :not(header){display:none}
+#app:has(.studio) .device-presets:not(.sg-expanded){padding:2px 10px}
+#app:has(.studio) .device-presets:not(.sg-expanded) header{margin:0}
+.sg-presets{border:1px solid #68706e;border-radius:5px;padding:4px 10px;color:#dcf3ed;background:#1e2926;cursor:pointer}
+#strips.studio{grid-auto-rows:minmax(190px,1fr);gap:7px;padding:7px}
+#strips.studio .strip{padding:5px;gap:3px}
+#strips.studio .strip-h{padding:3px 5px;min-height:30px;gap:5px}
+#strips.studio .strip-h .ro-badge:not([title]){display:none}
+#strips.studio .strip-h .sg-open{font-size:13px;padding:3px 7px}
+#strips.studio .eq-detail-row:has(input[type=range]):not(:has(.pmeta:not(:empty))):not(.param-rejected){width:auto;display:none}
+#strips.studio .eq-detail-body .eq-detail-row{width:auto}
+#strips.studio .eq-detail{min-height:40px;margin-top:0}
+#strips.studio .eq-btns{order:2}
+#strips.studio .eq-fixed .eq-controls{display:contents}
+#strips.studio .eq-fixed .eq-detail{order:1}
+#strips.studio .sg-editor .eq-curve{flex-basis:clamp(125px,20vh,210px);min-height:125px}
+#strips.studio .sg-editor .eq-fixed{gap:5px}
+#strips.studio .eq-f-col{gap:2px;padding:4px}
+#strips.studio .eq-gain-row input[type=range]{height:clamp(76px,14vh,164px)}
+#strips.studio .strip:not(.sg-editor) .meter-fixed{min-height:0}
+#strips.studio .strip:not(.sg-editor) :is(.agc-meters,.mb-meters,.lim-meter,.out-main){min-height:76px}
+#strips.studio .strip:not(.sg-editor) .strip-sep{display:none}
+#strips.studio .strip:not(.sg-editor) .meter-track .scale span:nth-child(even){display:none}
+#strips.studio .strip:not(.sg-editor) .out-main .vol-row{min-height:48px}
+#strips.studio .sg-editor .meter-fixed{flex:0 0 190px}
+#strips.studio .sg-editor .plist{max-height:none}
+#strips.studio .sg-editor .eq-detail-row .pmeta:empty{display:none}
+#strips.studio .eq-plot polyline{stroke:#45edf4}
+#strips.studio .eq-plot.eq-stale polyline{opacity:.5;stroke-dasharray:3 2}
+#strips.studio .strip:not(.sg-editor) .ro-badge{font-size:10px}
