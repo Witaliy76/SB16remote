@@ -12,7 +12,7 @@
   <div id="app">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
+        <button class="brand-mark" id="studioAbout" type="button" aria-haspopup="dialog" aria-controls="aboutDialog" title="О программе">About</button>
         <span class="brand-name">SB16 Пульт</span>
         <span id="demoBadge" class="demo-badge hidden">ДЕМО</span>
       </div>
@@ -388,6 +388,22 @@
       </div>
     </div>
   </div>
+  <dialog id="aboutDialog" aria-labelledby="aboutTitle">
+    <header>STUDIO GREEN</header>
+    <div>
+      <h2 id="aboutTitle">SB16remote</h2>
+      <p>Пульт управления аудиопроцессором SB16</p>
+      <dl>
+        <dt>Сборка интерфейса</dt><dd>Preview · 21.12.2026</dd>
+        <dt>Автор</dt><dd>Witaliy76</dd>
+        <dt>Прошивка модуля</dt><dd id="aboutFirmware">—</dd>
+      </dl>
+      <form method="dialog">
+        <a href="https://github.com/Witaliy76/SB16remote" target="_blank" rel="noopener noreferrer">Открыть GitHub ↗</a>
+        <button autofocus>Закрыть</button>
+      </form>
+    </div>
+  </dialog>
   <script src="app.js"></script>
 </body>
 </html>

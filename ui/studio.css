@@ -454,3 +454,17 @@
 #studioHistory form{float:right}
 #studioEntries{font:14px Consolas;line-height:1.6}
 #studioHistory::backdrop{background:#0008}
+
+#studioAbout{width:auto;height:24px;padding:0 7px;background:#102519;color:#dcffdf;border:1px solid #6fa478;border-radius:5px;font:600 12px "Segoe UI";cursor:pointer}
+#studioAbout:hover,#studioAbout:focus-visible{background:#215832;border-color:#95ed93}
+#aboutDialog{width:min(390px,85vw);padding:0;border:1px solid #548365;border-radius:10px;color:#e9f4ed;background:#171d1b;box-shadow:0 14px 54px #000b;font:14px "Segoe UI"}
+#aboutDialog::backdrop{background:#030906b8}
+#aboutDialog header{background:linear-gradient(#126630,#002b13);padding:12px 20px;letter-spacing:2px;font-weight:600}
+#aboutDialog>div{padding:18px 20px}
+#aboutDialog h2{margin:0;font-size:26px}
+#aboutDialog p{margin:4px 0 16px;color:#b9c9c1}
+#aboutDialog dl{display:grid;grid-template-columns:auto 1fr;gap:9px;padding:15px 0;border-block:1px solid #37493d}
+#aboutDialog dd{margin:0;color:#6beef4;text-align:right;overflow-wrap:anywhere}
+#aboutDialog form{display:flex;align-items:center;justify-content:space-between}
+#aboutDialog a{color:#a7e7b6}
+#aboutDialog button{padding:5px 16px}

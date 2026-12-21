@@ -25,11 +25,15 @@ from window_geom import (  # noqa: E402
 def _show_missing_webview2() -> None:
     root = tk.Tk()
     root.withdraw()
-    messagebox.showerror(
+    open_page = messagebox.askyesno(
         "SB16 Пульт — нет WebView2",
-        missing_runtime_message(),
+        missing_runtime_message() + "\n\nОткрыть страницу загрузки Microsoft?",
+        default=messagebox.NO,
     )
     root.destroy()
+    if open_page:
+        import webbrowser
+        webbrowser.open(WEBVIEW2_DOWNLOAD_URL)
 
 
 def parse_args(argv=None):

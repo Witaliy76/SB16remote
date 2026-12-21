@@ -115,6 +115,21 @@
   };
 
   let lastState = null;
+  const about = document.getElementById("aboutDialog");
+  const aboutButton = document.getElementById("studioAbout");
+  if (about && aboutButton) {
+    aboutButton.onclick = () => {
+      refreshAbout();
+      about.showModal();
+    };
+    about.addEventListener("keydown",event=>event.stopPropagation());
+  }
+  function refreshAbout() {
+    const st = lastState;
+    const value = st?.demo ? "Демомодель" : st?.connected ? st.firmware || "Нет данных" : "Нет подключения";
+    const field = document.getElementById("aboutFirmware");
+    if (field && field.textContent!==value) field.textContent=value;
+  }
   let lastLogSeq = 0;
   let portsSig = null;
   let logFollow = true;
@@ -1971,6 +1986,7 @@
 
   function applyState(st) {
     lastState = st;
+    if (about?.open) refreshAbout();
     if (st.demo) {
       els.demoBadge.classList.remove("hidden");
       els.demoPanel.classList.remove("hidden");
