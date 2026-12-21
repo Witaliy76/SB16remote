@@ -99,3 +99,74 @@
 .sg-dot.moving{cursor:grabbing}
 .sg-dot:focus-visible{outline:1px solid #fff}
 #strips.studio .sg-editor .eq-curve{grid-template-columns:42px 1fr}
+
+.sg-peaks{display:none}
+/* Studio meters: one fixed pitch across all tracks, variable physical scales.
+   Anchor bidirectional masks at zero, not at the moving end of the fill. */
+#strips.studio {
+  --sg-cell: repeating-linear-gradient(to bottom,#000 0 4px,transparent 4px 6px);
+  --sg-well: repeating-linear-gradient(to bottom,#142623 0 4px,#050a09 4px 6px);
+  --sg-green: linear-gradient(90deg,#4dd32c,#adff50 48%,#62e331);
+  --sg-amber: linear-gradient(90deg,#ee9820,#ffda55 48%,#ffb52e);
+}
+#strips.studio :is(.bidir-bar,.seg-bar,.out-meters .bars) {
+  flex:0 0 32px;width:32px;min-width:0;border:1px solid #020707;
+  border-radius:4px;background:var(--sg-well);
+  box-shadow:0 0 0 1px #46514e,inset 0 0 4px #000;
+}
+#strips.studio .bidir-bar{flex-basis:44px;width:44px}
+#strips.studio .lim-bar{flex-basis:48px;width:48px}
+#strips.studio .seg-bar::after,
+#strips.studio .bidir-bar::after,
+#strips.studio .bidir-bar::before,
+#strips.studio .out-meters :is(.peak,.rms) {
+  mask-image:var(--sg-cell);border-radius:0;left:2px;right:2px;
+}
+#strips.studio .seg-bar::after{top:0;background:var(--sg-amber)}
+#strips.studio .bidir-bar::before{
+  background:var(--sg-green);
+  mask-image:repeating-linear-gradient(to top,#000 0 4px,transparent 4px 6px);
+}
+#strips.studio .bidir-bar::after{background:var(--sg-amber)}
+#strips.studio .zero-line{background:#dce7dc;left:0;right:0}
+#strips.studio .out-meters .seg-dim{display:none}
+#strips.studio .out-meters .peak {
+  background:linear-gradient(to bottom,#ff6448 0 9.09%,#ffe03b 9.09% 27.27%,#79ef38 27.27%);
+}
+#strips.studio .out-meters .rms{left:31%;right:31%;background:#ffffff80}
+#strips.studio .out-meters .meter-track{padding-block:3px}
+#strips.studio .meter-track .scale span:last-child{display:block}
+#strips.studio :is(.agc-body,.lim-meter,.gr-body){gap:5px;margin:6px 0}
+#strips.studio .m-scale.abs{font-size:11px;color:#cad3d1}
+#strips.studio :is(.m-read,.lim-readout,.vol-readout,.sg-peak) {
+  font:600 14px/19px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;
+  color:#45edf4;background:#080e0f;border:1px solid #424e4c;border-radius:4px;
+  padding:1px 5px;text-align:center;min-height:22px;white-space:nowrap;
+}
+#strips.studio .lim-readout{align-self:center;min-width:105px}
+#strips.studio .lim-readout::before{content:"GR  ";font-size:11px;color:#d4dad7}
+#strips.studio .m-lab{font-size:12px;color:#dae4e2}
+#strips.studio .agc-meters{gap:4px}
+#strips.studio .mb-meters{padding:0 4px 0 23px;gap:3px;overflow:visible}
+#strips.studio .mb-meters .gr-col{flex:1 1 0;min-width:0;max-width:none;position:relative}
+#strips.studio .mb-meters .gr-col.neutral{display:none}
+#strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::before{
+  content:"Нет данных";margin:auto;color:#bac4c2
+}
+#strips.studio .mb-meters .gr-body{position:relative;overflow:visible}
+#strips.studio .mb-meters .gr-body .m-scale.abs{display:none}
+#strips.studio .mb-meters .gr-col:first-child .m-scale.abs{
+  display:block;position:absolute;inset:0 auto 0 -25px;width:23px;min-width:0;font-size:10px
+}
+#strips.studio .mb-meters .gr-body .seg-bar{
+  width:min(72%,32px);flex:0 0 min(72%,32px);min-width:12px
+}
+#strips.studio .mb-meters .m-read{width:100%;max-width:62px;padding:1px 0;font-size:12px}
+#strips.studio .mb-six-bands .m-read{font-size:11px}
+#strips.studio .out-meters .meter-caps{grid-template-columns:26px 1fr 1fr;gap:4px;font-size:12px}
+#strips.studio .out-meters .meter-caps span:first-child::before{content:"dBFS";font-size:10px}
+#strips.studio .sg-peaks{display:grid;grid-template-columns:26px 1fr 1fr;gap:4px;align-items:center;text-align:center}
+#strips.studio .sg-peaks small{font-size:10px;color:#cad3d1}
+#strips.studio .sg-peak{font-size:12px;min-width:0;padding:0 1px}
+#strips.studio .mb-meters .gr-col:not(.neutral) .m-lab::before{content:"GR  ";font-size:10px}
+#strips.studio .sg-editor .meter-fixed{flex:0 0 clamp(175px,32vh,340px)}

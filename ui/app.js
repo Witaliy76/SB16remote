@@ -548,7 +548,16 @@
     el.style.setProperty("--fill", dbToMeterPct(db) + "%");
   }
 
+  function showOutputPeak(channel, db) {
+    const read = document.getElementById("sgPeak" + channel);
+    if (!read) return;
+    const value = Number.isFinite(db) ? dbText(db) : "—";
+    if (read.textContent !== value) read.textContent = value;
+  }
+
   function blankMeters() {
+    showOutputPeak("L", null);
+    showOutputPeak("R", null);
     setBar(els.peakL, null);
     setBar(els.peakR, null);
     setBar(els.rmsL, null);
@@ -566,6 +575,8 @@
       applyWidgetMeters(m.widgets);
       return;
     }
+    showOutputPeak("L", m.out_peak_db[0]);
+    showOutputPeak("R", m.out_peak_db[1]);
     setBar(els.peakL, m.out_peak_db[0]);
     setBar(els.peakR, m.out_peak_db[1]);
     setBar(els.rmsL, m.out_rms_db ? m.out_rms_db[0] : null);
