@@ -69,6 +69,39 @@ def check():
         shot("Limiter")
         js("document.querySelector('.sg-editor .sg-open').click()")
         print("PASS Limiter")
+        js("document.querySelector('[data-strip=out] .sg-open').click()")
+        time.sleep(.4)
+        js("window.outputCard=document.querySelector('.sg-editor');true")
+        layout=js("""(()=>{
+            const c=outputCard, rows=Array.from(c.querySelectorAll('.prow'));
+            const list=c.querySelector('.plist');
+            return [rows.length,new Set(rows.map(r=>r.dataset.id)).size,
+                c.querySelectorAll('details').length,c.scrollWidth-c.clientWidth,
+                c.scrollHeight-c.clientHeight,list.scrollHeight-list.clientHeight,
+                c.querySelector('#volFader').offsetHeight]
+        })()""")
+        print('Output',layout)
+        shot("Output")
+        assert layout[:6]==[30,30,3,0,0,0] and layout[6]>150,layout
+        js("outputCard.querySelector('summary').click()")
+        shot("Output-Advanced")
+        assert js("""(()=>{
+            const [a,b]=outputCard.querySelectorAll('details[open] .prow');
+            return a.offsetTop===b.offsetTop && b.offsetLeft>a.offsetLeft;
+        })()""")
+        js("outputCard.querySelectorAll('details:not([open]) summary').forEach(el=>el.click())")
+        assert js("Array.from(outputCard.querySelectorAll('.prow')).every(r=>r.offsetHeight>0)")
+        assert js("outputCard.querySelector('#volFader').offsetHeight")==layout[6]
+        js("outputCard.querySelectorAll('summary').forEach(el=>el.click())")
+        js("""(()=>{
+            const input=outputCard.querySelector('[data-id="out.norm_target_lufs"] input');
+            input.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+            input.value='-16';
+            for(const type of ['input','change']) input.dispatchEvent(new Event(type,{bubbles:true}));
+        })()""")
+        assert wait_param_live(b,'out.norm_target_lufs',-16,tol=.01)
+        js("outputCard.querySelector('.sg-open').click()")
+        print("PASS Output")
         results=js("""(()=>{
           const ui=window.__pultUi;
           const all=s=>Array.from(document.querySelectorAll(s));
@@ -95,7 +128,13 @@ def check():
         assert results["empty"]==["0%","0%","0%","—","—"]
         assert all(n==actual and width>=12 and ok for n,actual,width,ok in results["sizes"])
         assert all(dh<=2 and dw<=2 for _,dh,dw in results["bounds"])
-        print("PASS Studio meters")
+        b.demo_action("unplug")
+        time.sleep(1)
+        b.demo_action("replug")
+        assert wait_can_write(b,12)
+        time.sleep(1)
+        assert js("document.querySelectorAll('[data-strip=out] .sg-output-group .placeholder-swap').length")==3
+        print("PASS Studio meters and reconnect")
     except Exception:
         errors.append(traceback.format_exc())
     finally:

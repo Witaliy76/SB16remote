@@ -757,11 +757,11 @@
 
   function applyLufs(w) {
     if (els.lufsM) els.lufsM.textContent = dbText(w.m, 1);
-    if (els.lufsS) els.lufsS.textContent = "S " + dbText(w.s, 1);
+    if (els.lufsS) els.lufsS.textContent = dbText(w.s, 1);
     if (els.lufsStation) {
       // §19.1: the station estimate is not integrated loudness, and the widget
       // says so by never labelling it "I".
-      els.lufsStation.textContent = "Ст " + dbText(w.station, 1);
+      els.lufsStation.textContent = dbText(w.station, 1);
       els.lufsStation.title = w.station_valid
         ? "оценка станции достоверна"
         : "оценка станции ещё не достоверна";
@@ -2096,6 +2096,7 @@
     node.inert = false;
     node.onclick = null;
     node.classList.remove("sg-editor");
+    restoreOutputPlaceholders(node);
     const extra = node.querySelectorAll(".sg-open, .plist, .adv-toggle, .gen-note, .ro-badge, .block-toggle");
     for (let i = 0; i < extra.length; i++) extra[i].remove();
     // Unwrap .out-fixed so the step-4a flex layout applies again.
@@ -2111,7 +2112,6 @@
       node._toneInModel = null;
       node._toneSwapped = null;
     }
-    restoreOutputPlaceholders(node);
   }
 
   /**
@@ -2674,7 +2674,7 @@
   }
 
   function applyAdvancedVisibility(slotName, section) {
-    const show = slotName==="limiter" || slotName==="multiband" && !!section.querySelector(".mb-rack") || !!advShown[slotName];
+    const show = slotName==="out" || slotName==="limiter" || slotName==="multiband" && !!section.querySelector(".mb-rack") || !!advShown[slotName];
     const rows = section.querySelectorAll(".plist .prow");
     for (let i = 0; i < rows.length; i++) {
       if (rows[i].dataset.advanced === "1") rows[i].classList.toggle("hidden", !show);
@@ -3791,6 +3791,7 @@
     wrapEqFixed(node);
     layoutToneEqPanel(node);
     node.appendChild(buildParamList(col, col.swapped));
+    setupOutput(node);
     const advCol = Object.assign({}, col, {
       advanced_count: advancedParamsRemaining(col, col.swapped),
     });
@@ -3798,6 +3799,60 @@
     if (adv) node.appendChild(adv);
     applyAdvancedVisibility(col.slot_name, node);
     return node;
+  }
+
+  function setupOutput(card) {
+    const list = card.querySelector(".plist");
+    const rows = new Map(Array.from(card.querySelectorAll(".prow"),r=>[r.dataset.id,r]));
+    const names = {
+      lufs_mode:"Measure LUFS",
+      norm_on:"Normalization", norm_target_lufs:"Target", norm_max_db:"Max Boost",
+      norm_fast_db_s:"Fast Rate", norm_fast_s:"Fast Time", norm_slow_db_s:"Slow Rate",
+      norm_deadzone_db:"Dead Zone", norm_capture_silence_s:"Capture Silence",
+      norm_silence_reset_s:"Silence Reset", norm_regate_s:"Re-gate", norm_jump_lu:"Jump",
+      norm_jump_s:"Jump Time", norm_fast_down_db_s:"Fast Down", norm_reset_ramp_ms:"Reset Ramp",
+      loud_on:"Loudness", loud_bass_db:"Bass Boost", loud_high_db:"Treble Boost",
+      loud_bass_hz:"Bass Freq", loud_high_hz:"Treble Freq", loud_start_db:"Start", loud_full_db:"Full",
+      night_on:"Night Mode", night_thr_db:"Threshold", night_max_db:"Max Boost",
+      night_ratio:"Ratio", night_attack_ms:"Attack", night_release_ms:"Release",
+      night_gate_db:"Gate", night_full_db:"Full"
+    };
+    function place(parent,key) {
+      const row = rows.get("out."+key);
+      if (!row) return;
+      const label = row.querySelector(".plab");
+      if (label && names[key]) {
+        label.title = label.textContent;
+        label.textContent = names[key];
+        row.querySelector("input,select")?.setAttribute("aria-label",names[key]);
+      }
+      row.classList.remove("hidden");
+      parent.append(row);
+    }
+    place(list,"lufs_mode");
+    for (const [prefix,keys] of [["norm",["target_lufs","max_db"]],["loud",["bass_db","high_db"]],["night",["thr_db","max_db"]]]) {
+      const box = document.createElement("div");
+      box.className = "sg-output-group";
+      place(box,prefix+"_on");
+      for (const key of keys) place(box,prefix+"_"+key);
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Дополнительно";
+      const fields = document.createElement("div");
+      fields.className = "sg-output-fields";
+      details.append(summary,fields);
+      for (const [id,row] of rows) {
+        if (row.parentElement===list && id.startsWith("out."+prefix+"_")) place(fields,id.slice(4));
+      }
+      if (fields.childElementCount) {
+        box.append(details);
+        details.addEventListener("toggle",()=>{
+          if (details.open && card.classList.contains("sg-editor")) list.scrollTop +=
+            box.getBoundingClientRect().top-list.getBoundingClientRect().top;
+        });
+      }
+      if (box.childElementCount) list.append(box);
+    }
   }
 
   function buildOutputColumn(col, node) {
@@ -3841,6 +3896,7 @@
     // The list and the ADVANCED control are siblings of .out-fixed, not part of
     // it, so they can never take space from the meters or the fader.
     node.appendChild(buildParamList(col, col.swapped));
+    setupOutput(node);
     const adv = buildAdvancedToggle(col, node);
     if (adv) node.appendChild(adv);
     applyAdvancedVisibility(col.slot_name, node);

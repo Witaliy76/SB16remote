@@ -368,3 +368,53 @@
 .sg-editor.strip-lim .clip-box{grid-area:5/3;display:flex;align-items:center;justify-content:space-between;padding:8px 18px;color:#65edf8;font-size:18px}
 .sg-editor.strip-lim .clip-box::before{content:"За сессию";color:#c3cdca;font-size:14px}
 .sg-editor.strip-lim .block-toggle[data-block-state=mandatory]::after{content:" · обязательный блок"}
+
+/* Output keeps the live monitor fixed while its processing groups scroll. */
+#strips.studio .sg-editor.strip-out{display:grid;grid-template-columns:37% minmax(0,1fr);grid-template-rows:auto minmax(340px,1fr);gap:10px}
+.sg-editor.strip-out .strip-h{grid-column:1/-1}
+.sg-editor.strip-out :is(.strip-sep,.adv-toggle,.out-toggles,.pmeta:empty),.sg-editor.strip-out .adv-mark::after{display:none}
+#strips.studio .sg-editor.strip-out .out-fixed,.sg-output-group,.sg-editor.strip-out [data-id="out.lufs_mode"]{
+ background:linear-gradient(#292f2e,#101414);border:1px solid #525b57;border-radius:8px;padding:6px;gap:5px
+}
+#strips.studio .sg-editor.strip-out .out-main{min-height:180px;max-height:none;gap:14px}
+#strips.studio .sg-editor .out-meters .bars{width:38px;justify-self:center}
+#strips.studio .sg-editor .sg-peak{font-size:15px}
+.sg-editor .vol-block::before{content:"Volume";font-weight:600}
+#strips.studio .sg-editor #volFader{width:34px}
+#strips.studio .sg-editor #volFader::-webkit-slider-thumb{width:31px;height:20px}
+.sg-editor .vol-btns button{font-size:14px;padding:6px}
+.sg-editor .bal-row .hl{font-size:13px}
+.sg-editor.strip-out .out-foot{display:block;flex:none}
+.sg-editor.strip-out .lufs-box{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px}
+.sg-editor .lufs-lab{grid-column:1/-1;text-align:center;font-size:12px}
+#strips.studio .sg-editor .lufs-box :is(.lufs-sub,.lufs-val){text-align:center;font:600 16px "Segoe UI";color:#57edf5}
+.sg-editor .lufs-box span::before{display:block;font:12px "Segoe UI";color:#d1dad7}
+.sg-editor #lufsM::before{content:"Momentary"}
+.sg-editor #lufsS::before{content:"Short-term"}
+.sg-editor #lufsStation::before{content:"Station"}
+#strips.studio .sg-editor.strip-out .plist{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0;padding:0 3px 0 0}
+.sg-output-group,.sg-output-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 14px}
+.sg-output-group{flex:1 0 auto;align-content:space-evenly}
+.sg-output-group:has(details[open]){flex:none}
+.sg-output-group details,.sg-output-group summary,.sg-output-group .placeholder-swap{grid-column:1/-1}
+.sg-output-group summary{color:#c3d6c9;font-size:13px;cursor:pointer;border-top:1px solid #46524d;padding-top:3px}
+#strips.studio .sg-editor.strip-out .prow{display:grid;grid-template-columns:1fr auto;grid-template-areas:"lab val" "ctl ctl" "pmeta pmeta";align-items:center;gap:1px 5px}
+#strips.studio .sg-editor.strip-out :is(.placeholder-swap,[data-id="out.lufs_mode"]){grid-template-areas:"lab ctl" "pmeta pmeta";padding:3px 8px;flex:none}
+.sg-editor.strip-out :is(.placeholder-swap,[data-id="out.lufs_mode"]) .pval{display:none}
+.sg-editor.strip-out .prow .plab{font-size:13px;color:#e3e7e7}
+.sg-editor.strip-out :is(.placeholder-swap,[data-id="out.lufs_mode"]) .plab{font-size:16px;font-weight:600;color:#aaedb5}
+.sg-editor.strip-out .pval{font-size:14px;background:#060b0c;color:#54edf8;border-radius:4px;padding:2px 6px}
+.sg-editor.strip-out :is(.pchip,.pselect){font-size:14px;min-width:78px;text-align:center}
+.sg-editor.strip-out .prow input[type=range]{display:block;margin:0;height:20px;width:100%}
+@media(max-width:950px){
+ #strips.studio .sg-editor.strip-out{grid-template-columns:minmax(290px,40%) minmax(275px,1fr)}
+ .sg-output-group,.sg-output-fields{grid-template-columns:1fr}
+}
+
+.strip-out:not(.sg-editor) #lufsS::before{content:"S "}
+.strip-out:not(.sg-editor) #lufsStation::before{content:"Ст "}
+.sg-editor.strip-out .placeholder-swap .pchip.live{border-color:#697572;padding:3px 8px}
+.sg-editor.strip-out .placeholder-swap .pchip.live.off{color:#d7e0dc}
+.sg-editor.strip-out .placeholder-swap .pchip::before{content:"\23FB ";font-family:"Segoe UI Symbol"}
+
+.sg-output-fields{padding-top:6px}
