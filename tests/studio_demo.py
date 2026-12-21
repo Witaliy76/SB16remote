@@ -51,6 +51,25 @@ def check():
         print('Selection P2:',ids)
         assert 'tone.p2_freq' in ids and 'tone.p2_q' in ids, ids
         assert js("document.querySelectorAll('.eq-f-col').length")==8
+        panels = js("""Array.from(document.querySelectorAll('.eq-special'),el =>
+            [el.dataset.filter,el.querySelectorAll('.sg-number').length,el.scrollWidth-el.clientWidth])""")
+        print('panels',panels)
+        assert panels == [['hpf',1,0],['tilt',2,0],['lpf',1,0]], panels
+        assert js("document.querySelectorAll('.eq-f-col > .eq-f-en:first-child').length")==8
+        shot("EQ-Panels")
+        overflow=js("document.querySelector('.sg-editor').scrollHeight-document.querySelector('.sg-editor').clientHeight")
+        print('panels overflow',overflow)
+        assert overflow<=2,overflow
+        assert not js("document.querySelector('.eq-special .sg-slope').disabled")
+        js("document.querySelectorAll('.eq-special .sg-slope')[1].click()")
+        assert wait_param_live(b,'tone.hpf_slope',1,tol=.01)
+        selected=js("document.querySelector('.eq-f-col.eq-selected .eq-f-sel').dataset.eqSel")
+        assert selected=="p2",selected
+
+        for pid,val in [('tone.hpf_freq',45),('tone.tilt_gain',1),('tone.lpf_freq',16000)]:
+            js(f"""(()=>{{const n=document.querySelector('.sg-number[data-param="{pid}"]');n.focus();n.value='{val}';n.dispatchEvent(new Event('change',{{bubbles:true}}));n.blur()}})()""")
+            assert wait_param_live(b,pid,val,tol=.015),pid
+        print("PASS filters")
         for key,val in [('gain',3),('freq',250),('q',1.4)]:
             pid='tone.p2_'+key
             js(f"""(()=>{{const n=document.querySelector('.sg-number[data-param="{pid}"]');n.focus();n.value='{val}';n.dispatchEvent(new Event('change',{{bubbles:true}}));n.blur()}})()""")
@@ -77,7 +96,7 @@ def check():
         assert js("document.querySelector('[data-param=\"tone.p2_gain\"]').valueAsNumber")==3
         pointer('pointerdown')
         pointer('pointermove',.25,-.2)
-        preview=js("Array.from(document.querySelectorAll('.sg-number'),n=>n.valueAsNumber)")
+        preview=js("Array.from(document.querySelectorAll('.eq-detail-body .sg-number'),n=>n.valueAsNumber)")
         print('Preview',preview)
         assert 250<preview[0]<600 and preview[1]>7
         pointer('pointerup',.25,-.2)
@@ -94,7 +113,7 @@ def check():
         time.sleep(.45)
         assert js("document.querySelector('[data-param=\"tone.p2_gain\"]').valueAsNumber")==-2
         ids=js("""(()=>{const s=document.querySelector('[data-strip=tone]'),keys=new Set();
-        for(const button of s.querySelectorAll('.eq-f-sel,.eq-special-chip')){
+        for(const button of s.querySelectorAll('.eq-f-sel')){
           button.click();
           const ids=Array.from(s.querySelectorAll('.prow'),e=>e.dataset.id);
           if(ids.length!==new Set(ids).size) throw Error("duplicate id");
