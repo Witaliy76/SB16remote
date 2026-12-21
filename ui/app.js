@@ -2624,7 +2624,7 @@
     // Read-only badge instead of the step-4a CPU/toggle/gear cluster: there is
     // nothing to switch off and no settings screen in this step.
     const ro = document.createElement("span");
-    ro.className = "cpu-badge ro-badge";
+    ro.className = "cpu-badge ro-badge" + (col.read_only ? " is-readonly" : "");
     ro.textContent = col.read_only ? "только чтение" : "управление";
     ro.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
     head.appendChild(ro);
@@ -2706,7 +2706,7 @@
       card._sgGraph?.cancel();
       active = null;
       card.classList.remove("sg-editor");
-      card.querySelector(".sg-open").textContent = "Открыть ›";
+      card.querySelector(".sg-open").textContent = "Параметры ›";
       grid.classList.remove("sg-editing");
       for (const other of grid.children) other.inert = false;
       grid.querySelector(".sg-space")?.remove();
@@ -2731,7 +2731,7 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "sg-open";
-      button.textContent = "Открыть ›";
+      button.textContent = "Параметры ›";
       header.appendChild(button);
       card.onclick = e => {
         if (active) {
@@ -3158,7 +3158,7 @@
     const head = node.querySelector(".strip-h");
     if (!head) return;
     const badge = document.createElement("span");
-    badge.className = "cpu-badge ro-badge";
+    badge.className = "cpu-badge ro-badge" + (col.read_only ? " is-readonly" : "");
     badge.textContent = col.read_only ? "только чтение" : "управление";
     badge.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
     head.appendChild(badge);
@@ -3566,7 +3566,7 @@
     const head = node.querySelector(".strip-h");
     if (head) {
       const badge = document.createElement("span");
-      badge.className = "cpu-badge ro-badge";
+      badge.className = "cpu-badge ro-badge" + (col.read_only ? " is-readonly" : "");
       badge.textContent = col.read_only ? "только чтение" : "управление";
       badge.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
       head.appendChild(badge);

@@ -42,7 +42,10 @@ def check():
             time.sleep(.1)
         time.sleep(1)
         assert js("document.querySelectorAll('#strips>section').length") == len(b.get_model(-1)["columns"])
-        shot("Studio-Meters")
+        assert js("""Array.from(document.querySelectorAll('#strips>section')).every(card =>
+            !card.querySelector('.strip-h').innerText.includes('управление') &&
+            card.querySelector('.sg-open').textContent === 'Параметры ›')"""), "ambiguous dashboard header"
+        shot("Studio-Headers")
         results=js("""(()=>{
           const ui=window.__pultUi;
           const all=s=>Array.from(document.querySelectorAll(s));
