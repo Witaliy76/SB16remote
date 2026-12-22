@@ -116,7 +116,7 @@ def main(argv=None) -> int:
     geom = _window_geometry()
 
     window = webview.create_window(
-        "SB16 Пульт" + (" — ДЕМО" if args.demo else ""),
+        "SB16remote" + (" — DEMO" if args.demo else ""),
         url=ui,
         js_api=bridge,
         width=int(geom["width"]),

@@ -366,8 +366,8 @@
 .sg-editor.strip-lim [data-lim=hold_ms]{grid-area:3/3}
 .sg-editor.strip-lim [data-lim=release_ms]{grid-area:4/3}
 .sg-editor.strip-lim .clip-box{grid-area:5/3;display:flex;align-items:center;justify-content:space-between;padding:8px 18px;color:#65edf8;font-size:18px}
-.sg-editor.strip-lim .clip-box::before{content:"За сессию";color:#c3cdca;font-size:14px}
-.sg-editor.strip-lim .block-toggle[data-block-state=mandatory]::after{content:" · обязательный блок"}
+.sg-editor.strip-lim .clip-box::before{content:var(--msg-session,"За сессию");color:#c3cdca;font-size:14px}
+.sg-editor.strip-lim .block-toggle[data-block-state=mandatory]::after{content:" · " var(--msg-mandatory,"обязательный блок")}
 
 /* Output keeps the live monitor fixed while its processing groups scroll. */
 #strips.studio .sg-editor.strip-out{display:grid;grid-template-columns:37% minmax(0,1fr);grid-template-rows:auto minmax(340px,1fr);gap:10px}
@@ -412,7 +412,7 @@
 }
 
 .strip-out:not(.sg-editor) #lufsS::before{content:"S "}
-.strip-out:not(.sg-editor) #lufsStation::before{content:"Ст "}
+.strip-out:not(.sg-editor) #lufsStation::before{content:var(--msg-station,"Ст") " "}
 .sg-editor.strip-out .placeholder-swap .pchip.live{border-color:#697572;padding:3px 8px}
 .sg-editor.strip-out .placeholder-swap .pchip.live.off{color:#d7e0dc}
 .sg-editor.strip-out .placeholder-swap .pchip::before{content:"\23FB ";font-family:"Segoe UI Symbol"}
@@ -472,3 +472,5 @@
 #language {width:128px; padding:3px; border:1px solid #64947a; border-radius:5px; background:#0b2118; color:white; font:inherit}
 #language option {background:#12221c; color:white}
 @media(max-width:1450px){.topbar .brand-name{display:none}}
+
+html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::before{content:"No data"}

@@ -2,6 +2,7 @@
 
 (function () {
   "use strict";
+  const localText = languages.translate;
 
   // Must match meter_scale.METER_MARKS_DB (piecewise-linear, equal label spacing).
   const METER_MARKS_DB = [0, -3, -6, -9, -12, -15, -18, -24, -30, -36, -42, -48];
@@ -126,7 +127,7 @@
   }
   function refreshAbout() {
     const st = lastState;
-    const value = st?.demo ? "Демомодель" : st?.connected ? st.firmware || "Нет данных" : "Нет подключения";
+    const value = st?.demo ? localText("Демомодель") : st?.connected ? st.firmware || localText("Нет данных") : localText("Нет подключения");
     const field = document.getElementById("aboutFirmware");
     if (field && field.textContent!==value) field.textContent=value;
   }
@@ -745,8 +746,8 @@
       if (read) {
         read.textContent = active ? dbText(band.gr_db) : "—";
         read.title = active
-          ? ("вход " + dbText(band.in_db) + " / выход " + dbText(band.out_db) + " dBFS")
-          : "полоса выключена (§19.1)";
+          ? (localText("вход ") + dbText(band.in_db) + localText(" / выход ") + dbText(band.out_db) + " dBFS")
+          : localText("полоса выключена (§19.1)");
       }
       cols[i].classList.toggle("neutral", !active);
       if (bar) {
@@ -765,9 +766,9 @@
     if (els.clipBox) {
       // §19.1: the widget counts with clips_total (u32), never safety_clips.
       var n = w.clips_total;
-      els.clipBox.textContent = "Клип: " + (n === null || n === undefined ? "—" : n);
+      els.clipBox.textContent = localText("Клип: ") + (n === null || n === undefined ? "—" : n);
       els.clipBox.classList.toggle("live", n !== null && n !== undefined);
-      els.clipBox.title = "clips_total (§19.1), с момента подключения";
+      els.clipBox.title = localText("clips_total (§19.1), с момента подключения");
     }
   }
 
@@ -779,8 +780,8 @@
       // says so by never labelling it "I".
       els.lufsStation.textContent = dbText(w.station, 1);
       els.lufsStation.title = w.station_valid
-        ? "оценка станции достоверна"
-        : "оценка станции ещё не достоверна";
+        ? localText("оценка станции достоверна")
+        : localText("оценка станции ещё не достоверна");
     }
     if (els.lufsBox) els.lufsBox.classList.toggle("invalid", !w.station_valid);
   }
@@ -816,8 +817,8 @@
     return t;
   }
 
-  var BYPASS_WARN_TEXT = "Полный обход DSP отключает обработку, включая Limiter. "
-    + "Громкость сравниваемых сигналов не выравнивается.";
+  var BYPASS_WARN_TEXT = localText("Полный обход DSP отключает обработку, включая Limiter. ")
+    + localText("Громкость сравниваемых сигналов не выравнивается.");
 
   function bypassWarning(st) {
     return BYPASS_WARN_TEXT;
@@ -877,13 +878,13 @@
       + (phase === "pending" ? " pending" : "");
     btn.textContent = on ? "BYPASS" : "DSP";
     if (phase === "unavailable") {
-      btn.title = "нужен v1 link и CAPS bit 8 (BYPASS_RW)";
+      btn.title = localText("нужен v1 link и CAPS bit 8 (BYPASS_RW)");
     } else if (phase === "rejected") {
-      btn.title = String(wr.error_text || wr.error || "отклонено");
+      btn.title = String(localText(wr.error_text) || wr.error || localText("отклонено"));
     } else if (on) {
       btn.title = BYPASS_WARN_TEXT;
     } else {
-      btn.title = "Обработка DSP включена";
+      btn.title = localText("Обработка DSP включена");
     }
     if (phase === "transitioning") btn.title += "\nИдёт плавный переход";
     if (!btn.dataset.bypassBound) {
@@ -926,8 +927,8 @@
       plot.appendChild(cap);
     }
     cap.textContent = bypassOn
-      ? "кривая настроек, не эффективная"
-      : "эффективная АЧХ";
+      ? localText("кривая настроек, не эффективная")
+      : localText("эффективная АЧХ");
     const status = st.eq_curve_status || "";
     const diag = st.eq_curve_diag || {};
     plot.classList.toggle("eq-pending", status === "pending" || status === "waiting" || !!diag.outstanding);
@@ -986,30 +987,30 @@
       el.textContent = "DSP " + fmtLoadPct(load.mean_pct) + "%";
       el.classList.toggle("hot", Number(load.peak_cdeg) >= 10000);
       el.title =
-        "пик " + fmtLoadPct(load.peak_pct) + "%, перегрузок "
+        localText("пик ") + fmtLoadPct(load.peak_pct) + localText("%, перегрузок ")
         + (load.overload_count != null ? load.overload_count : "—")
-        + ", окно " + load.window_ms + " мс";
+        + localText(", окно ") + load.window_ms + localText(" мс");
       return;
     }
     if (status === "stale") {
-      el.textContent = "DSP устар.";
+      el.textContent = localText("DSP устар.");
       el.classList.remove("hot");
-      el.title = "DSP LOAD: снимок устарел, это не «нет данных»";
+      el.title = localText("DSP LOAD: снимок устарел, это не «нет данных»");
       return;
     }
     if (status === "waiting" || (load && !measured)) {
       el.textContent = "DSP …";
       el.classList.remove("hot");
       el.title = load && load.overload_count != null
-        ? ("DSP LOAD: ждём окно; перегрузок " + load.overload_count)
-        : "DSP LOAD: ждём первый ответ";
+        ? (localText("DSP LOAD: ждём окно; перегрузок ") + load.overload_count)
+        : localText("DSP LOAD: ждём первый ответ");
       return;
     }
     el.textContent = "DSP —";
     el.classList.remove("hot");
     el.title = diag.gate_reason
-      ? ("DSP LOAD: недоступно — " + diag.gate_reason)
-      : "DSP LOAD: недоступно";
+      ? (localText("DSP LOAD: недоступно — ") + diag.gate_reason)
+      : localText("DSP LOAD: недоступно");
   }
 
   function setConnection(st) {
@@ -1054,7 +1055,7 @@
       sel.innerHTML = "";
       const auto = document.createElement("option");
       auto.value = "auto";
-      auto.textContent = st.demo ? "Авто (DEMO)" : "Авто (303A:1001)";
+      auto.textContent = st.demo ? localText("Авто (DEMO)") : localText("Авто (303A:1001)");
       sel.appendChild(auto);
       (st.ports || []).forEach(function (p) {
         const o = document.createElement("option");
@@ -1145,10 +1146,10 @@
     if (!els.logTitle) return;
     let port = "";
     if (st) {
-      if (st.demo) port = "демо";
+      if (st.demo) port = localText("демо");
       else if (st.opened_port) port = String(st.opened_port);
       else if (st.port_mode === "manual" && st.port_manual) port = String(st.port_manual);
-      else port = "порт не открыт";
+      else port = localText("порт не открыт");
     }
     let title = languages.t("logs", "Логи") + (port ? " · " + port : "");
     const cons = st && st.console ? st.console : null;
@@ -1156,7 +1157,7 @@
     if (cons && cport && (cons.mode === "auto" || cons.mode === "manual") &&
         (cons.state === "open" || cons.state === "connecting" ||
          cons.state === "busy" || cons.state === "reconnect")) {
-      title += " · консоль " + cport;
+      title += localText(" · консоль ") + cport;
     }
     if (title !== logTitleText) {
       logTitleText = title;
@@ -1183,7 +1184,7 @@
     if (!els.logEvicted) return;
     const n = evictedTotal();
     if (n > 0) {
-      els.logEvicted.textContent = "вытеснено: " + n;
+      els.logEvicted.textContent = localText("вытеснено: ") + n;
       els.logEvicted.classList.remove("hidden");
     } else {
       els.logEvicted.textContent = "";
@@ -1292,7 +1293,7 @@
     if (!els.logPausedCount) return;
     if (logPaused && logPausedArrived > 0) {
       let txt = "+" + logPausedArrived;
-      if (logPausedOverflow > 0) txt += " (+" + logPausedOverflow + " вытеснено)";
+      if (logPausedOverflow > 0) txt += " (+" + logPausedOverflow + localText(" вытеснено)");
       els.logPausedCount.textContent = txt;
       els.logPausedCount.classList.remove("hidden");
     } else {
@@ -1366,10 +1367,10 @@
 
   const CONSOLE_STATE_TEXT = {
     off: "",
-    connecting: "подключение…",
-    open: "консоль подключена",
-    busy: "переподключение…",
-    reconnect: "переподключение…",
+    connecting: localText("подключение…"),
+    open: localText("консоль подключена"),
+    busy: localText("переподключение…"),
+    reconnect: localText("переподключение…"),
     stopped: "",
   };
 
@@ -1404,19 +1405,19 @@
     sel.innerHTML = "";
     const off = document.createElement("option");
     off.value = "off";
-    off.textContent = "Выкл";
+    off.textContent = localText("Выкл");
     sel.appendChild(off);
 
     const autoPort = (cons && cons.auto_port) || "";
     const auto = document.createElement("option");
     auto.value = "auto";
     if (autoPort) {
-      auto.textContent = "Авто";
-      auto.title = "USB-UART мост: " + autoPort;
+      auto.textContent = localText("Авто");
+      auto.title = localText("USB-UART мост: ") + autoPort;
     } else {
-      auto.textContent = "Авто недоступно";
+      auto.textContent = localText("Авто недоступно");
       auto.setAttribute("disabled", "disabled");
-      auto.title = (cons && cons.auto_reason) || "USB-UART мост не найден";
+      auto.title = (cons && cons.auto_reason) || localText("USB-UART мост не найден");
     }
     sel.appendChild(auto);
 
@@ -1467,16 +1468,16 @@
     }
     if (els.consoleStatus) {
       let text = "";
-      if (state === "busy") text = "порт занят · переподключение…";
-      else if (state === "reconnect") text = "переподключение…";
-      else if (state === "connecting") text = "подключение…";
+      if (state === "busy") text = localText("порт занят · переподключение…");
+      else if (state === "reconnect") text = localText("переподключение…");
+      else if (state === "connecting") text = localText("подключение…");
       else if (state === "open") {
         const p = cons.connected_port || cons.port || "";
-        text = "консоль " + p;
-        if (cons.lines) text += " · " + cons.lines + " стр.";
+        text = localText("консоль ") + p;
+        if (cons.lines) text += " · " + cons.lines + localText(" стр.");
       }
       els.consoleStatus.textContent = text;
-      els.consoleStatus.title = (cons && cons.message) || text;
+      els.consoleStatus.title = (cons && localText(cons.message)) || text;
       els.consoleStatus.className = "log-cons-status " + state;
     }
   }
@@ -1568,15 +1569,15 @@
     btn.classList.remove("on", "off", "pending", "rejected", "auto-off");
     if (!catalogOk || !item) {
       btn.disabled = true;
-      btn.textContent = "н/д";
-      btn.title = "каталог блоков недоступен";
+      btn.textContent = localText("н/д");
+      btn.title = localText("каталог блоков недоступен");
       btn.dataset.blockState = "unavailable";
       return;
     }
     if (!authOk) {
       btn.disabled = true;
-      btn.textContent = "н/д";
-      btn.title = "нет права записи";
+      btn.textContent = localText("н/д");
+      btn.title = localText("нет права записи");
       btn.dataset.blockState = "unavailable";
       return;
     }
@@ -1586,42 +1587,42 @@
     if (item.auto_off) btn.classList.add("auto-off");
     if (!item.present) {
       btn.disabled = true;
-      btn.textContent = "нет";
-      btn.title = "блок отсутствует";
+      btn.textContent = localText("нет");
+      btn.title = localText("блок отсутствует");
       btn.dataset.blockState = "absent";
       return;
     }
     if (!item.can_disable) {
       btn.disabled = true;
-      btn.textContent = manualOn ? "вкл" : "выкл";
-      btn.title = item.auto_off ? "обязательный блок · автовыкл" : "обязательный блок";
+      btn.textContent = manualOn ? localText("вкл") : localText("выкл");
+      btn.title = item.auto_off ? localText("обязательный блок · автовыкл") : localText("обязательный блок");
       btn.dataset.blockState = "mandatory";
       btn.classList.add(manualOn ? "on" : "off");
       return;
     }
-    if (item.error_text && !pending) {
+    if (localText(item.error_text) && !pending) {
       btn.disabled = false;
       btn.dataset.blockState = "rejected";
       btn.classList.add("rejected");
       btn.classList.add(manualOn ? "on" : "off");
-      btn.textContent = manualOn ? "вкл" : "выкл";
-      btn.title = item.error_text;
+      btn.textContent = manualOn ? localText("вкл") : localText("выкл");
+      btn.title = localText(item.error_text);
       return;
     }
     if (pending) {
       btn.disabled = false;
       btn.dataset.blockState = "pending";
       btn.classList.add("pending");
-      btn.textContent = manualOn ? "вкл…" : "выкл…";
-      btn.title = item.error_text || (item.auto_off ? "ожидание · автовыкл" : "ожидание");
+      btn.textContent = manualOn ? localText("вкл…") : localText("выкл…");
+      btn.title = localText(item.error_text) || (item.auto_off ? localText("ожидание · автовыкл") : localText("ожидание"));
       return;
     }
     btn.disabled = false;
     btn.dataset.blockState = "live";
-    btn.textContent = manualOn ? "вкл" : "выкл";
+    btn.textContent = manualOn ? localText("вкл") : localText("выкл");
     btn.title = item.auto_off
-      ? "включено вручную · автовыкл"
-      : (manualOn ? "включено вручную" : "выключено вручную");
+      ? localText("включено вручную · автовыкл")
+      : (manualOn ? localText("включено вручную") : localText("выключено вручную"));
     btn.classList.add(manualOn ? "on" : "off");
   }
 
@@ -1730,20 +1731,20 @@
   }
 
   function boolChipText(chip, value) {
-    const off = chip.dataset.offText || "выкл";
-    const on = chip.dataset.onText || "вкл";
+    const off = chip.dataset.offText || localText("выкл");
+    const on = chip.dataset.onText || localText("вкл");
     return Number(value) >= 0.5 ? on : off;
   }
 
   function paintParamError(row, item) {
     let err = row.querySelector(".perr");
-    if (item && item.error_text) {
+    if (item && localText(item.error_text)) {
       if (!err) {
         err = document.createElement("span");
         err.className = "perr";
         row.appendChild(err);
       }
-      err.textContent = item.error_text;
+      err.textContent = localText(item.error_text);
       row.classList.add("param-bad");
       row.classList.remove("param-pending", "param-preview");
     } else if (err) {
@@ -1779,7 +1780,7 @@
         && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6) {
       const unchangedSettled = item.status === "unchanged";
       if (unchangedSettled || !gesturing) {
-        studioEvent(id,(unchangedSettled ? "без изменений · " : "подтверждено · ")+(item.text ?? item.value));
+        studioEvent(id,(unchangedSettled ? localText("без изменений · ") : localText("подтверждено · "))+(localText(item.text) ?? item.value));
         delete paramLocalById[id];
         loc = undefined;
       }
@@ -1787,7 +1788,7 @@
     if (loc && item?.status==="rejected" && loc.gen!=null && !loc.loggedRejection &&
         Number(loc.gen)===Number(item.generation) && snapshotFreshForLocal(item,loc)) {
       loc.loggedRejection = true;
-      studioEvent(id,"отказ · "+(item.error || "изменение отклонено"));
+      studioEvent(id,localText("отказ · ")+(item.error || localText("изменение отклонено")));
     }
     const foreignSnap = !!(loc && item && !snapshotFreshForLocal(item, loc));
     const metaItem = foreignSnap && loc && loc.confirmedText != null
@@ -1812,7 +1813,7 @@
       && !showPending
       && paramWriteSettled(item);
     if (authWins) {
-      if (loc.gen != null) studioEvent(id,"подтверждено · "+(item.text ?? item.value));
+      if (loc.gen != null) studioEvent(id,localText("подтверждено · ")+(localText(item.text) ?? item.value));
       if (control && paramGesture === control) {
         disarmParamGesture(control, control._paramGestureToken);
       }
@@ -1878,7 +1879,7 @@
         paintParamMetaLine(row, metaItem, { mode: metaMode, preview: chipVal });
         valClearChipRow(row);
       } else if (item) {
-        chipCtl.textContent = item.text;
+        chipCtl.textContent = localText(item.text);
         chipCtl.classList.toggle("on", Number(item.value) >= 0.5);
         chipCtl.classList.toggle("off", Number(item.value) < 0.5);
         row.classList.remove("param-preview", "param-pending");
@@ -1887,10 +1888,10 @@
     } else if (enumChip && item && showPending && item.pending != null && !staleAuth) {
       const labels = (enumChip.title || "").split(" · ");
       const idx = Math.round(Number(item.pending));
-      enumChip.textContent = labels[idx] || item.text;
+      enumChip.textContent = labels[idx] || localText(item.text);
       row.classList.add("param-pending");
     } else if (enumChip && item) {
-      enumChip.textContent = item.text;
+      enumChip.textContent = localText(item.text);
       row.classList.remove("param-pending", "param-preview");
     } else if (!row.querySelector(".pchip")) {
       if (inPreview && preview != null) {
@@ -1926,10 +1927,10 @@
     const pend = document.createElement("span");
     pend.className = "ppend";
     if (info.mode === "preview") {
-      pend.textContent = "предпросмотр";
+      pend.textContent = localText("предпросмотр");
       row.classList.add("param-preview");
     } else {
-      pend.textContent = "ждём запись";
+      pend.textContent = localText("ждём запись");
       row.classList.add("param-pending");
     }
     metaRow.appendChild(pend);
@@ -1938,7 +1939,7 @@
       conf.className = "pconf";
       const u0 = row.querySelector(".pval .punit");
       const u = u0 ? " " + u0.textContent : "";
-      conf.textContent = " в модуле " + item.text + u;
+      conf.textContent = localText(" в модуле ") + localText(item.text) + u;
       metaRow.appendChild(conf);
     }
   }
@@ -2031,7 +2032,7 @@
           if (!lastState?.model && lastState?.connected) els.strips.classList.add("legacy");
         }, 4000);
       }
-      els.strips.dataset.wait = st.model || st.connected ? "Загрузка параметров DSP…" : "Ожидание устройства…";
+      els.strips.dataset.wait = st.model || st.connected ? localText("Загрузка параметров DSP…") : localText("Ожидание устройства…");
     }
   }
 
@@ -2168,7 +2169,7 @@
     for (let i = 0; i < swaps.length; i++) swaps[i].remove();
     const toggles = node.querySelector(".out-toggles");
     if (!toggles || toggles.querySelector(".sw")) return;
-    ["Нормализация", "Тонкомпенсация", "Ночной режим"].forEach(function (text) {
+    [localText("Нормализация"), localText("Тонкомпенсация"), localText("Ночной режим")].forEach(function (text) {
       const label = document.createElement("label");
       label.className = "sw";
       const input = document.createElement("input");
@@ -2189,6 +2190,7 @@
   }
 
   async function pollModel() {
+    if (stopping) return;
     if (modelRequestInFlight) return;
     modelRequestInFlight = true;
     let res = null;
@@ -2316,13 +2318,13 @@
       metaRow.textContent = "";
       const pend = document.createElement("span");
       pend.className = "ppend";
-      pend.textContent = "ждём запись";
+      pend.textContent = localText("ждём запись");
       metaRow.appendChild(pend);
       if (item.text != null) {
         const conf = document.createElement("span");
         conf.className = "pconf";
         const u = unitCopy ? " " + unitCopy : "";
-        conf.textContent = " в модуле " + item.text + u;
+        conf.textContent = localText(" в модуле ") + localText(item.text) + u;
         metaRow.appendChild(conf);
       }
     } else {
@@ -2332,7 +2334,7 @@
         val.textContent = "";
         const mainNode = document.createElement("span");
         mainNode.className = "pnum";
-        mainNode.textContent = item.text;
+        mainNode.textContent = localText(item.text);
         val.appendChild(mainNode);
         if (unitCopy) {
           const unit = document.createElement("span");
@@ -2358,7 +2360,7 @@
       confirmedText: liveAtSend && liveAtSend.text != null ? liveAtSend.text : null,
     };
     paramLocalById[id] = intent;
-    studioEvent(id,"запрос · "+Number(Number(value).toFixed(4)));
+    studioEvent(id,localText("запрос · ")+Number(Number(value).toFixed(4)));
     let res;
     try {
       res = await call("set_param", id, value);
@@ -2378,7 +2380,7 @@
       paramLocalById[id] = intent;
     }
     if (res && res.ok === false) {
-      studioEvent(id,"отказ · "+(res.reason || "нет ответа"));
+      studioEvent(id,localText("отказ · ")+(res.reason || localText("нет ответа")));
       disarmParamGesture(control, token);
       delete paramLocalById[id];
       try {
@@ -2391,7 +2393,7 @@
         item = Object.assign({}, item, {
           status: "rejected",
           error: res.reason,
-          error_text: PARAM_REASON_TEXT[res.reason] || res.reason,
+          error_text: localText(PARAM_REASON_TEXT[res.reason]) || res.reason,
         });
         paintParamRowDisplay(row, item, {});
       }
@@ -2430,7 +2432,8 @@
     const lab = document.createElement("span");
     lab.className = "plab" + (p.has_label ? "" : " no-label") +
       (p.advanced ? " adv-mark" : "");
-    lab.textContent = p.name;
+    lab.textContent = localText(p.name);
+    lab.dataset.sourceLabel = p.name;
     lab.title = p.id;
     row.appendChild(lab);
 
@@ -2451,8 +2454,8 @@
       chip.textContent = p.text;
       chip.setAttribute("aria-disabled", locked ? "true" : "false");
       chip.tabIndex = locked ? -1 : 0;
-      chip.dataset.offText = on ? "выкл" : p.text;
-      chip.dataset.onText = on ? p.text : "вкл";
+      chip.dataset.offText = on ? localText("выкл") : p.text;
+      chip.dataset.onText = on ? p.text : localText("вкл");
       if (!locked) {
         function toggleBoolChip() {
           const currently = chip.classList.contains("on");
@@ -2486,7 +2489,7 @@
         const chip = document.createElement("span");
         chip.className = "pchip enum";
         chip.textContent = p.text;
-        chip.title = (p.enum && p.enum.length ? p.enum.join(" · ") + "\n" : "") + READ_ONLY_TIP;
+        chip.title = (p.enum && p.enum.length ? p.enum.join(" · ") + "\n" : "") + localText(READ_ONLY_TIP);
         chip.setAttribute("aria-disabled", "true");
         chip.tabIndex = -1;
         ctl.appendChild(chip);
@@ -2559,10 +2562,10 @@
       }
       ctl.appendChild(input);
       val.textContent = p.text;
-      if (p.unit) {
+      if (localText(p.unit)) {
         const u = document.createElement("span");
         u.className = "punit";
-        u.textContent = p.unit;
+        u.textContent = localText(p.unit);
         val.appendChild(u);
       }
     }
@@ -2570,11 +2573,11 @@
     // which is what a disabled slider cannot say by itself.
     const dec = paramDecimals(p);
     const help = studioParamHint(p.id);
-    row.title = p.name + " · " + p.id + "\n" +
+    row.title = localText(p.name) + " · " + p.id + "\n" +
       fmtNum(p.min, dec) + " … " + fmtNum(p.max, dec) +
-      (p.unit ? " " + p.unit : "") +
-      (p.step > 0 ? " · шаг " + fmtNum(p.step, dec) : "") +
-      "\n" + (p.read_only !== false ? READ_ONLY_TIP : WRITE_TIP) +
+      (localText(p.unit) ? " " + localText(p.unit) : "") +
+      (p.step > 0 ? localText(" · шаг ") + fmtNum(p.step, dec) : "") +
+      "\n" + (p.read_only !== false ? localText(READ_ONLY_TIP) : localText(WRITE_TIP)) +
       (p.requires_restart ? "\nновое значение вступит после перезагрузки модуля" : "") +
       (p.protected ? "\nлимитер и выход подтверждает только модуль" : "");
     if (help) row.title += "\n\n"+help;
@@ -2594,14 +2597,14 @@
     row.dataset.missing = "1";
     const lab = document.createElement("span");
     lab.className = "plab" + (entry.name === entry.id ? " no-label" : "");
-    lab.textContent = entry.name;
+    lab.textContent = localText(entry.name);
     lab.title = entry.id;
     row.appendChild(lab);
     const ctl = document.createElement("span");
     ctl.className = "pctl";
     const chip = document.createElement("span");
     chip.className = "pchip";
-    chip.textContent = "нет в модели";
+    chip.textContent = localText("нет в модели");
     ctl.appendChild(chip);
     row.appendChild(ctl);
     const val = document.createElement("span");
@@ -2637,7 +2640,7 @@
       list.appendChild(buildUnknownRow(expected[i]));
       missing += 1;
     }
-    if (missing) list.title = missing + " параметр(ов) нет в модели";
+    if (missing) list.title = missing + localText(" параметр(ов) нет в модели");
     return list;
   }
 
@@ -2653,7 +2656,7 @@
     chev.textContent = "▸";
     btn.appendChild(chev);
     const txt = document.createElement("span");
-    txt.textContent = "Дополнительно";
+    txt.textContent = localText("Дополнительно");
     btn.appendChild(txt);
     const cnt = document.createElement("span");
     cnt.className = "adv-count";
@@ -2679,22 +2682,22 @@
     const head = document.createElement("header");
     head.className = "strip-h";
     const h2 = document.createElement("h2");
-    h2.textContent = col.title;
+    h2.textContent = localText(col.title);
     h2.title = col.slot_name;
     head.appendChild(h2);
     // Read-only badge instead of the step-4a CPU/toggle/gear cluster: there is
     // nothing to switch off and no settings screen in this step.
     const ro = document.createElement("span");
     ro.className = "cpu-badge ro-badge" + (col.read_only ? " is-readonly" : "");
-    ro.textContent = col.read_only ? "только чтение" : "управление";
-    ro.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
+    ro.textContent = col.read_only ? localText("только чтение") : localText("управление");
+    ro.title = col.read_only ? localText(READ_ONLY_TIP) : localText(WRITE_TIP);
     head.appendChild(ro);
     if (col.block && col.block.can_disable && !col.read_only) {
       const btn = createBlockToggle(section, col.slot_name);
       if (btn) {
         btn.classList.add(col.block.enabled ? "on" : "off");
-        btn.textContent = col.block.enabled ? "вкл" : "выкл";
-        btn.title = WRITE_TIP;
+        btn.textContent = col.block.enabled ? localText("вкл") : localText("выкл");
+        btn.title = localText(WRITE_TIP);
       }
     }
     section.appendChild(head);
@@ -2706,8 +2709,8 @@
     if (!col.known) {
       const note = document.createElement("div");
       note.className = "gen-note";
-      note.textContent = "новый блок · " + col.slot_name;
-      note.title = "Пульт не знает этот блок; параметры показаны как есть";
+      note.textContent = localText("новый блок · ") + col.slot_name;
+      note.title = localText("Пульт не знает этот блок; параметры показаны как есть");
       section.appendChild(note);
     }
 
@@ -2771,7 +2774,7 @@
     host.innerHTML = '<div class="sg-compression"><label for="sgComp">Compression</label><input id="sgComp" type="range" disabled><output>—</output><small role="status"></small></div>';
     const slider = host.querySelector("input"), out = host.querySelector("output");
     const note = host.querySelector("small");
-    host.title = "Вправо — больше сжатия. Пороги активных полос снижаются на одинаковое число дБ.";
+    host.title = localText("Вправо — больше сжатия. Пороги активных полос снижаются на одинаковое число дБ.");
     let drag;
     function snapshot() {
       const q = liveItemForId("multiband.quality");
@@ -2827,7 +2830,7 @@
           const now = snapshot();
           if (!now || now.key!==start.key || now.bands[done].value!==b.value) break;
           const value = quantizeParamValue(b.value-delta,b.min,b.max,b.step);
-          note.textContent = "Подтверждено "+done+" / "+n;
+          note.textContent = localText("Подтверждено ")+done+" / "+n;
           const res = await sendParam(b.id,value,b.el);
           if (!res?.ok || res.generation==null) break;
           let confirmed = false;
@@ -2844,7 +2847,7 @@
         }
       } finally {
         if (host.isConnected) card._compressing = false;
-        note.textContent = done===n ? "" : "Подтверждено "+done+" / "+n+". Проверь пороги.";
+        note.textContent = done===n ? "" : localText("Подтверждено ")+done+" / "+n+localText(". Проверь пороги.");
         sync();
       }
     };
@@ -2856,67 +2859,67 @@
     if (agc) {
       const side = agc.classList.contains("sg-side");
       const low = side ? agc.dataset.side==="0" : agc.dataset.agc==="low";
-      const part = !agc.closest(".sg-ms") ? "Linked — оба канала вместе" :
-        side ? "Side — разница каналов" : "Mid — общая составляющая каналов";
-      return (low ? "НЧ" : "ВЧ")+" · "+part+". Выше нуля — усиление, ниже — ослабление.";
+      const part = !agc.closest(".sg-ms") ? localText("Linked — оба канала вместе") :
+        side ? localText("Side — разница каналов") : localText("Mid — общая составляющая каналов");
+      return (low ? localText("НЧ") : localText("ВЧ"))+" · "+part+localText(". Выше нуля — усиление, ниже — ослабление.");
     }
     const mb = target.closest(".mb-level,.gr-col");
     if (mb) {
       const band = mb.closest(".mb-band") || mb;
       const n = Array.from(band.parentElement.children).indexOf(band)+1;
-      const text = {in_db:"IN — уровень до сжатия, dBFS.",out_db:"OUT — уровень после обработки, dBFS.",
-        gr_db:"GR — ослабление компрессором. Чем дальше вниз, тем сильнее сжатие."};
-      return "Полоса "+n+" · "+text[mb.dataset.key || "gr_db"];
+      const text = {in_db:localText("IN — уровень до сжатия, dBFS."),out_db:localText("OUT — уровень после обработки, dBFS."),
+        gr_db:localText("GR — ослабление компрессором. Чем дальше вниз, тем сильнее сжатие.")};
+      return localText("Полоса ")+n+" · "+text[mb.dataset.key || "gr_db"];
     }
     for (const [selector,text] of [
-      ["#limReadout,.lim-meter","Limiter · GR — на сколько дБ лимитер сейчас снижает пики сигнала."],
-      ["#clipBox","Safety Clips — число срабатываний защиты от перегрузки. Следи, растёт ли счётчик."],
-      ["#lufsM","Momentary — громкость за последние 400 мс."],
-      ["#lufsS","Short-term — средняя громкость за последние 3 секунды."],
-      ["#lufsStation","Station — оценка средней громкости текущей станции."],
-      ["#lufsBox","LUFS — воспринимаемая громкость. Чем ближе к нулю, тем громче."],
-      ["#barsL,#sgPeakL","L — левый выход. Peak показывает пики, светлая середина шкалы — среднеквадратичный уровень RMS."],
-      ["#barsR,#sgPeakR","R — правый выход. Peak показывает пики, светлая середина шкалы — среднеквадратичный уровень RMS."],
-      ["#outMeters","Уровень выхода в dBFS. Чем ближе пики к нулю, тем меньше запас до перегрузки."]
+      ["#limReadout,.lim-meter",localText("Limiter · GR — на сколько дБ лимитер сейчас снижает пики сигнала.")],
+      ["#clipBox",localText("Safety Clips — число срабатываний защиты от перегрузки. Следи, растёт ли счётчик.")],
+      ["#lufsM",localText("Momentary — громкость за последние 400 мс.")],
+      ["#lufsS",localText("Short-term — средняя громкость за последние 3 секунды.")],
+      ["#lufsStation",localText("Station — оценка средней громкости текущей станции.")],
+      ["#lufsBox",localText("LUFS — воспринимаемая громкость. Чем ближе к нулю, тем громче.")],
+      ["#barsL,#sgPeakL",localText("L — левый выход. Peak показывает пики, светлая середина шкалы — среднеквадратичный уровень RMS.")],
+      ["#barsR,#sgPeakR",localText("R — правый выход. Peak показывает пики, светлая середина шкалы — среднеквадратичный уровень RMS.")],
+      ["#outMeters",localText("Уровень выхода в dBFS. Чем ближе пики к нулю, тем меньше запас до перегрузки.")]
     ]) if (target.closest(selector)) return text;
     return "";
   }
 
   function studioParamHint(id) {
     const rules = [
-      [/^tone\..+_on$/, "Включи фильтр, чтобы услышать его настройки. Выключение сохраняет значения."],
-      [/tilt_freq/, "Частота, вокруг которой наклоняется АЧХ. Здесь уровень почти не меняется."],
-      [/tilt/, "Вправо — ярче, влево — теплее. Tilt меняет баланс баса и верхов."],
-      [/hpf.*slope|lpf.*slope/, "Чем больше дБ/окт, тем резче ослабляются частоты за границей фильтра."],
-      [/hpf/, "Убирает гул ниже частоты среза. Слишком высокий срез сделает бас тонким."],
-      [/lpf/, "Ослабляет верхние частоты выше среза. Слишком низкий срез сделает звук глухим."],
-      [/^tone\..+_gain/, "Двойной щелчок по ручке фейдера или числу дБ вернёт эту полосу к 0 дБ."],
-      [/^tone\.(ls|hs).*freq/, "Частота перехода полочного фильтра. Сдвигает область подъёма или ослабления."],
-      [/^tone\..+_freq/, "Выбери частоту, которую хочешь подчеркнуть или приглушить."],
-      [/^tone\.(ls|hs).*_q/, "Добротность меняет форму перехода полки. Высокое значение может дать выброс."],
-      [/_q$/, "Чем выше добротность Q, тем уже область вокруг выбранной частоты."],
-      [/agc2.amount/, "Уменьши Amount, если громкость слишком заметно плавает."],
-      [/agc2.mode/, "Linked сохраняет стереобаланс. M/S регулирует центр и боковую составляющую отдельно."],
-      [/agc2.target/, "Уровень, к которому AGC плавно подводит сигнал."],
-      [/cross/, "Частота раздела задаёт границу между соседними полосами."],
-      [/max_boost/, "Ограничивает усиление тихих фрагментов, в том числе фонового шума."],
-      [/attack/, "Более короткая атака быстрее реагирует на скачок уровня и может смягчить удар."],
-      [/release/, "Более долгое восстановление сглаживает перепады после громких звуков."],
-      [/thr_.*ofs/, "Опусти порог, чтобы компрессор чаще приглушал эту полосу."],
-      [/ratio/, "Чем выше отношение, тем слабее растёт уровень выше порога."],
-      [/makeup/, "Возвращает громкость полосы после сжатия."],
-      [/quality/, "Eco — три полосы, Normal — четыре, HQ — шесть. Следи за нагрузкой DSP."],
-      [/ceiling/, "Верхняя граница уровня после лимитера. Ниже — больше запас до перегрузки."],
-      [/lookahead/, "Лимитер заранее видит пики. Увеличение времени добавляет задержку."],
-      [/hold/, "Задаёт, как долго лимитер удерживает ослабление перед восстановлением."],
-      [/norm_target/, "Целевая средняя громкость источника в LUFS."],
-      [/out.norm/, "Нормализация выравнивает среднюю громкость разных источников."],
-      [/out.loud/, "Тонкомпенсация помогает сохранить слышимость баса и верхов на малой громкости."],
-      [/out.night/, "Ночной режим уменьшает перепады между тихими и громкими фрагментами."]
+      [/^tone\..+_on$/, localText("Включи фильтр, чтобы услышать его настройки. Выключение сохраняет значения.")],
+      [/tilt_freq/, localText("Частота, вокруг которой наклоняется АЧХ. Здесь уровень почти не меняется.")],
+      [/tilt/, localText("Вправо — ярче, влево — теплее. Tilt меняет баланс баса и верхов.")],
+      [/hpf.*slope|lpf.*slope/, localText("Чем больше дБ/окт, тем резче ослабляются частоты за границей фильтра.")],
+      [/hpf/, localText("Убирает гул ниже частоты среза. Слишком высокий срез сделает бас тонким.")],
+      [/lpf/, localText("Ослабляет верхние частоты выше среза. Слишком низкий срез сделает звук глухим.")],
+      [/^tone\..+_gain/, localText("Двойной щелчок по ручке фейдера или числу дБ вернёт эту полосу к 0 дБ.")],
+      [/^tone\.(ls|hs).*freq/, localText("Частота перехода полочного фильтра. Сдвигает область подъёма или ослабления.")],
+      [/^tone\..+_freq/, localText("Выбери частоту, которую хочешь подчеркнуть или приглушить.")],
+      [/^tone\.(ls|hs).*_q/, localText("Добротность меняет форму перехода полки. Высокое значение может дать выброс.")],
+      [/_q$/, localText("Чем выше добротность Q, тем уже область вокруг выбранной частоты.")],
+      [/agc2.amount/, localText("Уменьши Amount, если громкость слишком заметно плавает.")],
+      [/agc2.mode/, localText("Linked сохраняет стереобаланс. M/S регулирует центр и боковую составляющую отдельно.")],
+      [/agc2.target/, localText("Уровень, к которому AGC плавно подводит сигнал.")],
+      [/cross/, localText("Частота раздела задаёт границу между соседними полосами.")],
+      [/max_boost/, localText("Ограничивает усиление тихих фрагментов, в том числе фонового шума.")],
+      [/attack/, localText("Более короткая атака быстрее реагирует на скачок уровня и может смягчить удар.")],
+      [/release/, localText("Более долгое восстановление сглаживает перепады после громких звуков.")],
+      [/thr_.*ofs/, localText("Опусти порог, чтобы компрессор чаще приглушал эту полосу.")],
+      [/ratio/, localText("Чем выше отношение, тем слабее растёт уровень выше порога.")],
+      [/makeup/, localText("Возвращает громкость полосы после сжатия.")],
+      [/quality/, localText("Eco — три полосы, Normal — четыре, HQ — шесть. Следи за нагрузкой DSP.")],
+      [/ceiling/, localText("Верхняя граница уровня после лимитера. Ниже — больше запас до перегрузки.")],
+      [/lookahead/, localText("Лимитер заранее видит пики. Увеличение времени добавляет задержку.")],
+      [/hold/, localText("Задаёт, как долго лимитер удерживает ослабление перед восстановлением.")],
+      [/norm_target/, localText("Целевая средняя громкость источника в LUFS.")],
+      [/out.norm/, localText("Нормализация выравнивает среднюю громкость разных источников.")],
+      [/out.loud/, localText("Тонкомпенсация помогает сохранить слышимость баса и верхов на малой громкости.")],
+      [/out.night/, localText("Ночной режим уменьшает перепады между тихими и громкими фрагментами.")]
     ];
     const hit = rules.find(([pattern])=>pattern.test(id));
     if (!hit) return "";
-    return hit[1]+(/^tone\.(hpf|lpf)_freq$/.test(id) ? " В фокусе — колесо, Shift для точной настройки." : "");
+    return hit[1]+(/^tone\.(hpf|lpf)_freq$/.test(id) ? localText(" В фокусе — колесо, Shift для точной настройки.") : "");
   }
 
   function studioHint(target) {
@@ -2924,15 +2927,15 @@
     const message = studioParamHint(id) || studioMeterHint(target);
     if (message) return message;
     for (const [selector,text] of [
-      [".sg-compression","Вправо — сильнее сжатие. Меняются пороги всех активных полос по очереди."],
-      [".eq-f-col","Выбери полосу для точной настройки. Кнопка питания включает только эту полосу."],
-      [".eq-curve","Тяни точку вверх или вниз для усиления, влево или вправо для частоты. Линия — АЧХ модуля."],
-      [".agc-meters","Выше нуля — усиление, ниже — ослабление. В M/S у каждой полосы две шкалы."],
-      [".mb-meters,.lim-meter","GR показывает, на сколько децибел сейчас приглушён сигнал."],
-      ["#volFader","Меняет общую громкость выхода."],["#balSlider","Сдвигает звук влево или вправо."],
-      [".sg-open","Открой параметры блока для точной настройки. Esc вернёт к обзору."]
+      [".sg-compression",localText("Вправо — сильнее сжатие. Меняются пороги всех активных полос по очереди.")],
+      [".eq-f-col",localText("Выбери полосу для точной настройки. Кнопка питания включает только эту полосу.")],
+      [".eq-curve",localText("Тяни точку вверх или вниз для усиления, влево или вправо для частоты. Линия — АЧХ модуля.")],
+      [".agc-meters",localText("Выше нуля — усиление, ниже — ослабление. В M/S у каждой полосы две шкалы.")],
+      [".mb-meters,.lim-meter",localText("GR показывает, на сколько децибел сейчас приглушён сигнал.")],
+      ["#volFader",localText("Меняет общую громкость выхода.")],["#balSlider",localText("Сдвигает звук влево или вправо.")],
+      [".sg-open",localText("Открой параметры блока для точной настройки. Esc вернёт к обзору.")]
     ]) if (target.closest(selector)) return text;
-    return "Наведи указатель на регулятор, чтобы узнать, что изменится на слух.";
+    return localText("Наведи указатель на регулятор, чтобы узнать, что изменится на слух.");
   }
 
   function studioFeedback() {
@@ -2974,12 +2977,12 @@
       const toggle = document.createElement("button");
       toggle.className = "sg-presets";
       toggle.type = "button";
-      toggle.textContent = "Показать";
+      toggle.textContent = localText("Показать");
       toggle.setAttribute("aria-expanded", "false");
       toggle.onclick = () => {
         const open = presets.classList.toggle("sg-expanded");
         toggle.setAttribute("aria-expanded",String(open));
-        toggle.textContent = open ? "Свернуть" : "Показать";
+        toggle.textContent = open ? localText("Свернуть") : localText("Показать");
       };
       presets.querySelector("header").appendChild(toggle);
     }
@@ -3173,7 +3176,7 @@
         el.classList.toggle("waiting",[band.freq,band.gain].some(id=>liveItemForId(id)?.pending!=null || paramLocalById[id]));
         el.title = band.label+" · "+Math.round(hz)+" Hz · "+db.toFixed(1)+" dB";
       }
-      tip.textContent = drag ? "Предпросмотр · Esc отменяет" : "Точки — настройки полос";
+      tip.textContent = drag ? localText("Предпросмотр · Esc отменяет") : localText("Точки — настройки полос");
       if (!drag) return;
       for (const id of drag.ids) {
         const range = drag.ranges[id];
@@ -3224,7 +3227,7 @@
     input.max = p.max;
     input.step = p.step > 0 ? p.step : "any";
     input.disabled = range.disabled;
-    wrap.append(input, p.unit || "");
+    wrap.append(input, localText(p.unit) || "");
     host.appendChild(wrap);
     input.onkeydown = e => {
       if (e.key === "Escape") {
@@ -3315,13 +3318,18 @@
     }
     note.innerHTML = "";
     const chip = document.createElement("span");
-    chip.textContent = "модель v" + model.proto + " · " + model.param_count + " п.";
     note.appendChild(chip);
-    note.title = "Прочитано из модуля, только для чтения\n" +
-      "протокол v" + model.proto +
-      " · параметров " + model.param_count +
-      " · слотов " + model.slot_count +
-      "\nlayout_fp 0x" + (Number(model.layout_fp) >>> 0).toString(16).toUpperCase().padStart(8, "0");
+    document.removeEventListener("languagechange-ui", note.refreshLanguage);
+    note.refreshLanguage = () => {
+      chip.textContent = localText("модель v") + model.proto + " · " + model.param_count + localText(" п.");
+      note.title = "Прочитано из модуля, только для чтения\n" +
+        localText("протокол v") + model.proto +
+        localText(" · параметров ") + model.param_count +
+        localText(" · слотов ") + model.slot_count +
+        "\nlayout_fp 0x" + (Number(model.layout_fp) >>> 0).toString(16).toUpperCase().padStart(8, "0");
+    };
+    note.refreshLanguage();
+    document.addEventListener("languagechange-ui", note.refreshLanguage);
 
     // Test hooks: what the page actually built, without scraping the DOM.
     window.__pultModel = {
@@ -3442,10 +3450,10 @@
 
   function setupLimiter(card) {
     const labels = {
-      ceiling_db: ["Ceiling","Максимальный уровень на выходе лимитера."],
-      lookahead_ms: ["Lookahead","Даёт лимитеру время отреагировать до пика сигнала."],
-      hold_ms: ["Hold","Как долго сохраняется ослабление после пика."],
-      release_ms: ["Release","Как быстро громкость восстанавливается после ослабления."]
+      ceiling_db: ["Ceiling",localText("Максимальный уровень на выходе лимитера.")],
+      lookahead_ms: ["Lookahead",localText("Даёт лимитеру время отреагировать до пика сигнала.")],
+      hold_ms: ["Hold",localText("Как долго сохраняется ослабление после пика.")],
+      release_ms: ["Release",localText("Как быстро громкость восстанавливается после ослабления.")]
     };
     for (const [key,[name,hint]] of Object.entries(labels)) {
       const row = card.querySelector('.prow[data-id="limiter.'+key+'"]');
@@ -3520,7 +3528,7 @@
       for (const key of ["in","gr","out"]) {
         const level = box(top,"mb-level "+key);
         level.dataset.key = key+"_db";
-        level.title = key==="gr" ? "Ослабление от 0 до −24 дБ" : "Уровень от −60 до 0 dBFS";
+        level.title = key==="gr" ? localText("Ослабление от 0 до −24 дБ") : localText("Уровень от −60 до 0 dBFS");
         level.innerHTML = "<span>"+key.toUpperCase()+"</span><i></i><output>—</output>";
       }
       place(top,"thr_"+i+"_ofs_db","Offset")?.classList.add("mb-offset");
@@ -3671,8 +3679,8 @@
     if (!head) return;
     const badge = document.createElement("span");
     badge.className = "cpu-badge ro-badge" + (col.read_only ? " is-readonly" : "");
-    badge.textContent = col.read_only ? "только чтение" : "управление";
-    badge.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
+    badge.textContent = col.read_only ? localText("только чтение") : localText("управление");
+    badge.title = col.read_only ? localText(READ_ONLY_TIP) : localText(WRITE_TIP);
     head.appendChild(badge);
   }
 
@@ -3987,7 +3995,7 @@
       sel.className = "eq-f-sel";
       sel.dataset.eqSel = band.key;
       sel.textContent = band.label;
-      sel.title = "Выбрать " + band.label + " для частоты и Q";
+      sel.title = localText("Выбрать ") + band.label + localText(" для частоты и Q");
       sel.addEventListener("click", function () { setToneEqSelection(node, band.key); });
       colEl.appendChild(sel);
       const gainHost = document.createElement("div");
@@ -4149,7 +4157,7 @@
       for (const key of keys) place(box,prefix+"_"+key);
       const details = document.createElement("details");
       const summary = document.createElement("summary");
-      summary.textContent = "Дополнительно";
+      summary.textContent = localText("Дополнительно");
       const fields = document.createElement("div");
       fields.className = "sg-output-fields";
       details.append(summary,fields);
@@ -4181,8 +4189,8 @@
     if (head) {
       const badge = document.createElement("span");
       badge.className = "cpu-badge ro-badge" + (col.read_only ? " is-readonly" : "");
-      badge.textContent = col.read_only ? "только чтение" : "управление";
-      badge.title = col.read_only ? READ_ONLY_TIP : WRITE_TIP;
+      badge.textContent = col.read_only ? localText("только чтение") : localText("управление");
+      badge.title = col.read_only ? localText(READ_ONLY_TIP) : localText(WRITE_TIP);
       head.appendChild(badge);
     }
 
@@ -4381,7 +4389,7 @@
       els.volBlock.title = locked ? (ui && ui.hint) || "" : "";
     }
     if (els.volHint) {
-      els.volHint.textContent = (ui && ui.hint) || "Модуль ещё не сообщил громкость";
+      els.volHint.textContent = (ui && ui.hint) || localText("Модуль ещё не сообщил громкость");
     }
     if (els.volReadout) {
       els.volReadout.textContent = (ui && ui.readout) || "—";
@@ -4419,11 +4427,20 @@
     return window.pywebview && window.pywebview.api;
   }
 
+  let stopping = false;
+  let activeCalls = 0;
+  window.stopUiPolling = () => {
+    stopping = true;
+    return activeCalls;
+  };
   async function call(method) {
+    if (stopping) return null;
     const a = api();
     if (!a || !a[method]) return null;
     const args = Array.prototype.slice.call(arguments, 1);
-    return await a[method].apply(a, args);
+    activeCalls++;
+    try { return await a[method].apply(a, args); }
+    finally { activeCalls--; }
   }
 
   function scheduleState() {
@@ -4448,24 +4465,24 @@
 
   function presetStatusText(dp) {
     if (!dp) return "";
-    if (dp.status === "list") return "Загрузка списка…";
-    if (dp.status === "preview") return "Чтение пресета…";
+    if (dp.status === "list") return localText("Загрузка списка…");
+    if (dp.status === "preview") return localText("Чтение пресета…");
     if (dp.status === "applying") {
-      if (dp.apply_ack && !dp.apply_synced) return "ACK получен, ожидание синхронизации…";
-      return "Применение…";
+      if (dp.apply_ack && !dp.apply_synced) return localText("ACK получен, ожидание синхронизации…");
+      return localText("Применение…");
     }
-    if (dp.status === "error" && dp.error) return String(dp.error);
-    if (dp.last_applied_id) return "Применён: " + dp.last_applied_id;
+    if (dp.status === "error" && localText(dp.error)) return String(localText(dp.error));
+    if (dp.last_applied_id) return localText("Применён: ") + dp.last_applied_id;
     return "";
   }
 
   function formatPresetPreview(dp) {
     const p = dp && dp.preview;
-    if (!p || !p.summary) return "Просмотр: выберите пресет";
+    if (!p || !p.summary) return localText("Просмотр: выберите пресет");
   try {
     return JSON.stringify(p.summary, null, 2);
   } catch (e) {
-    return "Просмотр недоступен";
+    return localText("Просмотр недоступен");
   }
   }
 
@@ -4476,8 +4493,8 @@
     els.devicePresetsPanel.classList.toggle("disabled-block", !avail);
     if (els.devicePresetsGate) {
       els.devicePresetsGate.textContent = avail
-        ? (dp.items && dp.items.length ? dp.items.length + " пресет(ов)" : "список пуст")
-        : (dp && dp.gate_reason) || "недоступно";
+        ? (dp.items && dp.items.length ? dp.items.length + localText(" пресет(ов)") : localText("список пуст"))
+        : (dp && localText(dp.gate_reason)) || localText("недоступно");
     }
     const busy = dp && ["list", "preview", "applying"].indexOf(dp.status) >= 0;
     if (els.btnDevicePresetRefresh) {
@@ -4505,9 +4522,9 @@
     if (els.btnDevicePresetApply) {
       const sel = els.devicePresetSelect && els.devicePresetSelect.value;
       els.btnDevicePresetApply.disabled = !avail || !canApply || busy || !sel;
-      const deny = (dp && dp.apply_denied_reason) || "нужен Admin";
+      const deny = (dp && dp.apply_denied_reason) || localText("нужен Admin");
       els.btnDevicePresetApply.title =
-        avail && !canApply ? deny : "Применить выбранный пресет на устройстве";
+        avail && !canApply ? deny : localText("Применить выбранный пресет на устройстве");
     }
     if (els.devicePresetPreview) {
       els.devicePresetPreview.textContent = formatPresetPreview(dp);
@@ -4518,6 +4535,7 @@
   }
 
   async function pollDevicePresets() {
+    if (stopping) return;
     try {
       const dp = await call("get_device_presets");
       if (dp) applyDevicePresets(dp);
@@ -4526,6 +4544,7 @@
   }
 
   async function pollState() {
+    if (stopping) return;
     const seq = actionSeq;
     try {
       const st = await call("get_state");
@@ -4543,6 +4562,7 @@
   }
 
   async function pollMeters() {
+    if (stopping) return;
     try {
       const m = await call("get_meters");
       applyMeters(m);
@@ -4648,7 +4668,7 @@
   if (els.logPause) {
     els.logPause.addEventListener("click", function () {
       logPaused = !logPaused;
-      els.logPause.textContent = logPaused ? "Продолжить" : "Пауза";
+      els.logPause.textContent = logPaused ? localText("Продолжить") : localText("Пауза");
       els.logPause.classList.toggle("on", logPaused);
       if (!logPaused) {
         // Resume: one batch, then jump to the end.
@@ -5013,7 +5033,7 @@
       call("demo_action", "volume_key", 1.0);
     });
     document.getElementById("demoLog").addEventListener("click", function () {
-      call("demo_action", "log", "демо: событие журнала");
+      call("demo_action", "log", localText("демо: событие журнала"));
     });
   }
   bindDemo();
@@ -5057,7 +5077,7 @@
         const label = opt ? opt.textContent : id;
         if (els.presetApplyModalText) {
           els.presetApplyModalText.textContent =
-            "Применить пресет «" + label + "» на устройстве?";
+            localText("Применить пресет «") + label + localText("» на устройстве?");
         }
         if (els.presetApplyModal) els.presetApplyModal.classList.remove("hidden");
       });

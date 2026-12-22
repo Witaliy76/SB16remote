@@ -34,21 +34,43 @@ def main():
             js("window.editor=document.querySelector('.sg-editor');true")
             for code, label in [('en','Close ×'), ('ru','Закрыть ×')]:
                 js(f"document.querySelector('#language').value='{code}';document.querySelector('#language').dispatchEvent(new Event('change'));true")
-                for _ in range(120):
-                    if (bridge.get_ui_settings().get('language') == code
-                            and js("!document.querySelector('#language').disabled")):
+                for _ in range(40):
+                    if js("!document.querySelector('#language').disabled"):
                         break
                     time.sleep(.1)
-                assert bridge.get_ui_settings().get('language') == code
+                saved = bridge.get_ui_settings().get('language')
+                assert saved == code, (saved,code,js("[language.dataset.error,language.value,language.title,language.disabled,document.documentElement.lang]"))
                 assert js("editor===document.querySelector('.sg-editor') && !!editor")
                 assert js("editor.querySelector('.sg-open').textContent") == label
                 assert js("document.documentElement.lang") == code
                 assert wait_can_write(bridge, 2)
+                if code == "en":
+                    check_text = """(()=>{
+                      const root = document.body.cloneNode(true);
+                      root.querySelectorAll('#language,#logBody,#logPreview,script,style,#devicePresetSelect').forEach(e=>e.remove());
+                      return [...root.querySelectorAll('*')].flatMap(e=>[...e.childNodes])
+                        .filter(n=>n.nodeType===3 && /[а-яё]/i.test(n.data))
+                        .map(n=>n.data.trim()).filter((v,i,a)=>a.indexOf(v)===i);
+                    })()"""
+                    print("remaining", js(check_text))
+                    js("editor.querySelector('.sg-open').click()")
+                    for i in range(js("document.querySelectorAll('.sg-open').length")):
+                        js(f"document.querySelectorAll('.sg-open')[{i}].click()")
+                        time.sleep(.4)
+                        remaining = js("document.body.innerText.split('\\n').filter(x=>/[а-яё]/i.test(x) && x.trim()!=='Русский')")
+                        assert not remaining, (i, remaining)
+                        js("document.querySelector('.sg-editor .sg-open').click()")
+                    js("document.querySelector('[data-strip=agc2] .sg-open').click()")
                 print(code, js("Array.from(document.querySelectorAll('.topbar,#language')).map(e=>[e.clientWidth,e.scrollWidth])"))
             print("PASS language switch")
         except Exception as exc:
             errors.append(exc)
         finally:
+            for _ in range(50):
+                if not js("window.stopUiPolling?.()"):
+                    break
+                time.sleep(.05)
+            time.sleep(.15)
             window.destroy()
 
     def run(callback, **kw):
