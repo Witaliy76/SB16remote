@@ -468,3 +468,7 @@
 #aboutDialog form{display:flex;align-items:center;justify-content:space-between}
 #aboutDialog a{color:#a7e7b6}
 #aboutDialog button{padding:5px 16px}
+
+#language {width:128px; padding:3px; border:1px solid #64947a; border-radius:5px; background:#0b2118; color:white; font:inherit}
+#language option {background:#12221c; color:white}
+@media(max-width:1450px){.topbar .brand-name{display:none}}

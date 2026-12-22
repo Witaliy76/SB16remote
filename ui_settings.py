@@ -16,6 +16,7 @@ APP_DIR_NAME = "SB16Pult"
 SETTINGS_FILE = "ui_settings.json"
 
 DEFAULTS: Dict[str, Any] = {
+    "language": "auto",
     "log_drawer_open": False,
     "log_drawer_height_px": 220,
     # Read-only UART console choice: "off" | "auto" | "COMx". Remembered only —
@@ -40,6 +41,8 @@ def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
         raw = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             return out
+        if isinstance(raw.get("language"), str):
+            out["language"] = raw["language"]
         if "log_drawer_open" in raw:
             out["log_drawer_open"] = bool(raw["log_drawer_open"])
         if "log_drawer_height_px" in raw:
@@ -65,6 +68,8 @@ def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         merged = load_settings(p)
+        if isinstance(data.get("language"), str):
+            merged["language"] = data["language"]
         if "log_drawer_open" in data:
             merged["log_drawer_open"] = bool(data["log_drawer_open"])
         if "log_drawer_height_px" in data:
@@ -79,3 +84,17 @@ def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
         return True
     except (OSError, TypeError, ValueError):
         return False
+
+
+def language_catalogs():
+    """Discover bundled translations without using paths supplied by the UI."""
+    catalogs = {}
+    for file in sorted((Path(__file__).parent / "ui" / "locales").glob("*.json")):
+        try:
+            catalog = json.loads(file.read_text(encoding="utf-8"))
+            if (isinstance(catalog, dict) and catalog.get("name")
+                    and all(isinstance(v, str) for v in catalog.values())):
+                catalogs[file.stem] = catalog
+        except (OSError, ValueError):
+            continue
+    return catalogs

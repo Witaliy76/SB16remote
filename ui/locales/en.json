@@ -1,0 +1,23 @@
+{
+  "name": "English",
+  "auto": "Automatic",
+  "brand": "SB16 Remote",
+  "demo": "DEMO",
+  "open": "Settings ›",
+  "close": "Close ×",
+  "connected": "Connected",
+  "silent": "No response",
+  "port": "Port open…",
+  "offline": "Disconnected",
+  "actions": "Actions",
+  "logs": "Logs",
+  "apply": "Apply…",
+  "confirm": "Apply",
+  "question": "Apply the preset on the device?",
+  "language": "Language",
+  "portSelect": "Module port",
+  "btnRefreshPorts": "Refresh ports",
+  "connStatus": "Connection status",
+  "studioAbout": "About",
+  "failed": "Could not save language"
+}

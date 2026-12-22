@@ -13,8 +13,9 @@
     <header class="topbar">
       <div class="brand">
         <button class="brand-mark" id="studioAbout" type="button" aria-haspopup="dialog" aria-controls="aboutDialog" title="О программе">About</button>
-        <span class="brand-name">SB16 Пульт</span>
-        <span id="demoBadge" class="demo-badge hidden">ДЕМО</span>
+        <select id="language" disabled aria-label="Language"><option value="auto">Auto</option></select>
+        <span class="brand-name" data-msg="brand">SB16 Пульт</span>
+        <span id="demoBadge" data-msg="demo" class="demo-badge hidden">ДЕМО</span>
       </div>
 
       <span class="tb-sep" aria-hidden="true"></span>
@@ -314,7 +315,7 @@
             <option value="">—</option>
           </select>
         </label>
-        <button type="button" class="btn" id="btnDevicePresetApply" disabled>Применить…</button>
+        <button type="button" class="btn" id="btnDevicePresetApply" data-msg="apply" disabled>Применить…</button>
       </div>
       <pre class="device-presets-preview" id="devicePresetPreview">Просмотр: выберите пресет</pre>
       <p class="device-presets-status" id="devicePresetStatus"></p>
@@ -328,7 +329,7 @@
           <span id="logTitle">Логи</span>
           <span id="logChevron">▴</span>
         </button>
-        <button id="studioEvents" type="button">Действия</button>
+        <button id="studioEvents" data-msg="actions" type="button">Действия</button>
       <div id="studioHint">Наведи указатель на регулятор, чтобы узнать, что изменится на слух.</div>
         <span class="log-preview" id="logPreview">—</span>
       </div>
@@ -371,9 +372,9 @@
   <div class="modal-overlay hidden" id="presetApplyModal" role="dialog" aria-modal="true"
        aria-labelledby="presetApplyModalText">
     <div class="modal-box">
-      <p class="modal-text" id="presetApplyModalText">Применить пресет на устройстве?</p>
+      <p class="modal-text" id="presetApplyModalText" data-msg="question">Применить пресет на устройстве?</p>
       <div class="modal-actions">
-        <button type="button" class="btn" id="presetApplyModalOk">Применить</button>
+        <button type="button" class="btn" id="presetApplyModalOk" data-msg="confirm">Применить</button>
         <button type="button" class="btn ghost" id="presetApplyModalCancel">Отмена</button>
       </div>
     </div>
@@ -404,6 +405,7 @@
       </form>
     </div>
   </dialog>
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

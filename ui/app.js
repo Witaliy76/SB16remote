@@ -1017,19 +1017,19 @@
     els.connStatus.classList.remove("online", "offline", "waiting", "no-reply");
     if (status === "online") {
       els.connStatus.classList.add("online");
-      els.connLabel.textContent = "Подключено";
+      languages.bind(els.connLabel, "connected", "Подключено");
       els.fwLabel.textContent = st.firmware ? ("fw " + st.firmware) : "";
     } else if (status === "no_reply") {
       els.connStatus.classList.add("no-reply");
-      els.connLabel.textContent = "Нет ответа";
+      languages.bind(els.connLabel, "silent", "Нет ответа");
       els.fwLabel.textContent = "";
     } else if (status === "waiting") {
       els.connStatus.classList.add("waiting");
-      els.connLabel.textContent = "Порт открыт…";
+      languages.bind(els.connLabel, "port", "Порт открыт…");
       els.fwLabel.textContent = "";
     } else {
       els.connStatus.classList.add("offline");
-      els.connLabel.textContent = "Нет связи";
+      languages.bind(els.connLabel, "offline", "Нет связи");
       els.fwLabel.textContent = "";
     }
   }
@@ -1150,7 +1150,7 @@
       else if (st.port_mode === "manual" && st.port_manual) port = String(st.port_manual);
       else port = "порт не открыт";
     }
-    let title = port ? "Логи · " + port : "Логи";
+    let title = languages.t("logs", "Логи") + (port ? " · " + port : "");
     const cons = st && st.console ? st.console : null;
     const cport = cons ? String(cons.connected_port || cons.port || "") : "";
     if (cons && cport && (cons.mode === "auto" || cons.mode === "manual") &&
@@ -1351,6 +1351,7 @@
   async function loadUiSettings() {
     try {
       const s = await call("get_ui_settings");
+      languages.init(call, s?.language).catch(console.warn);
       if (s && typeof s.log_drawer_height_px === "number") {
         logHeightPx = clampLogHeight(s.log_drawer_height_px);
       }
@@ -2496,6 +2497,7 @@
         for (let n = 0; n < items.length; n++) {
           const opt = document.createElement("option");
           opt.value = String(n);
+          opt.dataset.enumKey = items[n];
           opt.textContent = items[n];
           if (p.value != null && Math.round(Number(p.value)) === n) opt.selected = true;
           sel.appendChild(opt);
@@ -2774,7 +2776,7 @@
     function snapshot() {
       const q = liveItemForId("multiband.quality");
       if (!host.isConnected || !blockWritesAllowed(lastState) || !paramWriteSettled(q)) return;
-      const name = card.querySelector(".mb-quality select")?.options[q.value]?.text;
+      const name = card.querySelector(".mb-quality select")?.options[q.value]?.dataset.enumKey;
       const n = ({eco:3,normal:4,hq:6})[name];
       if (!n) return;
       const bands = [];
@@ -2960,7 +2962,7 @@
     line.textContent = new Date().toLocaleTimeString()+"  "+id+" · "+message;
     list.prepend(line);
     if (list.childElementCount>100) list.lastElementChild.remove();
-    document.getElementById("studioEvents").textContent = "Действия · "+list.childElementCount;
+    document.getElementById("studioEvents").textContent = languages.t("actions","Действия")+" · "+list.childElementCount;
   }
 
   function studioDashboard() {
@@ -2998,7 +3000,7 @@
       card._quick?.(false);
       active = null;
       card.classList.remove("sg-editor");
-      card.querySelector(".sg-open").textContent = "Параметры ›";
+      languages.bind(card.querySelector(".sg-open"), "open", "Параметры ›");
       grid.classList.remove("sg-editing");
       for (const other of grid.children) other.inert = false;
       grid.querySelector(".sg-space")?.remove();
@@ -3023,7 +3025,7 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "sg-open";
-      button.textContent = "Параметры ›";
+      languages.bind(button, "open", "Параметры ›");
       header.appendChild(button);
       studioQuick(card);
       card.onclick = e => {
@@ -3049,7 +3051,7 @@
           card._sgGraph?.sync();
         }
         card.scrollTop = 0;
-        button.textContent = "Закрыть ×";
+        languages.bind(button, "close", "Закрыть ×");
         button.focus({preventScroll:true});
 
       };
@@ -3498,7 +3500,7 @@
         const button = document.createElement("button");
         button.type = "button";
         button.value = opt.value;
-        button.textContent = ({eco:"Eco 3",normal:"Normal 4",hq:"HQ 6"})[opt.text] || opt.text;
+        button.textContent = ({eco:"Eco 3",normal:"Normal 4",hq:"HQ 6"})[opt.dataset.enumKey] || opt.text;
         button.disabled = select.disabled;
         button.onclick = () => {
           if (select.disabled || select.value===button.value) return;
@@ -3549,7 +3551,7 @@
       button.setAttribute("aria-pressed",String(item?.value!=null && Number(button.value)===Number(item.value)));
     }
     card._syncCompression?.();
-    const name = item?.value!=null ? select?.options[Number(item.value)]?.text || item.text : null;
+    const name = item?.value!=null ? select?.options[Number(item.value)]?.dataset.enumKey || item.text : null;
     const count = ({eco:3,normal:4,hq:6})[name] || 6;
     card.querySelectorAll(".mb-band").forEach((band,i)=>{band.hidden=i>=count;});
     for (const row of card.querySelectorAll("[data-boundary]")) row.hidden=Number(row.dataset.boundary)>=count;
@@ -3610,7 +3612,7 @@
       for (const opt of sel.options) {
         const button = document.createElement("button");
         button.type = "button";
-        button.dataset.mode = opt.text.toLowerCase().replace("/","");
+        button.dataset.mode = opt.dataset.enumKey.toLowerCase().replace("/","");
         button.value = opt.value;
         button.textContent = ({ms:"M/S",linked:"Linked"})[button.dataset.mode] || opt.text;
         button.disabled = sel.disabled;
@@ -3944,12 +3946,12 @@
             btn.type = "button";
             btn.className = "sg-slope";
             btn.value = opt.value;
-            btn.textContent = opt.text + (/^\d+$/.test(opt.text) ? " dB/oct" : "");
+            btn.textContent = opt.text + (/^\d+$/.test(opt.dataset.enumKey) ? " dB/oct" : "");
             const icon = document.createElementNS("http://www.w3.org/2000/svg","svg");
             icon.setAttribute("viewBox","0 0 28 16");
             icon.setAttribute("aria-hidden","true");
             const path = document.createElementNS(icon.namespaceURI,"path");
-            path.setAttribute("d","M1 15 L"+(parseFloat(opt.text)>=24 ? 7 : 15)+" 2 H27");
+            path.setAttribute("d","M1 15 L"+(parseFloat(opt.dataset.enumKey)>=24 ? 7 : 15)+" 2 H27");
             icon.appendChild(path);
             btn.prepend(icon);
             btn.disabled = select.disabled;

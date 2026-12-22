@@ -798,6 +798,10 @@ class PultBridge:
                 "missed": 0,
             }
 
+    def get_ui_languages(self) -> dict:
+        from ui_settings import language_catalogs
+        return language_catalogs()
+
     def get_ui_settings(self) -> dict:
         return load_settings(self._settings_path)
 
