@@ -10,10 +10,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = "4bc36473c4f7a91b65a5735130eca7380a49c61d"
-STORE = pathlib.Path(
-    r"C:\Users\plaks\AppData\Local\Cursor\AgentStores\cursor_agent_stores"
-    r"\bc-48ec48ed-9930-48de-9285-8e3a21aa36ea\files\docs"
-)
+STORE = pathlib.Path(__file__).resolve().parents[2] / "SB16remote-test-artifacts"
+STORE.mkdir(parents=True, exist_ok=True)
 OUT = STORE / "pult-hw-fix-3-test-red.txt"
 WT = ROOT.parent / "SB16remote-hwfix3-red-wt"
 

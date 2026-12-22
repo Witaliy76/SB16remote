@@ -35,10 +35,8 @@ class _GuiBridge(PultBridge):
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 UI = ROOT / "ui"
-STORE_DOCS = pathlib.Path(
-    r"C:\Users\plaks\AppData\Local\Cursor\AgentStores\cursor_agent_stores"
-    r"\bc-48ec48ed-9930-48de-9285-8e3a21aa36ea\files\docs"
-)
+STORE_DOCS = pathlib.Path(__file__).resolve().parents[2] / "SB16remote-test-artifacts"
+STORE_DOCS.mkdir(parents=True, exist_ok=True)
 EVIDENCE_PATH = STORE_DOCS / "pult-hw-fix-3-gui-evidence.json"
 DRIVE_JS = (ROOT / "tests" / "pult_hw_fix3_gui_webview_drive.js").read_text(encoding="utf-8")
 

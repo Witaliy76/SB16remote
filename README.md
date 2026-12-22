@@ -1,104 +1,84 @@
 # SB16remote
 
-Universal desktop control application for SB16 and compatible DSP devices.
+**Studio Green · Preview · 21 декабря 2026 · Witaliy76**
 
-## Architecture
+SB16remote — пульт для [звукового процессора SB16](https://github.com/Witaliy76/SB16). Подключи модуль по USB, включи знакомую запись на источнике I²S и меняй настройки во время прослушивания. Обработку звука выполняет сам модуль.
 
-- Protocol-driven device discovery, control, state synchronization and telemetry.
-- Generic controls generated from DSP parameter descriptors.
-- Specialized visualizations registered locally by DSP block type.
-- No executable UI code is received from devices.
+[Скачать SB16remote для Windows x64 в ZIP](https://github.com/Witaliy76/SB16remote/releases/download/studio-2026.12.21/SB16remote-Windows-x64.zip) · [Прошивка и подключение SB16](https://github.com/Witaliy76/SB16/blob/main/docs/FLASHING.md)
 
-Initial desktop shell target: Python + pyserial + pywebview. The frontend can use local HTML/CSS/JavaScript components.
+![Главное окно Studio Green с эквалайзером и индикаторами обработки](docs/images/Dashboard.png)
 
-## Documentation
+На снимках показана работа программы в режиме **ДЕМО**. Значения индикаторов имитирует встроенная модель. При подключении к плате программа получает параметры, показания и АЧХ от модуля.
 
-- Protocol DFE v1.0 — canon: [Witaliy76/DFE_proto](https://github.com/Witaliy76/DFE_proto),
-  tag [`v1.0.0-rc2`](https://github.com/Witaliy76/DFE_proto/tree/v1.0.0-rc2)
-  ([PROTOCOL.md](https://github.com/Witaliy76/DFE_proto/blob/v1.0.0-rc2/docs/PROTOCOL.md),
-  [PROTOCOL.en.md](https://github.com/Witaliy76/DFE_proto/blob/v1.0.0-rc2/docs/PROTOCOL.en.md)).
-  `docs/PROTOCOL.md` in this repository is a pointer only — the text is not copied here.
+## Быстрый старт
 
-## Requirements
+1. Распакуй ZIP и запусти **SB16remote.exe**. Если скачал комплект прошивки SB16, пульт уже есть в архиве. Python для запуска EXE не нужен.
+2. Для Windows 10/11 нужен [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Если он отсутствует, пульт предложит открыть страницу Microsoft. Сборка не подписана, Windows может показать предупреждение SmartScreen.
+3. Закрой прошивальщик и монитор порта. На плате с двумя разъёмами используй **USB** (встроенный USB Serial/JTAG). Подключи кабель с передачей данных. Выбери порт модуля, если автоматическое подключение не сработало.
+4. Убавь громкость усилителя, включи воспроизведение и проверь шкалы Output. Открой **Параметры** в нужной карточке. После правки дождись подтверждения от модуля. Вернуться к обзору можно кнопкой **Закрыть** или клавишей Esc.
 
-- **OS:** Windows 10 or Windows 11 (owner decision 2026-12-03). Windows 10 support is
-  declared by owner decision; no Windows 10 run has been performed so far.
-- **Python:** 3.11 … 3.15 (checked on this machine: 3.14.8). Needed by
-  `pythonnet==3.2.1` (`requires_python >=3.11,<3.16`, PyPI).
-- **WebView2 Runtime** (Microsoft Edge WebView2) — required by `pywebview` on Windows.
-- A hardware module is not required for the unit tests and for the demo mode.
+**Попробовать без платы** можно в PowerShell из папки с программой.
 
-## Install
+```powershell
+.\SB16remote.exe --demo --volume-on-subscribe
+```
 
-Local venv inside the repository (not committed):
+## Что есть в интерфейсе
+
+### Tone / EQ · тембр
+
+![Восемь секций эквалайзера и фильтры HPF, Tilt, LPF](docs/images/EQ-Panels.png)
+
+У шести параметрических полос регулируются частота, усиление и добротность. Ещё две секции — низкая и высокая полки. На графике тяни точку вверх или вниз для изменения усиления, влево или вправо для частоты. Для точной настройки введи число и нажми Enter.
+
+- **Двойной щелчок** по фейдеру или его значению в дБ возвращает усиление выбранной полосы к нулю. Выключенная полоса при редактировании остаётся выключенной.
+- **HPF** помогает убрать гул, **LPF** приглушает самый верх. Для точной подстройки частоты используй Shift и колесо мыши на регуляторе в фокусе.
+- **Tilt** сдвигает общий баланс. Влево — теплее, вправо — ярче.
+
+### AGC · уровень низких и высоких частот
+
+![AGC в режиме Mid/Side](docs/images/AGC-MS.png)
+
+AGC поднимает тихие участки и сдерживает громкие. Если громкость на слух слишком заметно плавает, уменьши **Amount**. В режиме **Linked** две шкалы показывают коррекцию НЧ и ВЧ. В **M/S** у каждого диапазона есть две шкалы — Mid для общей составляющей и Side для разницы каналов. Усиление отображается выше нуля, ослабление ниже.
+
+### Multiband · динамика по полосам
+
+![Шесть полос Multiband в режиме HQ](docs/images/MB-6.png)
+
+Сильные удары баса можно сдержать отдельно от голоса. **Eco** работает с тремя полосами, **Normal** с четырьмя, **HQ** с шестью. Сравни **IN** и **OUT** до и после обработки. **GR** показывает ослабление в каждой полосе.
+
+> **Compression** на главном экране меняет пороги активных полос по очереди. Если подтверждены только некоторые записи, проверь порог каждой полосы перед следующей правкой. Уже принятые изменения сохраняются.
+
+### Limiter · короткие пики
+
+![Ограничение пиков и индикатор GR](docs/images/Limiter.png)
+
+**Ceiling** задаёт потолок уровня на выходе лимитера. По шкале **GR** видно, насколько приходится ослаблять пики. Если модуль требует постоянно включённого лимитера, его отключение недоступно.
+
+### Output · громкость и баланс
+
+![Выходные уровни и настройки громкости](docs/images/Output.png)
+
+**Normalization** выравнивает среднюю громкость разных источников. **Loudness** помогает сохранить бас и верх на малой громкости. **Night Mode** смягчает перепады между тихой речью и громкими заставками.
+
+## Подсказки и диагностика
+
+- Наведи мышь на шкалу или регулятор. Внизу окна появится пояснение.
+- **Действия** показывает последние изменения параметров и ответы модуля. **Логи** открывают журнал событий.
+- **About** показывает сведения о сборке и подключённом модуле. Если громкость резко меняется при сравнении с Bypass, сначала убавь уровень на усилителе.
+
+## Запуск из исходников
+
+В Windows с Python 3.14 и WebView2 открой PowerShell в корне проекта.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\pip.exe install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py --demo --v1 --volume-on-subscribe
 ```
 
-Pinned versions: `pyserial==3.5`, `pywebview==6.2.1`, `pythonnet==3.2.1` (Windows only).
+Для подключения к плате используй `.\.venv\Scripts\python.exe app.py --v1`. Для сборки EXE активируй окружение, установи PyInstaller и запусти `.\Build-Studio.cmd`.
 
-## Run
+Пульт строит интерфейс по описанию устройства. Python ведёт сеанс и подтверждённое состояние, HTML/CSS/JS отвечают за отображение. Доступность записи и отдельных функций зависит от возможностей прошивки.
 
-Demo (no hardware, in-process fake module — **does not** open a real COM port):
-
-```powershell
-.\.venv\Scripts\python.exe app.py --demo
-```
-
-- `--volume-on-subscribe` (demo only): after an accepted `DSP_SUBSCRIBE` the fake module
-  sends `DSP_VOLUME` (a planned SB change).
-- `--demo-v0` (demo only): the fake module behaves like the **current v0 firmware** —
-  `DSP_GET_CAPS` / `DESC` / `STATE` are unknown message types for it (`ACK UNSUPPORTED`,
-  silence without `WANT_ACK`). Without this option the demo emulates **v0.1**:
-  CAPS / DESC / STATE are answered per §3.2.1-3.2.4 from the table in `demo_chain.py`.
-- `--v1` (demo and live): run the DFE v1.0 handshake of §1.1 before reading the model —
-  `PING` → `PROTOCOL_INFO` → `DEVICE_INFO` → `SESSION_OPEN` (only if the module announces
-  the SESSION feature bit). Without it the transport starts straight at `CAPS`, exactly as
-  before. In the demo the fake module answers the handshake too when this is on.
-
-Live module (when available):
-
-```powershell
-.\.venv\Scripts\python.exe app.py
-```
-
-Port: "Auto (303A:1001)" or a manual selection; changing the port restarts the transport.
-The port is always opened with `dtr=False`, `rts=False` (D-094).
-
-The pult only **reads** the v0.1 parameter model (`DSP_GET_CAPS` → `DSP_DESC` pages →
-`DSP_STATE` pages); no write path exists in this stage of the UI. With `--v1` the read is
-preceded by the v1.0 handshake, and its result (device name, model, firmware, session id,
-granted role) is available in the bridge state as `link`.
-
-## Module console (read-only)
-
-- The console is a second serial port (USB-UART bridge). It is opened read-only:
-  **no byte is ever written** to it, and it is opened with `dtr=False`, `rts=False`
-  *before* `open()`, so the module cannot be reset.
-- The pult **never** opens the console on startup: the choice is only remembered and
-  preselected; connecting happens by an explicit button and confirmation dialog.
-- Console failure never affects meters or volume (own thread, own port).
-- Baud rate: **115200** (`CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200` in the firmware
-  `sdkconfig`, checked read-only).
-- In demo mode the console is a fake source; no real port is opened.
-
-## Test
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-The suite is plain `unittest` and needs no hardware module. Tests that need a real
-WebView2 window are skipped when the WebView2 Runtime is unavailable, so a machine
-without it reports skips instead of failures.
-
-## Port rule (D-094)
-
-Open the module Serial/JTAG port only with `dtr=False`, `rts=False` — otherwise the
-ESP32-S3 resets (`rst:0x15`).
-
-## History
-
-The history before 2026-12-07 is in `DSP_for_ESP`, branch `pult-app-v0` (commit `0a62e68`).
+[Протокол DFE v1.0](https://github.com/Witaliy76/DFE_proto/blob/main/docs/PROTOCOL.md) · [Схема подключения REV 7](https://github.com/Witaliy76/SB16/blob/main/docs/SB16-I2S-Source-REV7.png)

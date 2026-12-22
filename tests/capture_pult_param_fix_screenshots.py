@@ -17,10 +17,8 @@ from webview2_check import detect_webview2_runtime  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 UI = ROOT / "ui"
-MEDIA = pathlib.Path(
-    r"C:\Users\plaks\AppData\Local\Cursor\AgentStores\cursor_agent_stores"
-    r"\bc-48ec48ed-9930-48de-9285-8e3a21aa36ea\files\media"
-)
+MEDIA = pathlib.Path(__file__).resolve().parents[2] / "SB16remote-test-artifacts"
+MEDIA.mkdir(parents=True, exist_ok=True)
 
 SET_LOG_200 = r"""
 (function(){

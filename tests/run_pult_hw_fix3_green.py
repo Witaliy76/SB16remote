@@ -8,10 +8,8 @@ import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-STORE = pathlib.Path(
-    r"C:\Users\plaks\AppData\Local\Cursor\AgentStores\cursor_agent_stores"
-    r"\bc-48ec48ed-9930-48de-9285-8e3a21aa36ea\files\docs"
-)
+STORE = pathlib.Path(__file__).resolve().parents[2] / "SB16remote-test-artifacts"
+STORE.mkdir(parents=True, exist_ok=True)
 OUT = STORE / "pult-hw-fix-3-test-green.txt"
 
 HEAD = subprocess.check_output(
