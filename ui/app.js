@@ -886,7 +886,7 @@
     } else {
       btn.title = localText("Обработка DSP включена");
     }
-    if (phase === "transitioning") btn.title += "\nИдёт плавный переход";
+    if (phase === "transitioning") btn.title += "\n" + localText("Идёт плавный переход");
     if (!btn.dataset.bypassBound) {
       btn.dataset.bypassBound = "1";
       btn.addEventListener("click", function () {
@@ -2571,17 +2571,37 @@
     }
     // The range is part of "shown": the tooltip carries min…max and the step,
     // which is what a disabled slider cannot say by itself.
+    row.makeTooltip = () => parameterTooltip(p);
+    row.title = row.makeTooltip();
+    return row;
+  }
+
+  // Rebuild the whole tooltip from the descriptor, including units and step.
+  document.addEventListener("languagechange-ui", () => {
+    for (const row of document.querySelectorAll(".prow")) {
+      if (!row.makeTooltip) continue;
+      row.title = row.makeTooltip();
+      for (const el of row.querySelectorAll('.plab[title], input[type="range"][title]')) {
+        el.title = row.title;
+      }
+    }
+    for (const input of document.querySelectorAll(".sg-number")) {
+      if (input.makeTooltip) input.title = input.makeTooltip();
+    }
+  });
+
+  function parameterTooltip(p) {
     const dec = paramDecimals(p);
     const help = studioParamHint(p.id);
-    row.title = localText(p.name) + " · " + p.id + "\n" +
+    let title = localText(p.name) + " · " + p.id + "\n" +
       fmtNum(p.min, dec) + " … " + fmtNum(p.max, dec) +
       (localText(p.unit) ? " " + localText(p.unit) : "") +
       (p.step > 0 ? localText(" · шаг ") + fmtNum(p.step, dec) : "") +
       "\n" + (p.read_only !== false ? localText(READ_ONLY_TIP) : localText(WRITE_TIP)) +
-      (p.requires_restart ? "\nновое значение вступит после перезагрузки модуля" : "") +
-      (p.protected ? "\nлимитер и выход подтверждает только модуль" : "");
-    if (help) row.title += "\n\n"+help;
-    return row;
+      (p.requires_restart ? "\n" + languages.t("ui.takes.effect.after.the.module.restarts", "новое значение вступит после перезагрузки модуля") : "") +
+      (p.protected ? "\n" + languages.t("ui.only.the.device.can.confirm.limiter", "лимитер и выход подтверждает только модуль") : "");
+    if (help) title += "\n\n"+help;
+    return title;
   }
 
   /**
@@ -2611,7 +2631,8 @@
     val.className = "pval";
     val.textContent = "—";
     row.appendChild(val);
-    row.title = entry.id + "\nмодуль не прислал этот параметр\nтолько чтение";
+    row.makeTooltip = () => entry.id + "\n" + languages.t("ui.parameter.not.reported.by.the.module", "модуль не прислал этот параметр\nтолько чтение");
+    row.title = row.makeTooltip();
     return row;
   }
 
@@ -3222,6 +3243,7 @@
     input.className = "sg-number";
     input.type = "number";
     input.dataset.param = p.id;
+    input.makeTooltip = row.makeTooltip;
     input.title = row.title;
     input.min = p.min;
     input.max = p.max;
@@ -3322,7 +3344,7 @@
     document.removeEventListener("languagechange-ui", note.refreshLanguage);
     note.refreshLanguage = () => {
       chip.textContent = localText("модель v") + model.proto + " · " + model.param_count + localText(" п.");
-      note.title = "Прочитано из модуля, только для чтения\n" +
+      note.title = localText("Прочитано из модуля, только для чтения") + "\n" +
         localText("протокол v") + model.proto +
         localText(" · параметров ") + model.param_count +
         localText(" · слотов ") + model.slot_count +

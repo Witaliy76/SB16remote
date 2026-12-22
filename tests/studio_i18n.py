@@ -27,10 +27,10 @@ def main():
             bridge = bridges[0]
             assert wait_can_write(bridge, 12)
             for _ in range(100):
-                if js("document.querySelector('#language').options.length>=3 && !!document.querySelector('[data-strip=agc2] .sg-open')"):
+                if js("document.querySelector('#language').options.length>=3 && !!document.querySelector('[data-strip=limiter] .sg-open')"):
                     break
                 time.sleep(.1)
-            js("document.querySelector('[data-strip=agc2] .sg-open').click()")
+            js("document.querySelector('[data-strip=limiter] .sg-open').click()")
             js("window.editor=document.querySelector('.sg-editor');true")
             for code, label in [('en','Close ×'), ('ru','Закрыть ×')]:
                 js(f"document.querySelector('#language').value='{code}';document.querySelector('#language').dispatchEvent(new Event('change'));true")
@@ -44,6 +44,19 @@ def main():
                 assert js("editor.querySelector('.sg-open').textContent") == label
                 assert js("document.documentElement.lang") == code
                 assert wait_can_write(bridge, 2)
+                tips = js("""Array.from(document.querySelectorAll('.prow[title]'))
+                    .filter(row => /лимитер и выход|Only the device can confirm/.test(row.title))
+                    .map(row => [row.dataset.id, row.title])""")
+                assert tips, "Missing protected parameter warning"
+                hover_tip = js("""(()=>{
+                    const el = editor.querySelector('.prow .plab');
+                    el.dispatchEvent(new MouseEvent('mouseover', {bubbles:true}));
+                    return el.title;
+                })()""")
+                assert ("Only the device can confirm" if code == "en" else "лимитер и выход") in hover_tip, hover_tip
+                print(code, "protected tooltips", len(tips))
+                for param, tip in tips:
+                    assert ("Only the device can confirm" if code == "en" else "лимитер и выход") in tip, (param, tip)
                 if code == "en":
                     check_text = """(()=>{
                       const root = document.body.cloneNode(true);
@@ -60,7 +73,7 @@ def main():
                         remaining = js("document.body.innerText.split('\\n').filter(x=>/[а-яё]/i.test(x) && x.trim()!=='Русский')")
                         assert not remaining, (i, remaining)
                         js("document.querySelector('.sg-editor .sg-open').click()")
-                    js("document.querySelector('[data-strip=agc2] .sg-open').click()")
+                    js("document.querySelector('[data-strip=limiter] .sg-open').click()")
                 print(code, js("Array.from(document.querySelectorAll('.topbar,#language')).map(e=>[e.clientWidth,e.scrollWidth])"))
             print("PASS language switch")
         except Exception as exc:
