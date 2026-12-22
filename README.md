@@ -2,11 +2,13 @@
 
 # SB16remote
 
-**Studio Green · Preview · 21 декабря 2026 · Witaliy76**
+**Studio Green · Preview · 22 декабря 2026 · Witaliy76**
 
 SB16remote — пульт для [звукового процессора SB16](https://github.com/Witaliy76/SB16). Подключи модуль по USB, включи знакомую запись на источнике I²S и меняй настройки во время прослушивания. Обработку звука выполняет сам модуль.
 
-[Скачать SB16remote для Windows x64 в ZIP](https://github.com/Witaliy76/SB16remote/releases/download/studio-2026.12.21/SB16remote-Windows-x64.zip) · [Прошивка и подключение SB16](https://github.com/Witaliy76/SB16/blob/main/docs/FLASHING.md)
+[Скачать SB16remote для Windows x64 в ZIP](https://github.com/Witaliy76/SB16remote/releases/latest/download/SB16remote-Windows-x64.zip) · [Прошивка и подключение SB16](https://github.com/Witaliy76/SB16/blob/main/docs/FLASHING.md)
+
+**Язык** · В списке рядом с About выбери Русский, English или автоматический режим. Пульт запомнит выбор. Язык можно менять прямо в открытом редакторе.
 
 ![Главное окно Studio Green с эквалайзером и индикаторами обработки](docs/images/Dashboard.png)
 
@@ -14,7 +16,7 @@ SB16remote — пульт для [звукового процессора SB16](
 
 ## Быстрый старт
 
-1. Распакуй ZIP и запусти **SB16remote.exe**. Если скачал комплект прошивки SB16, пульт уже есть в архиве. Python для запуска EXE не нужен.
+1. Распакуй ZIP и запусти **SB16remote.exe**. В архивах прошивки 2238bb77 лежит прошлый выпуск пульта. Для выбора языка скачай отдельный ZIP выше. Python для запуска EXE не нужен.
 2. Для Windows 10/11 нужен [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Если он отсутствует, пульт предложит открыть страницу Microsoft. Сборка не подписана, Windows может показать предупреждение SmartScreen.
 3. Закрой прошивальщик и монитор порта. На плате с двумя разъёмами используй **USB** (встроенный USB Serial/JTAG). Подключи кабель с передачей данных. Выбери порт модуля, если автоматическое подключение не сработало.
 4. Убавь громкость усилителя, включи воспроизведение и проверь шкалы Output. Открой **Параметры** в нужной карточке. После правки дождись подтверждения от модуля. Вернуться к обзору можно кнопкой **Закрыть** или клавишей Esc.

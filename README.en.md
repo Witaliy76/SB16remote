@@ -2,11 +2,13 @@
 
 # SB16remote
 
-**Studio Green · Preview · 21 December 2026 · Witaliy76**
+**Studio Green · Preview · 22 December 2026 · Witaliy76**
 
 SB16remote controls the [SB16 audio processor](https://github.com/Witaliy76/SB16). Connect the module over USB, play a familiar track on your I²S source and adjust the sound as you listen. The module handles audio processing.
 
-[Download the Windows x64 ZIP](https://github.com/Witaliy76/SB16remote/releases/download/studio-2026.12.21/SB16remote-Windows-x64.zip) · [Firmware and wiring guide in Russian](https://github.com/Witaliy76/SB16/blob/main/docs/FLASHING.md) · [English SB16 guide](https://github.com/Witaliy76/SB16/blob/main/README.en.md)
+[Download the Windows x64 ZIP](https://github.com/Witaliy76/SB16remote/releases/latest/download/SB16remote-Windows-x64.zip) · [Firmware and wiring guide in Russian](https://github.com/Witaliy76/SB16/blob/main/docs/FLASHING.md) · [English SB16 guide](https://github.com/Witaliy76/SB16/blob/main/README.en.md)
+
+**Language** · Use the menu next to About to select English, Русский or Automatic. The controller remembers your choice. You can switch languages while an editor is open.
 
 ![Studio Green dashboard with EQ and processing meters](docs/images/Dashboard.png)
 
@@ -14,7 +16,7 @@ These screenshots show **Demo** mode with simulated readings. When connected, th
 
 ## Quick start
 
-1. Extract the ZIP and run **SB16remote.exe**. Both SB16 firmware packages already include the controller. The executable runs without Python.
+1. Extract the ZIP and run **SB16remote.exe**. The 2238bb77 firmware packages include an earlier controller. Use the separate ZIP above for language selection. The executable runs without Python.
 2. Windows 10/11 requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, the controller offers to open Microsoft’s download page. The build is unsigned and may trigger a SmartScreen warning.
 3. Close the flasher and serial monitor. On dual-port boards, use the **USB** connector (native USB Serial/JTAG) with a data cable. Select the module’s port if automatic connection fails.
 4. Lower the amplifier volume, start playback and check the Output meters. Open **Параметры** (Settings) on a card. Wait for module confirmation after each change. Select **Закрыть** (Close) or press Esc to return to the dashboard.
