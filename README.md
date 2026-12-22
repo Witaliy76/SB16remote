@@ -1,3 +1,5 @@
+**Русский** · [English](README.en.md)
+
 # SB16remote
 
 **Studio Green · Preview · 21 декабря 2026 · Witaliy76**
@@ -82,3 +84,7 @@ python -m venv .venv
 Пульт строит интерфейс по описанию устройства. Python ведёт сеанс и подтверждённое состояние, HTML/CSS/JS отвечают за отображение. Доступность записи и отдельных функций зависит от возможностей прошивки.
 
 [Протокол DFE v1.0](https://github.com/Witaliy76/DFE_proto/blob/main/docs/PROTOCOL.md) · [Схема подключения REV 7](https://github.com/Witaliy76/SB16/blob/main/docs/SB16-I2S-Source-REV7.png)
+
+## Лицензия
+
+[Лицензия MIT](LICENSE) · © 2026 Witaliy76. Для [прошивки SB16](https://github.com/Witaliy76/SB16/blob/main/LICENSE) действуют отдельные условия.
