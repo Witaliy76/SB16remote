@@ -4,7 +4,7 @@
 
 ## Коммит
 
-`d64d88d` — Journal log categories, console filter, and UI filters for demo pult.
+`cc18556` — Journal log categories, console filter, and UI filters for demo pult.
 
 ## Изменённые файлы
 
@@ -70,4 +70,4 @@
 
 ## Push
 
-Не выполнялся (локальный коммит `d64d88d` на `feature/journal-filters`).
+Не выполнялся (локальный коммит `cc18556` на `feature/journal-filters`).
