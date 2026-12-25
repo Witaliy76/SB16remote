@@ -87,7 +87,11 @@
     logTitle: document.getElementById("logTitle"),
     logPreview: document.getElementById("logPreview"),
     logResize: document.getElementById("logResize"),
-    logSource: document.getElementById("logSource"),
+    logCatToggles: document.getElementById("logCatToggles"),
+    logConsoleMode: document.getElementById("logConsoleMode"),
+    logConsoleModeWrap: document.getElementById("logConsoleModeWrap"),
+    logConsoleHidden: document.getElementById("logConsoleHidden"),
+    logConsoleNow: document.getElementById("logConsoleNow"),
     logLevel: document.getElementById("logLevel"),
     logSearch: document.getElementById("logSearch"),
     logPause: document.getElementById("logPause"),
@@ -147,6 +151,10 @@
   let logTitleText = "";
   let logHeightPx = 220;
   let logSettingsReady = false;
+  const LOG_CATS = ["action", "link", "sound", "module", "console"];
+  const LOG_CONSOLE_IMPORTANT_KINDS = { event: 1, settings: 1, problem: 1 };
+  let logCatsOn = { action: true, link: true, sound: true, module: true, console: true };
+  let logConsoleMode = "important";
   let volGesture = false;
   let balGesture = false;
   // Console selector state mirrored from the bridge.
@@ -1126,21 +1134,35 @@
     return u || "LOG";
   }
 
-  /** Source of a log entry: "uart" for console lines, "proto" otherwise. */
-  function logSource(entry) {
+  function logEntryCat(entry) {
+    if (entry && entry.cat) return String(entry.cat);
     const src = entry && entry.src ? String(entry.src).toUpperCase() : "";
-    return src === "UART" ? "uart" : "proto";
+    return src === "UART" ? "console" : "action";
   }
 
-  function logMatchesFilter(level, text, filterLevel, query, src, filterSrc) {
+  function logEntryKind(entry) {
+    if (entry && entry.kind) return String(entry.kind);
+    if (entry && entry.raw && entry.raw.kind) return String(entry.raw.kind);
+    return "";
+  }
+
+  function consoleLineVisible(kind, mode) {
+    if (mode === "all") return true;
+    return !!LOG_CONSOLE_IMPORTANT_KINDS[kind];
+  }
+
+  function logMatchesFilter(level, text, filterLevel, query, cat, catsOn, consoleMode, kind) {
     const lvl = normalizeLogLevel(level);
     if (filterLevel === "error") {
       if (lvl !== "ERROR") return false;
     } else if (filterLevel === "warn") {
       if (lvl !== "ERROR" && lvl !== "WARN") return false;
     }
-    if (filterSrc === "uart" && src !== "uart") return false;
-    if (filterSrc === "proto" && src !== "proto") return false;
+    const c = cat || "action";
+    if (catsOn && catsOn[c] === false) return false;
+    if (c === "console" && !consoleLineVisible(kind || "", consoleMode || "important")) {
+      return false;
+    }
     if (query) {
       const hay = String(text || "").toLowerCase();
       if (hay.indexOf(query) < 0) return false;
@@ -1151,14 +1173,28 @@
   function currentLogFilter() {
     return {
       level: (els.logLevel && els.logLevel.value) || "all",
-      source: (els.logSource && els.logSource.value) || "all",
       query: ((els.logSearch && els.logSearch.value) || "").trim().toLowerCase(),
+      cats: logCatsOn,
+      consoleMode: logConsoleMode,
     };
+  }
+
+  function updateConsoleHiddenLabel(hidden) {
+    if (!els.logConsoleHidden) return;
+    if (hidden > 0) {
+      els.logConsoleHidden.textContent =
+        localText("скрыто: ") + hidden;
+      els.logConsoleHidden.classList.remove("hidden");
+    } else {
+      els.logConsoleHidden.textContent = "";
+      els.logConsoleHidden.classList.add("hidden");
+    }
   }
 
   function applyLogFilters() {
     const f = currentLogFilter();
     const kids = els.logBody.children;
+    let consoleHidden = 0;
     for (let i = 0; i < kids.length; i++) {
       const line = kids[i];
       const ok = logMatchesFilter(
@@ -1166,18 +1202,30 @@
         line.dataset.text,
         f.level,
         f.query,
-        line.dataset.src,
-        f.source
+        line.dataset.cat,
+        f.cats,
+        f.consoleMode,
+        line.dataset.kind
       );
       line.classList.toggle("hidden", !ok);
+      if (line.dataset.cat === "console" && !ok) consoleHidden++;
     }
+    updateConsoleHiddenLabel(consoleHidden);
+  }
+
+  function isPreviewWorthy(entry) {
+    if (!entry) return false;
+    const cat = logEntryCat(entry);
+    if (cat !== "console") return true;
+    const kind = logEntryKind(entry);
+    return ["status", "periodic", "boot", "other"].indexOf(kind) < 0;
   }
 
   function formatLogPreview(entry) {
     if (!entry) return "—";
     const lvl = entry.level || "?";
     const text = entry.text || "";
-    const tag = logSource(entry) === "uart" ? "[UART] " : "";
+    const tag = logEntryCat(entry) === "console" ? "[UART] " : "";
     return (entry.ts || "") + " " + tag + "[" + lvl + "] " + text;
   }
 
@@ -1205,7 +1253,25 @@
   }
 
   function setLogPreviewFromEntry(entry) {
+    if (!isPreviewWorthy(entry)) return;
     if (els.logPreview) els.logPreview.textContent = formatLogPreview(entry);
+  }
+
+  function updateLogConsoleNow(st) {
+    const bar = els.logConsoleNow;
+    if (!bar) return;
+    const cons = st && st.console ? st.console : null;
+    const mode = cons ? String(cons.mode || "off") : "off";
+    const active = cons && mode !== "off" &&
+      ["open", "connecting", "busy", "reconnect"].indexOf(String(cons.state || "")) >= 0;
+  if (!active) {
+      bar.classList.add("hidden");
+      bar.textContent = "";
+      return;
+    }
+    const txt = (st && st.console_journal_now) || localText("нет свежих данных");
+    bar.textContent = localText("Сейчас: ") + txt;
+    bar.classList.remove("hidden");
   }
 
   /**
@@ -1233,12 +1299,15 @@
 
   function makeLogLine(entry, filter) {
     const line = document.createElement("div");
-    const isUart = logSource(entry) === "uart";
+    const cat = logEntryCat(entry);
+    const isUart = cat === "console";
     line.className = isUart ? "log-line uart-line" : "log-line";
     line.dataset.seq = String(entry.seq || 0);
     line.dataset.level = normalizeLogLevel(entry.level);
     line.dataset.text = String(entry.text || "");
     line.dataset.src = isUart ? "uart" : "proto";
+    line.dataset.cat = cat;
+    line.dataset.kind = logEntryKind(entry);
     if (isUart) {
       const tag = document.createElement("span");
       tag.className = "src-tag";
@@ -1246,12 +1315,21 @@
       line.appendChild(tag);
     }
     const lvl = document.createElement("span");
-    lvl.className = "lvl-" + (entry.level || "");
+    lvl.className = "lvl-" + normalizeLogLevel(entry.level);
     lvl.textContent = "[" + (entry.level || "?") + "] ";
     line.appendChild(document.createTextNode((entry.ts || "") + " "));
     line.appendChild(lvl);
     line.appendChild(document.createTextNode(entry.text || ""));
-    if (!logMatchesFilter(line.dataset.level, line.dataset.text, filter.level, filter.query, line.dataset.src, filter.source)) {
+    if (!logMatchesFilter(
+      line.dataset.level,
+      line.dataset.text,
+      filter.level,
+      filter.query,
+      line.dataset.cat,
+      filter.cats,
+      filter.consoleMode,
+      line.dataset.kind
+    )) {
       line.classList.add("hidden");
     }
     return line;
@@ -1274,8 +1352,14 @@
       logDomCount -= excess;
       logEvicted += excess;
     }
-    setLogPreviewFromEntry(batch[batch.length - 1]);
+    for (let pi = batch.length - 1; pi >= 0; pi--) {
+      if (isPreviewWorthy(batch[pi])) {
+        setLogPreviewFromEntry(batch[pi]);
+        break;
+      }
+    }
     updateEvictedLabel();
+    applyLogFilters();
     // Single geometry read/write per batch.
     if (logFollow) body.scrollTop = body.scrollHeight;
   }
@@ -1398,8 +1482,39 @@
       applyLogHeight(logHeightPx, false);
       if (s && s.log_drawer_open) setLogDrawerOpen(true, false);
       else setLogDrawerOpen(false, false);
+      if (s && s.log_cats && typeof s.log_cats === "object") {
+        for (let ci = 0; ci < LOG_CATS.length; ci++) {
+          const ck = LOG_CATS[ci];
+          if (typeof s.log_cats[ck] === "boolean") logCatsOn[ck] = s.log_cats[ck];
+        }
+        syncLogCatButtons();
+      }
+      if (s && (s.log_console_mode === "all" || s.log_console_mode === "important")) {
+        logConsoleMode = s.log_console_mode;
+        if (els.logConsoleMode) els.logConsoleMode.value = logConsoleMode;
+      }
     } catch (e) { /* defaults */ }
     logSettingsReady = true;
+  }
+
+  function syncLogCatButtons() {
+    const box = els.logCatToggles;
+    if (!box) return;
+    const kids = box.querySelectorAll(".log-cat");
+    for (let i = 0; i < kids.length; i++) {
+      const btn = kids[i];
+      const cat = btn.getAttribute("data-cat");
+      btn.classList.toggle("on", logCatsOn[cat] !== false);
+    }
+  }
+
+  function persistLogUiSettings(extra) {
+    if (!logSettingsReady) return;
+    const payload = Object.assign({
+      log_cats: logCatsOn,
+      log_console_mode: logConsoleMode,
+    }, extra || {});
+    call("set_ui_settings", payload);
   }
 
   // ---- read-only console selector (step 4b) -----------------------------
@@ -2057,6 +2172,7 @@
     applyVolumeUi(st.volume_ui || null);
     updateLogTitle(st);
     updateConsoleUi(st);
+    updateLogConsoleNow(st);
     // The model itself is not in the polled state (only a summary), so this only
     // decides whether to ask for it; see pollModel().
     if (Object.prototype.hasOwnProperty.call(st, "model")) {
@@ -4386,15 +4502,17 @@
     getMissed: function () { return logMissed; },
     getPreview: function () { return els.logPreview ? els.logPreview.textContent : ""; },
     setMissed: function (n) { logMissed = Number(n) || 0; updateEvictedLabel(); },
-    getSourceFilter: function () {
-      return (els.logSource && els.logSource.value) || "all";
+    getCatsOn: function () { return Object.assign({}, logCatsOn); },
+    getConsoleMode: function () { return logConsoleMode; },
+    getConsoleHidden: function () {
+      return els.logConsoleHidden ? els.logConsoleHidden.textContent : "";
     },
     getUartCount: function () {
       const body = els.logBody;
       if (!body) return 0;
       let n = 0;
       for (let i = 0; i < body.children.length; i++) {
-        if (body.children[i].dataset.src === "uart") n++;
+        if (body.children[i].dataset.cat === "console") n++;
       }
       return n;
     },
@@ -4657,8 +4775,24 @@
     logFollow = nearLogBottom();
   });
 
-  if (els.logSource) {
-    els.logSource.addEventListener("change", applyLogFilters);
+  if (els.logCatToggles) {
+    els.logCatToggles.addEventListener("click", function (ev) {
+      const btn = ev.target.closest(".log-cat");
+      if (!btn) return;
+      const cat = btn.getAttribute("data-cat");
+      if (!cat) return;
+      logCatsOn[cat] = !btn.classList.contains("on");
+      btn.classList.toggle("on", logCatsOn[cat]);
+      applyLogFilters();
+      persistLogUiSettings();
+    });
+  }
+  if (els.logConsoleMode) {
+    els.logConsoleMode.addEventListener("change", function () {
+      logConsoleMode = els.logConsoleMode.value === "all" ? "all" : "important";
+      applyLogFilters();
+      persistLogUiSettings();
+    });
   }
 
   // ---- console controls -------------------------------------------------

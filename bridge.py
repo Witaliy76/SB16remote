@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
+import console_filter as cf
 import console_reader as cr
 import labels
 import meters as meters_registry
@@ -134,6 +135,18 @@ class PultBridge:
         self._log_served_seq = 0
         # Lines lost inside Python before the UI fetched them (counted as "вытеснено").
         self._log_missed = 0
+        self._console_logs: List[dict] = []
+        self._console_derive = cf.ConsoleDeriveState()
+        self._link_journal_status = ""
+        self._link_port_announced = ""
+        self._module_replied_logged = False
+        self._action_defer: Dict[str, dict] = {}
+        self._sound_overload_base: Optional[int] = None
+        self._sound_clips_base: Optional[int] = None
+        self._sound_pending: Dict[str, int] = {"overload": 0, "clips": 0}
+        self._sound_last_emit: Dict[str, float] = {}
+        self._module_ext_window_at = 0.0
+        self._module_ext_pending: List[tuple] = []
         # Peak-hold for get_meters(): max peak since previous get_meters() call.
         self._peak_acc: Optional[List[Optional[float]]] = None  # [L, R]
         self._last_meters_out: Optional[dict] = None
@@ -417,6 +430,7 @@ class PultBridge:
                 self._append_log(
                     "LOG",
                     f"пресет устройства применён: {msg.get('id', '')}",
+                    cat="action",
                 )
             elif kind == "error":
                 dp["status"] = "error"
@@ -424,6 +438,7 @@ class PultBridge:
                 self._append_log(
                     "WARN",
                     f"пресеты устройства ({msg.get('op', '?')}): {dp['error']}",
+                    cat="action",
                 )
 
     # ---- lifecycle --------------------------------------------------------
@@ -664,12 +679,16 @@ class PultBridge:
 
     def get_state(self) -> dict:
         with self._lock:
+            now = self._clock()
+            self._flush_action_defer_unlocked(now)
+            self._flush_module_external_batch_unlocked()
+            self._note_sound_counters_unlocked(now)
             st = dict(self._state)
             meters = st.get("meters")
             meters_at = float(st.get("meters_at") or 0.0)
             logs = st.get("logs") or []
-            now = self._clock()
             link = self._compute_link_status(st, now)
+            self._update_link_journal_unlocked(link, st)
             # Lock + drop intent when the link goes silent (no replay).
             if link == "no_reply" and not self._vol_link_was_no_reply:
                 self._vol_link_was_no_reply = True
@@ -689,8 +708,12 @@ class PultBridge:
                 "last_seq": self._log_seq,
                 "dropped": self._log_dropped,
                 "missed": self._log_missed,
-                "buffered": len(logs),
+                "buffered": len(logs) + len(self._console_logs),
             }
+            stale = cf.status_stale(now, self._console_derive.last_status_at)
+            st["console_journal_now"] = cf.format_now_line(
+                self._console_derive.last_status, stale
+            )
             st["console"] = dict(st.get("console") or {})
             reader = self._console
             if reader is not None:
@@ -772,8 +795,24 @@ class PultBridge:
         except (TypeError, ValueError):
             after = 0
         with self._lock:
-            logs = self._state.get("logs") or []
-            lines = [dict(e) for e in logs if int(e.get("seq") or 0) > after]
+            main = self._state.get("logs") or []
+            cons = self._console_logs
+            lines: List[dict] = []
+            i = j = 0
+            while i < len(main) or j < len(cons):
+                take_main = j >= len(cons) or (
+                    i < len(main)
+                    and int(main[i].get("seq") or 0)
+                    <= int(cons[j].get("seq") or 0)
+                )
+                if take_main:
+                    if int(main[i].get("seq") or 0) > after:
+                        lines.append(dict(main[i]))
+                    i += 1
+                else:
+                    if int(cons[j].get("seq") or 0) > after:
+                        lines.append(dict(cons[j]))
+                    j += 1
             if lines:
                 self._log_served_seq = max(
                     self._log_served_seq, int(lines[-1].get("seq") or 0)
@@ -783,12 +822,14 @@ class PultBridge:
                 "last_seq": self._log_seq,
                 "dropped": self._log_dropped,
                 "missed": self._log_missed,
-                "buffered": len(logs),
+                "buffered": len(main) + len(cons),
             }
 
     def clear_logs(self) -> dict:
         with self._lock:
             self._state["logs"] = []
+            self._console_logs = []
+            self._console_derive.reset()
             self._log_missed = 0
             self._log_served_seq = self._log_seq
             return {
@@ -820,6 +861,12 @@ class PultBridge:
             "error": reason,
             "error_text": _PARAM_ERROR_TEXT.get(reason, reason),
         }
+        err_text = _PARAM_ERROR_TEXT.get(reason, reason)
+        self._append_log(
+            "WARN",
+            f"{labels.display_name(pid)}: {err_text}",
+            cat="action",
+        )
 
     def set_param(self, param_id: Any, value: Any) -> dict:
         """Queue one §10 write. The module's PARAM, not this call, is the value."""
@@ -1427,9 +1474,37 @@ class PultBridge:
         if not lines:
             return
         with self._lock:
-            self._append_log_many(
-                [(level, text, {"src": CONSOLE_SRC}, CONSOLE_SRC) for text, level in lines]
-            )
+            now = self._clock()
+            load = self._state.get("load") or {}
+            protocol_ovl = isinstance(load, dict) and load.get("overload_count") is not None
+            for text, level in lines:
+                kind = cf.classify_uart_kind(text)
+                raw = {"src": CONSOLE_SRC, "kind": kind, "line": text}
+                self._append_log(
+                    level,
+                    text,
+                    raw,
+                    CONSOLE_SRC,
+                    cat="console",
+                    kind=kind,
+                )
+                if kind == "status":
+                    snap, derived = cf.absorb_status_line(
+                        self._console_derive,
+                        text,
+                        now=now,
+                        protocol_overload=bool(protocol_ovl),
+                    )
+                    _ = snap
+                    for msg in derived:
+                        self._append_log(
+                            "LOG",
+                            msg,
+                            {"kind": "event", "derived": True},
+                            CONSOLE_SRC,
+                            cat="console",
+                            kind="event",
+                        )
 
     def apply_volume(
         self,
@@ -1605,6 +1680,9 @@ class PultBridge:
             else:
                 self._clear_session_unlocked()
                 self._state["port_opened_at"] = 0.0
+                self._link_journal_status = ""
+                self._link_port_announced = ""
+                self._module_replied_logged = False
                 # Transport already discards volume on close; keep lock state.
 
     def _on_pong(self, info: dict) -> None:
@@ -1647,6 +1725,7 @@ class PultBridge:
                 + f", fw {summary['fw_version']}, сессия {summary['session_id']} "
                 + ("неявная" if summary["implicit_session"] else "явная")
                 + f", роль {session.role_name if session is not None else 'Controller'}",
+                cat="link",
             )
 
     def _on_model(self, model) -> None:
@@ -1694,6 +1773,7 @@ class PultBridge:
                 "LOG",
                 f"protocol v{summary['proto']} model: {summary['param_count']} "
                 f"parameters, layout_fp 0x{summary['layout_fp']:08X}",
+                cat="module",
             )
             if missing:
                 # Not an error: an unlabelled parameter is still shown by id.
@@ -1702,6 +1782,7 @@ class PultBridge:
                     f"нет подписи для {len(missing)} параметров: "
                     + ", ".join(missing[:6])
                     + (" …" if len(missing) > 6 else ""),
+                    cat="module",
                 )
 
     def _on_param_ack(self, info: dict) -> None:
@@ -1776,6 +1857,14 @@ class PultBridge:
             if spid.startswith("tone.") and kind in ("confirmed", "readback"):
                 self._eq_config_epoch += 1
                 self._request_eq_curve_refresh_unlocked()
+            if kind == "confirmed" and entry.get("confirmed") is not None:
+                self._schedule_param_action_unlocked(spid, float(entry["confirmed"]))
+            elif kind not in ("pending",) and entry.get("error"):
+                self._append_log(
+                    "WARN",
+                    f"{labels.display_name(spid)}: {entry.get('error_text') or entry.get('error')}",
+                    cat="action",
+                )
 
     def _on_blocks(self, info: Optional[dict]) -> None:
         with self._lock:
@@ -1882,7 +1971,11 @@ class PultBridge:
                     model, state_revision=int(ev.get("state_revision") or 0),
                 )
             if int(ev.get("origin_session_id") or 0) == 0:
-                self._append_log("EVENT", "BLOCK от модуля (не от этого пульта)")
+                self._append_log(
+                    "EVENT",
+                    "BLOCK от модуля (не от этого пульта)",
+                    cat="module",
+                )
 
     def _on_param(self, ev: dict) -> None:
         """Authoritative DSP_PARAM. External origin and our own echo both land here."""
@@ -1927,8 +2020,10 @@ class PultBridge:
             if isinstance(summary, dict):
                 summary["state_revision"] = int(ev.get("state_revision") or 0)
             origin = int(ev.get("origin_session_id") or 0)
-            if origin == 0:
-                self._append_log("EVENT", "PARAM от модуля (не от этого пульта)")
+            if origin == 0 and param_id:
+                self._queue_module_external_unlocked(
+                    param_id, float(ev["value"]), self._clock()
+                )
 
     def _patch_column_value_unlocked(self, index: int, value: float) -> None:
         model = self._model
@@ -1980,6 +2075,7 @@ class PultBridge:
                     self._vol_intent = None
                     self._vol_ack_await_echo = False
                     self._vol_ack_gen = None
+                    self._schedule_volume_action_unlocked(reported)
                 # else: keep intent (older echoes / console keys while busy)
                 return
 
@@ -2070,6 +2166,12 @@ class PultBridge:
             self._state["bypass_write"] = dict(entry)
             if kind in ("confirmed", "readback", "transitioning"):
                 self._merge_bypass_from_write_ack_unlocked(entry, info)
+            if kind == "confirmed":
+                on = int(info.get("on") or entry.get("on") or 0)
+                self._defer_action_log_unlocked(
+                    "bypass",
+                    "Обход DSP: включён" if on else "Обход DSP: выключен",
+                )
 
     def _on_eq_curve(self, snap: Optional[dict]) -> None:
         with self._lock:
@@ -2112,6 +2214,7 @@ class PultBridge:
                     f"индикаторов §19.1 не объявлено: {len(missing)} "
                     + ", ".join(missing[:6])
                     + (" …" if len(missing) > 6 else ""),
+                    cat="module",
                 )
 
     def _meter_widgets_unlocked(self, meters: dict) -> Optional[dict]:
@@ -2188,6 +2291,10 @@ class PultBridge:
                     "slot_bits": ev.get("slot_bits"),
                 }
             if ev.get("code") == 4 or ev.get("name") == "BOOTED":
+                self._sound_overload_base = None
+                self._sound_clips_base = None
+                self._sound_pending = {"overload": 0, "clips": 0}
+                self._console_derive.reset()
                 # Module rebooted this connection: drop stale UI state, re-PING for fw.
                 # Discard pending SET_VOLUME (never replay). Next DSP_VOLUME unlocks
                 # with whatever the rebooted module reports.
@@ -2219,10 +2326,16 @@ class PultBridge:
             if name == "FORMAT_CHANGED" or ev.get("code") == 0x41:
                 rate = ev.get("rate_hz")
                 bits = ev.get("slot_bits")
-                log_text = f"FORMAT_CHANGED {rate} Hz / {bits} bit"
+                log_text = self._format_rate_bits(rate, bits)
+                level = "LOG"
+            elif name == "BOOTED" or ev.get("code") == 4:
+                log_text = "Модуль перезагрузился"
+                level = "LOG"
             else:
                 log_text = str(name)
-            self._append_log("EVENT", log_text, ev)
+                level = "EVENT"
+            cat = "sound" if name == "FORMAT_CHANGED" or ev.get("code") == 0x41 else "module"
+            self._append_log(level, log_text, ev, cat=cat)
         if need_discard:
             # Transport also discards on BOOTED; redundant discard is safe.
             self._discard_transport_volume()
@@ -2233,7 +2346,12 @@ class PultBridge:
     def _on_log(self, lg: dict) -> None:
         with self._lock:
             self._note_frame()
-            self._append_log(lg.get("level", "LOG"), lg.get("text", ""), lg)
+            self._append_log(
+                lg.get("level", "LOG"),
+                lg.get("text", ""),
+                lg,
+                cat=str(lg.get("cat") or "module"),
+            )
 
     def _on_load(self, snap: Optional[dict]) -> None:
         with self._lock:
@@ -2270,57 +2388,237 @@ class PultBridge:
                     self._vol_ack_gen = None
                     self._vol_gesture = False
                     self._vol_gesture_moved = False
-            self._append_log("ERROR", err.get("kind", "error"), err)
+            self._append_log("ERROR", self._error_log_text(err), err, cat="link")
+
+    _ERROR_KIND_TEXT = {
+        "ack": "ошибка подтверждения",
+        "volume_read": "чтение громкости",
+        "bypass_read": "чтение обхода",
+        "meter_list": "список индикаторов",
+        "volume_retries_exhausted": "громкость: попытки исчерпаны",
+        "write_recovery": "восстановление записи",
+    }
+
+    def _error_log_text(self, err: dict) -> str:
+        kind = str(err.get("kind") or "error")
+        human = self._ERROR_KIND_TEXT.get(kind, kind.replace("_", " "))
+        detail = err.get("detail") or err.get("msg") or ""
+        if detail:
+            human = f"{human}: {detail}"
+        return f"{human} ({kind})"
+
+    def _log_buffer_for_cat(self, cat: str) -> List[dict]:
+        if cat == "console":
+            return self._console_logs
+        return self._state.setdefault("logs", [])
+
+    def _buffered_log_count_unlocked(self) -> int:
+        return len(self._state.get("logs") or []) + len(self._console_logs)
+
+    def _flush_action_defer_unlocked(self, now: float) -> None:
+        ready = [k for k, v in self._action_defer.items() if float(v.get("deadline") or 0) <= now]
+        for key in ready:
+            spec = self._action_defer.pop(key, None)
+            if not spec:
+                continue
+            text = spec.get("text")
+            if not text:
+                continue
+            self._append_log(str(spec.get("level") or "LOG"), text, cat="action")
+
+    def _defer_action_log_unlocked(
+        self, key: str, text: str, *, level: str = "LOG", delay_s: float = 0.7
+    ) -> None:
+        now = self._clock()
+        self._action_defer[key] = {
+            "deadline": now + delay_s,
+            "text": text,
+            "level": level,
+        }
+
+    def _schedule_param_action_unlocked(self, pid: str, value: float) -> None:
+        text = self._format_param_action_unlocked(pid, value)
+        self._defer_action_log_unlocked(f"param:{pid}", text)
+
+    def _format_param_action_unlocked(self, pid: str, value: float) -> str:
+        if pid == "mono.mode":
+            modes = ("стерео", "моно")
+            idx = int(round(value))
+            mode = modes[idx] if 0 <= idx < len(modes) else str(value)
+            other = modes[1 - idx] if 0 <= idx < len(modes) else "?"
+            return f"Моно · Режим: {other} → {mode}, подтверждено"
+        name = labels.display_name(pid)
+        model = self._model
+        if model is not None:
+            param = model.by_id().get(pid)
+            if param is not None:
+                val_text = ui_model.format_value(param, value)
+                return f"{name}: {val_text}, подтверждено"
+        return f"{name}: {value}, подтверждено"
+
+    def _schedule_volume_action_unlocked(self, reported: Dict[str, int]) -> None:
+        cdb = int(reported.get("volume_cdb") or 0)
+        mute = int(reported.get("mute") or 0)
+        bal = int(reported.get("balance_db") or 0)
+        if mute:
+            self._defer_action_log_unlocked("volume:mute", "Звук выключен")
+            return
+        vol = format_volume_readout(cdb, locked=False)
+        self._defer_action_log_unlocked("volume:level", f"Громкость: {vol}")
+        if bal != 0:
+            self._defer_action_log_unlocked(
+                "volume:balance",
+                f"Баланс: {balance_thumb(bal)}",
+            )
+
+    def _update_link_journal_unlocked(self, link: str, st: dict) -> None:
+        port = str(st.get("opened_port") or "")
+        prev = self._link_journal_status
+        if port and port != self._link_port_announced:
+            self._append_log("LOG", f"Порт {port} открыт", cat="link")
+            self._link_port_announced = port
+            self._module_replied_logged = False
+        if link == prev:
+            return
+        if link == "online":
+            if not self._module_replied_logged:
+                self._append_log("LOG", "Модуль ответил", cat="link")
+                self._module_replied_logged = True
+            if prev == "no_reply":
+                self._append_log("LOG", "Связь восстановлена", cat="link")
+        elif link == "no_reply":
+            if prev in ("online", "waiting"):
+                self._append_log("WARN", "Модуль не отвечает", cat="link")
+                if prev == "online":
+                    self._append_log("WARN", "Связь потеряна", cat="link")
+        self._link_journal_status = link
+
+    def _note_sound_counters_unlocked(self, now: float) -> None:
+        load = self._state.get("load") or {}
+        meters = self._state.get("meters") or {}
+        overload = load.get("overload_count") if isinstance(load, dict) else None
+        clips = meters.get("clips_total") if isinstance(meters, dict) else None
+        if overload is not None:
+            self._accumulate_sound_counter_unlocked(
+                "overload", int(overload), now, "Перегрузки DSP"
+            )
+        if clips is not None:
+            self._accumulate_sound_counter_unlocked(
+                "clips", int(clips), now, "Срабатывания защиты"
+            )
+
+    def _accumulate_sound_counter_unlocked(
+        self, key: str, cur: int, now: float, title: str
+    ) -> None:
+        base_attr = f"_sound_{key}_base"
+        base = getattr(self, base_attr, None)
+        if base is None:
+            setattr(self, base_attr, cur)
+            return
+        if cur < int(base):
+            setattr(self, base_attr, cur)
+            return
+        delta = cur - int(base)
+        if delta <= 0:
+            return
+        self._sound_pending[key] = int(self._sound_pending.get(key, 0)) + delta
+        setattr(self, base_attr, cur)
+        last = float(self._sound_last_emit.get(key) or 0.0)
+        if last > 0.0 and (now - last) < 2.0:
+            return
+        pending = int(self._sound_pending.get(key) or 0)
+        if pending <= 0:
+            return
+        self._sound_pending[key] = 0
+        self._sound_last_emit[key] = now
+        self._append_log(
+            "LOG",
+            f"{title}: +{pending} (всего {cur})",
+            cat="sound",
+        )
+
+    def _queue_module_external_unlocked(self, pid: str, value: float, now: float) -> None:
+        if self._module_ext_window_at <= 0.0 or (now - self._module_ext_window_at) > 1.0:
+            self._flush_module_external_batch_unlocked()
+            self._module_ext_window_at = now
+        model = self._model
+        if model is not None:
+            param = model.by_id().get(pid)
+            val_text = (
+                ui_model.format_value(param, value)
+                if param is not None
+                else str(value)
+            )
+        else:
+            val_text = str(value)
+        self._module_ext_pending.append((labels.display_name(pid), val_text))
+        if len(self._module_ext_pending) > 5:
+            self._flush_module_external_batch_unlocked()
+
+    def _flush_module_external_batch_unlocked(self) -> None:
+        batch = self._module_ext_pending
+        self._module_ext_pending = []
+        self._module_ext_window_at = 0.0
+        if not batch:
+            return
+        if len(batch) > 5:
+            self._append_log(
+                "LOG",
+                f"Модуль изменил {len(batch)} параметров",
+                cat="module",
+            )
+            return
+        for name, val in batch:
+            self._append_log("LOG", f"{name}: {val}", cat="module")
+
+    def _format_rate_bits(self, rate: Any, bits: Any) -> str:
+        try:
+            r = int(rate)
+            khz = r // 1000 if r >= 1000 else r
+            unit = "кГц" if r >= 1000 else "Гц"
+            b = int(bits)
+            return f"Частота: {khz} {unit}, {b} бит"
+        except (TypeError, ValueError):
+            return f"Частота: {rate}, {bits} бит"
 
     def _append_log(
-        self, level: str, text: str, raw: Any = None, src: str = ""
+        self,
+        level: str,
+        text: str,
+        raw: Any = None,
+        src: str = "",
+        *,
+        cat: str = "action",
+        kind: str = "",
     ) -> None:
         self._log_seq += 1
-        entry = {
+        entry: Dict[str, Any] = {
             "seq": self._log_seq,
             "ts": time.strftime("%H:%M:%S"),
             "level": level,
             "text": text if isinstance(text, str) else json.dumps(text, ensure_ascii=False),
             "raw": raw,
+            "cat": cat,
         }
         if src:
             entry["src"] = src
-        logs = self._state.setdefault("logs", [])
+        if kind:
+            entry["kind"] = kind
+        logs = self._log_buffer_for_cat(cat)
         logs.append(entry)
         overflow = len(logs) - LOG_KEEP
         if overflow > 0:
-            self._evict_logs_unlocked(overflow)
+            self._evict_logs_unlocked(logs, overflow)
 
     def _append_log_many(self, items: List[tuple]) -> None:
         """Append a whole batch with one trim (console reader feeds batches)."""
         if not items:
             return
-        logs = self._state.setdefault("logs", [])
         for level, text, raw, src in items:
-            self._log_seq += 1
-            entry = {
-                "seq": self._log_seq,
-                "ts": time.strftime("%H:%M:%S"),
-                "level": level,
-                "text": text if isinstance(text, str) else json.dumps(text, ensure_ascii=False),
-                "raw": raw,
-            }
-            if src:
-                entry["src"] = src
-            logs.append(entry)
-        overflow = len(logs) - LOG_KEEP
-        if overflow > 0:
-            self._evict_logs_unlocked(overflow)
+            self._append_log(level, text, raw, src, cat="console")
 
-    def _evict_logs_unlocked(self, count: int) -> None:
-        """Drop the oldest ``count`` entries; count the ones the UI never fetched.
-
-        ``_log_served_seq`` is the highest seq handed out by get_logs(). Entries
-        above it were lost inside Python between polls — they are reported as
-        ``missed`` so the drawer can add them to "вытеснено" instead of losing
-        them silently.
-        """
-        logs = self._state.get("logs") or []
+    def _evict_logs_unlocked(self, logs: List[dict], count: int) -> None:
+        """Drop the oldest ``count`` entries; count unfetched seq as missed."""
         n = min(int(count), len(logs))
         if n <= 0:
             return

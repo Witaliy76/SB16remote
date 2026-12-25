@@ -215,20 +215,21 @@ class TestVolumeBridge(unittest.TestCase):
         self.assertEqual(ui["balance_db"], snap["balance"])
 
     def _wait_booted_logged(self, b: PultBridge) -> int:
-        """Return log seq of the latest BOOTED once the host has processed it."""
+        """Return log seq of the latest boot line once the host has processed it."""
         before = int(b.get_state().get("log_meta", {}).get("last_seq") or 0)
+        boot_text = "Модуль перезагрузился"
 
         def seen():
             for e in b.get_logs(before).get("lines") or []:
-                if e.get("text") == "BOOTED":
+                if e.get("text") == boot_text:
                     return True
             return False
 
         self.assertTrue(wait_until(seen, timeout_s=2.0))
         for e in reversed(b.get_logs(before).get("lines") or []):
-            if e.get("text") == "BOOTED":
+            if e.get("text") == boot_text:
                 return int(e.get("seq") or 0)
-        self.fail("BOOTED log missing")
+        self.fail("boot log missing")
 
     def test_booted_no_set_volume_until_user_action(self):
         """After host processes BOOTED: no SET_VOLUME until a new user action."""

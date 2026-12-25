@@ -1603,10 +1603,24 @@ def make_demo_transport_hooks(
 
 
 DEMO_CONSOLE_LINES = [
-    ("I (1024) pult: консоль демо-модуля подключена", "LOG"),
-    ("I (1100) audio: I2S0 48000 Hz / 16 bit", "LOG"),
+    (
+        "I (465542) dsp_module: fps=48001 rate=48000 slot=16 L=-9.8dBFS R=-9.8dBFS "
+        "lost=0 rec=0 rxovf=0 txovf=0 zero=0 glitchL=0 glitchR=0 gpost=0 gap=55 "
+        "g2u=21597 zrun=0 zlast=637 vol=0.0 mute=0 chunk_avg=2247us chunk_max=2697us ovl=202 lat=240",
+        "LOG",
+    ),
+    (
+        "I (460387) dsp_module: dsp vol=0.0dB mute=0 byp=0 ramp=0 state=2 chunk_avg=2287us",
+        "LOG",
+    ),
+    ("I (460399) dsp_module: chain preset='gentle' processing=on", "LOG"),
+    ("I (460404) dsp_module: hist zero-runs <100ms=1 100-300=0", "LOG"),
+    ("I (448997) dsp_module: event rate 48000 -> 44100", "LOG"),
+    ("E (441561) task_wdt: Task watchdog got triggered.", "ERROR"),
+    ("I (450000) dsp_module: save ok: preset gentle", "LOG"),
+    ("E (450100) dsp_module: save FAILED: nvram", "ERROR"),
+    ("I (450200) dsp_module: restored vol=0.0", "LOG"),
     ("W (1240) dsp: EQ bypass, протокол v0.1 не загружен", "WARN"),
-    ('E (1310) net: не удалось прочитать NVS ключ "station"', "ERROR"),
 ]
 
 

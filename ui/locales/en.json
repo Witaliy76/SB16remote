@@ -438,5 +438,15 @@
   "monoPolarity": "Polarity",
   "monoCorr": "Correlation",
   "monoLoss": "Mono loss",
-  "monoFlip": "R inverted"
+  "monoFlip": "R inverted",
+  "logCatAction": "Actions",
+  "logCatLink": "Link",
+  "logCatSound": "Sound",
+  "logCatModule": "Module",
+  "logCatConsole": "Console",
+  "logConsoleImportant": "Important",
+  "logConsoleAll": "All",
+  "logConsoleNow": "Now:",
+  "logConsoleHidden": "hidden:",
+  "logConsoleStale": "no fresh data"
 }

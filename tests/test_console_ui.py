@@ -166,18 +166,34 @@ def _run_webview_checks() -> dict:
                 raise AssertionError("[UART] tag missing on console lines")
 
             js(
-                "(function(){var s=document.getElementById('logSource');"
-                "s.value='uart';s.dispatchEvent(new Event('change'));})()"
+                "(function(){var m=document.getElementById('logConsoleMode');"
+                "m.value='all';m.dispatchEvent(new Event('change'));})()"
+            )
+            time.sleep(0.2)
+
+            js(
+                "(function(){"
+                "var btns=document.getElementById('logCatToggles').querySelectorAll('.log-cat');"
+                "for(var i=0;i<btns.length;i++){"
+                " var c=btns[i].getAttribute('data-cat');"
+                " var want=(c==='console');"
+                " if(want!==btns[i].classList.contains('on')) btns[i].click();"
+                "}})()"
             )
             time.sleep(0.25)
             visible_uart = int(js("window.__pultLog.getVisibleCount()") or 0)
             results["visible_uart_filter"] = visible_uart
             if visible_uart < got_uart:
-                raise AssertionError(f"source filter lost lines: {visible_uart} vs {got_uart}")
+                raise AssertionError(f"console filter lost lines: {visible_uart} vs {got_uart}")
 
             js(
-                "(function(){var s=document.getElementById('logSource');"
-                "s.value='proto';s.dispatchEvent(new Event('change'));})()"
+                "(function(){"
+                "var btns=document.getElementById('logCatToggles').querySelectorAll('.log-cat');"
+                "for(var i=0;i<btns.length;i++){"
+                " var c=btns[i].getAttribute('data-cat');"
+                " var want=(c!=='console');"
+                " if(want!==btns[i].classList.contains('on')) btns[i].click();"
+                "}})()"
             )
             time.sleep(0.25)
             results["visible_proto_filter"] = int(
@@ -187,8 +203,11 @@ def _run_webview_checks() -> dict:
                 # Both sources present: the two filters must split the view.
                 pass
             js(
-                "(function(){var s=document.getElementById('logSource');"
-                "s.value='all';s.dispatchEvent(new Event('change'));})()"
+                "(function(){"
+                "var btns=document.getElementById('logCatToggles').querySelectorAll('.log-cat');"
+                "for(var i=0;i<btns.length;i++){"
+                " if(!btns[i].classList.contains('on')) btns[i].click();"
+                "}})()"
             )
             time.sleep(0.2)
 

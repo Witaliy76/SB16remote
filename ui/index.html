@@ -333,14 +333,15 @@
       <div id="studioHint">Наведи указатель на регулятор, чтобы узнать, что изменится на слух.</div>
         <span class="log-preview" id="logPreview">—</span>
       </div>
+      <div class="log-console-now hidden" id="logConsoleNow"></div>
       <div class="log-tools" id="logTools">
-        <label class="log-tool">Источник
-          <select id="logSource">
-            <option value="all">все</option>
-            <option value="proto">протокол</option>
-            <option value="uart">UART</option>
-          </select>
-        </label>
+        <div class="log-cat-toggles" id="logCatToggles" role="group" aria-label="Категории журнала">
+          <button type="button" class="log-cat on" data-cat="action" data-msg="logCatAction">Действия</button>
+          <button type="button" class="log-cat on" data-cat="link" data-msg="logCatLink">Связь</button>
+          <button type="button" class="log-cat on" data-cat="sound" data-msg="logCatSound">Звук</button>
+          <button type="button" class="log-cat on" data-cat="module" data-msg="logCatModule">Модуль</button>
+          <button type="button" class="log-cat on" data-cat="console" data-msg="logCatConsole">Консоль</button>
+        </div>
         <label class="log-tool">Уровень
           <select id="logLevel">
             <option value="all">все</option>
@@ -355,6 +356,13 @@
           <label class="log-tool" title="Консоль модуля по USB-UART (только чтение)">Консоль
             <select id="consoleSelect"></select>
           </label>
+          <label class="log-tool log-console-mode" id="logConsoleModeWrap">Показ
+            <select id="logConsoleMode">
+              <option value="important" data-msg="logConsoleImportant">Важное</option>
+              <option value="all" data-msg="logConsoleAll">Всё</option>
+            </select>
+          </label>
+          <span class="log-console-hidden hidden" id="logConsoleHidden"></span>
           <button type="button" id="consoleConnect" class="btn ghost">Подключить</button>
           <button type="button" id="consoleDisconnect" class="btn ghost hidden">Отключить</button>
           <span class="log-cons-status" id="consoleStatus"></span>

@@ -438,5 +438,15 @@
   "monoPolarity": "Полярность",
   "monoCorr": "Корреляция",
   "monoLoss": "Потери в моно",
-  "monoFlip": "Инверсия R"
+  "monoFlip": "Инверсия R",
+  "logCatAction": "Действия",
+  "logCatLink": "Связь",
+  "logCatSound": "Звук",
+  "logCatModule": "Модуль",
+  "logCatConsole": "Консоль",
+  "logConsoleImportant": "Важное",
+  "logConsoleAll": "Всё",
+  "logConsoleNow": "Сейчас:",
+  "logConsoleHidden": "скрыто:",
+  "logConsoleStale": "нет свежих данных"
 }

@@ -115,8 +115,8 @@ class TestIncrementalLogs(unittest.TestCase):
         lines = self.bridge.get_logs(0)["lines"]
         self.assertTrue(
             any(
-                e.get("level") == "EVENT"
-                and "FORMAT_CHANGED 48000 Hz / 16 bit" in str(e.get("text"))
+                "Частота: 48 кГц, 16 бит" in str(e.get("text"))
+                and e.get("cat") == "sound"
                 for e in lines
             ),
             lines,
@@ -129,8 +129,19 @@ class TestIncrementalLogs(unittest.TestCase):
 class TestLogFilterHelpers(unittest.TestCase):
     """Mirror of ui/app.js logMatchesFilter rules (kept in sync for unit tests)."""
 
+    CATS = {c: True for c in ("action", "link", "sound", "module", "console")}
+
     @staticmethod
-    def matches(level: str, text: str, filter_level: str, query: str) -> bool:
+    def matches(
+        level: str,
+        text: str,
+        filter_level: str,
+        query: str,
+        cat: str = "action",
+        cats=None,
+        console_mode: str = "all",
+        kind: str = "",
+    ) -> bool:
         u = (level or "").upper()
         if u in ("ERR",):
             u = "ERROR"
@@ -140,6 +151,12 @@ class TestLogFilterHelpers(unittest.TestCase):
             return False
         if filter_level == "warn" and u not in ("ERROR", "WARN"):
             return False
+        cats = cats or TestLogFilterHelpers.CATS
+        if cats.get(cat) is False:
+            return False
+        if cat == "console" and console_mode != "all":
+            if kind not in ("event", "settings", "problem"):
+                return False
         if query and query.lower() not in (text or "").lower():
             return False
         return True

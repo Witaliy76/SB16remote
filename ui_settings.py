@@ -23,6 +23,14 @@ DEFAULTS: Dict[str, Any] = {
     # the pult never opens the console on startup.
     "console_mode": "off",
     "console_port": "",
+    "log_cats": {
+        "action": True,
+        "link": True,
+        "sound": True,
+        "module": True,
+        "console": True,
+    },
+    "log_console_mode": "important",
 }
 
 
@@ -57,6 +65,16 @@ def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
             out["console_mode"] = mode
         if isinstance(raw.get("console_port"), str):
             out["console_port"] = raw["console_port"]
+        raw_cats = raw.get("log_cats")
+        if isinstance(raw_cats, dict):
+            cats = dict(DEFAULTS["log_cats"])
+            for key in cats:
+                if isinstance(raw_cats.get(key), bool):
+                    cats[key] = raw_cats[key]
+            out["log_cats"] = cats
+        mode = raw.get("log_console_mode")
+        if mode in ("important", "all"):
+            out["log_console_mode"] = mode
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError):
         return dict(DEFAULTS)
     return out
@@ -78,6 +96,14 @@ def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
             merged["console_mode"] = data["console_mode"]
         if isinstance(data.get("console_port"), str):
             merged["console_port"] = data["console_port"]
+        if isinstance(data.get("log_cats"), dict):
+            cats = dict(merged.get("log_cats") or DEFAULTS["log_cats"])
+            for key in cats:
+                if isinstance(data["log_cats"].get(key), bool):
+                    cats[key] = data["log_cats"][key]
+            merged["log_cats"] = cats
+        if data.get("log_console_mode") in ("important", "all"):
+            merged["log_console_mode"] = data["log_console_mode"]
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         tmp.replace(p)
