@@ -59,7 +59,22 @@ def check():
         if not js("window.__pultLog.isOpen()"):
             js("document.getElementById('logToggle').click()")
             time.sleep(0.35)
+        js("(function(){var s=document.getElementById('consoleSelect');"
+           "for(var i=0;i<s.options.length;i++){if(s.options[i].value!=='off'){s.selectedIndex=i;break;}}"
+           "s.dispatchEvent(new Event('change'));})()")
+        time.sleep(0.6)
+        js("document.getElementById('consoleConnect').click()")
+        time.sleep(0.4)
+        # Confirm the "module may reboot" dialog.
+        js("(function(){var b=document.querySelectorAll('button');for(var i=0;i<b.length;i++){"
+           "if((b[i].textContent.trim()==='OK'||b[i].textContent.trim()==='ОК')&&b[i].offsetParent)"
+           "{b[i].click();break;}}})()")
+        bridge.set_block("multiband", 0)
+        time.sleep(4.0)
         p1 = shot(w, "journal-open-700px")
+        js("(function(){var m=document.getElementById('logConsoleMode');"
+           "m.value='all';m.dispatchEvent(new Event('change'));})()")
+        shot(w, "journal-console-all-700px")
         js("document.getElementById('logToggle').click()")
         time.sleep(0.35)
         p2 = shot(w, "journal-collapsed-700px")

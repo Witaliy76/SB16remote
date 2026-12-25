@@ -1622,6 +1622,11 @@ DEMO_CONSOLE_LINES = [
     ("I (450200) dsp_module: restored vol=0.0", "LOG"),
     ("W (1240) dsp: EQ bypass, протокол v0.1 не загружен", "WARN"),
 ]
+# The real module prints its status line every second; repeat it between the
+# other demo lines so the "Сейчас" strip stays fresh.
+DEMO_CONSOLE_LINES = [
+    line for other in DEMO_CONSOLE_LINES[1:] for line in (DEMO_CONSOLE_LINES[0], other)
+]
 
 
 class DemoConsoleReader:

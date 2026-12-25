@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -27,7 +28,12 @@ _CRASH_MARKERS = (
     "Backtrace:",
     "abort()",
     "rst:0x",
+    "assert failed",
+    "Brownout detector",
+    "stack overflow",
 )
+
+_LEVEL_PROBLEM_RE = re.compile(r"^\s*[EW] \(\d+\)")
 
 
 def classify_uart_kind(text: str) -> str:
@@ -47,6 +53,10 @@ def classify_uart_kind(text: str) -> str:
         return "settings"
     if ": event " in lower or " event " in lower and "dsp_module:" in lower:
         return "event"
+    # Level before any keyword: an E/W line about a partition or flash is a
+    # problem, never a routine boot line.
+    if _LEVEL_PROBLEM_RE.search(line):
+        return "problem"
     if "dsp_module:" in lower or "dsp_module " in lower:
         if "fps=" in line:
             return "status"
@@ -135,16 +145,20 @@ def parse_status_fields(text: str) -> Dict[str, Any]:
             try:
                 out[key] = float(s)
             except (TypeError, ValueError):
-                out[key] = raw
+                pass
             continue
         try:
-            if "." in str(raw):
-                out[key] = float(raw)
-            else:
-                out[key] = int(raw)
+            out[key] = int(raw)
         except (TypeError, ValueError):
-            out[key] = raw
+            pass  # a torn UART line: no value is better than a broken one
     return out
+
+
+def format_rate(rate: int) -> str:
+    """48000 -> "48 кГц", 44100 -> "44,1 кГц"."""
+    if rate < 1000:
+        return f"{rate} Гц"
+    return f"{rate / 1000:.3f}".rstrip("0").rstrip(".").replace(".", ",") + " кГц"
 
 
 def format_now_line(fields: Dict[str, Any], stale: bool) -> str:
@@ -154,10 +168,7 @@ def format_now_line(fields: Dict[str, Any], stale: bool) -> str:
     bits = fields.get("slot_bits")
     parts: List[str] = []
     if rate is not None:
-        if int(rate) >= 1000:
-            parts.append(f"{int(rate) // 1000} кГц")
-        else:
-            parts.append(f"{rate} Гц")
+        parts.append(format_rate(int(rate)))
     if bits is not None:
         parts.append(f"{int(bits)} бит")
     for ch, label in (("L", "L"), ("R", "R")):
@@ -165,7 +176,10 @@ def format_now_line(fields: Dict[str, Any], stale: bool) -> str:
         if v is None:
             continue
         if isinstance(v, (int, float)):
-            parts.append(f"{label} {v:,.1f}".replace(",", ",").replace(".", ",") + " дБ")
+            if math.isfinite(v):
+                parts.append(f"{label} {v:.1f}".replace(".", ",") + " дБ")
+            else:
+                parts.append(f"{label} тишина")
         else:
             parts.append(f"{label} {v}")
     ca = fields.get("chunk_avg_us")
@@ -197,7 +211,6 @@ class ConsoleDeriveState:
     )
     pending_delta: Dict[str, int] = field(default_factory=lambda: {k: 0 for k in _CUMULATIVE_KEYS})
     last_derive_at: float = 0.0
-    second_bucket_at: float = 0.0
     second_counts: Dict[str, int] = field(default_factory=lambda: {k: 0 for k in _PER_SECOND_KEYS})
     last_status: Dict[str, Any] = field(default_factory=dict)
     last_status_at: float = 0.0
@@ -207,7 +220,6 @@ class ConsoleDeriveState:
         self.last_cumulative = {k: None for k in _CUMULATIVE_KEYS}
         self.pending_delta = {k: 0 for k in _CUMULATIVE_KEYS}
         self.last_derive_at = 0.0
-        self.second_bucket_at = 0.0
         self.second_counts = {k: 0 for k in _PER_SECOND_KEYS}
         self.last_status = {}
         self.last_status_at = 0.0
@@ -234,17 +246,10 @@ def _note_cumulative(state: ConsoleDeriveState, fields: Dict[str, Any]) -> None:
             state.last_cumulative[key] = cur
 
 
-def _note_per_second(state: ConsoleDeriveState, fields: Dict[str, Any], now: float) -> None:
-    if state.second_bucket_at <= 0.0 or (now - state.second_bucket_at) >= 1.0:
-        state.second_bucket_at = now
-        state.second_counts = {k: 0 for k in _PER_SECOND_KEYS}
+def _note_per_second(state: ConsoleDeriveState, fields: Dict[str, Any]) -> None:
+    """Sum the per-second counters until the next journal line reports them."""
     for key in _PER_SECOND_KEYS:
-        if key not in fields:
-            continue
-        try:
-            v = int(fields[key])
-        except (TypeError, ValueError):
-            continue
+        v = int(fields.get(key) or 0)
         if v > 0:
             state.second_counts[key] = int(state.second_counts.get(key, 0)) + v
 
@@ -272,7 +277,7 @@ def absorb_status_line(
         state.last_status_at = now
         state.skip_uart_overload = bool(protocol_overload)
         _note_cumulative(state, fields)
-        _note_per_second(state, fields, now)
+        _note_per_second(state, fields)
         if (now - state.last_derive_at) >= DERIVE_MIN_INTERVAL_S:
             msgs = _flush_derived(state, now)
             derived.extend(msgs)
@@ -285,10 +290,10 @@ def _flush_derived(state: ConsoleDeriveState, now: float) -> List[str]:
         "ovl": "перегрузки UART",
         "lost": "потери кадров UART",
         "gap": "пропуски UART",
-        "rxovf": "rxovf",
-        "txovf": "txovf",
-        "glitchL": "глитч L",
-        "glitchR": "глитч R",
+        "rxovf": "переполнение приёма I2S (rxovf)",
+        "txovf": "переполнение передачи I2S (txovf)",
+        "glitchL": "выбросы L (glitchL)",
+        "glitchR": "выбросы R (glitchR)",
     }
     for key in _CUMULATIVE_KEYS:
         if key == "ovl" and state.skip_uart_overload:
@@ -303,10 +308,9 @@ def _flush_derived(state: ConsoleDeriveState, now: float) -> List[str]:
     for key in _PER_SECOND_KEYS:
         c = int(state.second_counts.get(key, 0))
         if c > 0:
-            msgs.append(f"{labels[key]}: {c} за секунду")
+            msgs.append(f"{labels[key]}: +{c}")
     if msgs:
         state.last_derive_at = now
-        state.second_bucket_at = now
         state.second_counts = {k: 0 for k in _PER_SECOND_KEYS}
     return msgs
 

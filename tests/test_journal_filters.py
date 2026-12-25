@@ -66,7 +66,134 @@ class TestConsoleFilter(unittest.TestCase):
         self.assertIsNone(st.last_cumulative["ovl"])
 
 
+    def test_error_level_beats_boot_keywords(self):
+        for line in (
+            "E (100) esp_image: image at 0x20000 has invalid magic, partition bad",
+            "W (120) spi_flash: Detected size larger than the size in header",
+            "Brownout detector was triggered",
+        ):
+            self.assertEqual(cf.classify_uart_kind(line), "problem", line)
+
+    def test_rate_44100_keeps_fraction(self):
+        self.assertEqual(cf.format_rate(44100), "44,1 кГц")
+        self.assertEqual(cf.format_rate(48000), "48 кГц")
+
+    def test_torn_status_never_breaks_now_line(self):
+        for line in (
+            "fps= rate= slot= L= R= chunk_avg= ovl=",
+            "fps=48000 rate=48x00 slot=1b chunk_avg=22?7us chunk_max=us ovl=2z",
+            "fps=1 rate=48000 slot=16 L=-infdBFS R=nandBFS",
+        ):
+            st = cf.ConsoleDeriveState()
+            cf.absorb_status_line(st, line, now=10.0, protocol_overload=False)
+            self.assertIsInstance(cf.format_now_line(st.last_status, False), str)
+
+    def test_glitch_between_reports_is_kept(self):
+        st = cf.ConsoleDeriveState()
+        out = []
+        for t, g in ((10.0, 1), (11.0, 4), (12.0, 0), (13.0, 0)):
+            line = STATUS_LINE.replace("glitchL=0", f"glitchL={g}")
+            out += cf.absorb_status_line(st, line, now=t, protocol_overload=False)[1]
+        self.assertEqual([m.rsplit(" ", 1)[1] for m in out], ["+1", "+4"])
+
+
 class TestBridgeJournal(unittest.TestCase):
+    def _bridge(self, name):
+        """Bridge with the demo model loaded and its worker stopped."""
+        clock = FakeClock()
+        b = PultBridge(
+            demo=True, clock=clock, settings_path=temp_settings_path(name),
+            v1_handshake=True,
+        )
+        self.addCleanup(b.close)
+        b.start()
+        deadline = time.time() + 8.0
+        while (b._model is None or b._blocks_catalog is None) and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertIsNotNone(b._model)
+        return b, clock
+
+    def _new(self, b, seq, cat):
+        return [e["text"] for e in b.get_logs(seq)["lines"] if e["cat"] == cat]
+
+    def test_enum_old_to_new_from_module_names(self):
+        b, clock = self._bridge("jf7")
+        with b._lock:
+            param = next(p for p in b._model.params if len(p.enum_items) >= 3)
+            pid, items = param.param_id, param.enum_items
+            seq = b._log_seq
+            b._param_action_from[pid] = 0.0
+            b._schedule_param_action_unlocked(pid, 1.0)
+            b._schedule_param_action_unlocked(pid, 2.0)
+        clock.advance(0.8)
+        b.get_state()
+        texts = self._new(b, seq, "action")
+        self.assertEqual(len(texts), 1, texts)
+        self.assertIn(f"{items[0]} → {items[2]}", texts[0])
+
+    def test_block_toggle_and_refusal_logged(self):
+        b, clock = self._bridge("jf8")
+        seq = b._log_seq
+        b._on_block_ack({"slot_name": "multiband", "kind": "confirmed",
+                         "status": "confirmed", "ok": True, "enabled": 0})
+        clock.advance(0.8)
+        b.get_state()
+        for _ in range(5):
+            b._on_block_ack({"slot_name": "multiband", "kind": "rejected", "reason": "busy"})
+        self.assertEqual(
+            self._new(b, seq, "action"),
+            ["Мультибенд: выключен", "Мультибенд: модуль занят"],
+        )
+
+    def test_external_batch_collapses_across_polls(self):
+        b, clock = self._bridge("jf9")
+        ids = [p.param_id for p in b._model.params][:12]
+        seq = b._log_seq
+        for i, pid in enumerate(ids):
+            with b._lock:
+                b._queue_module_external_unlocked(pid, 1.0, clock())
+            if i % 3 == 2:
+                clock.advance(0.2)
+                b.get_state()
+        clock.advance(1.0)
+        b.get_state()
+        texts = [t for t in self._new(b, seq, "module") if "измен" in t.lower()]
+        self.assertEqual(texts, ["Модуль изменил параметры: 12"])
+
+    def test_sound_growth_reported_after_counter_stops(self):
+        b = PultBridge(demo=True, settings_path=temp_settings_path("jf10"))
+        self.addCleanup(b.close)
+        with b._lock:
+            for cur, now in ((10, 100.0), (11, 100.1), (15, 100.5), (15, 103.0), (15, 106.0)):
+                b._accumulate_sound_counter_unlocked("clips", cur, now, "X")
+        self.assertEqual(
+            self._new(b, 0, "sound"), ["X: +1 (всего 11)", "X: +4 (всего 15)"]
+        )
+
+    def test_port_close_is_logged_once(self):
+        b = PultBridge(demo=True, settings_path=temp_settings_path("jf11"))
+        self.addCleanup(b.close)
+        b._on_connection(True, "COM9")
+        b._on_connection(False, "")
+        b._on_connection(False, "")
+        self.assertEqual(self._new(b, 0, "link"), ["Порт COM9 открыт", "Порт COM9 закрыт"])
+
+    def test_volume_logs_only_what_changed(self):
+        clock = FakeClock()
+        b = PultBridge(demo=True, clock=clock, settings_path=temp_settings_path("jf12"))
+        self.addCleanup(b.close)
+        base = {"volume_cdb": -1400, "mute": 0, "balance_db": 3}
+        with b._lock:
+            b._vol_journal = dict(base)
+            for change in ({"mute": 1}, {"mute": 0}, {"balance_db": 0}):
+                base.update(change)
+                b._schedule_volume_action_unlocked(dict(base))
+                clock.advance(0.8)
+                b._flush_action_defer_unlocked(clock())
+        self.assertEqual(
+            self._new(b, 0, "action"), ["Звук выключен", "Звук включён", "Баланс: центр"]
+        )
+
     def test_cat_on_entries_and_merged_seq(self):
         b = PultBridge(demo=True, settings_path=temp_settings_path("jf1"))
         try:

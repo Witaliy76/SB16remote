@@ -446,6 +446,7 @@
   "logCatConsole": "Консоль",
   "logConsoleImportant": "Важное",
   "logConsoleAll": "Всё",
+  "logConsoleShow": "Показ",
   "logConsoleNow": "Сейчас:",
   "logConsoleHidden": "скрыто:",
   "logConsoleStale": "нет свежих данных"

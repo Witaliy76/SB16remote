@@ -446,6 +446,7 @@
   "logCatConsole": "Console",
   "logConsoleImportant": "Important",
   "logConsoleAll": "All",
+  "logConsoleShow": "Show",
   "logConsoleNow": "Now:",
   "logConsoleHidden": "hidden:",
   "logConsoleStale": "no fresh data"

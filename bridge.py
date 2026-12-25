@@ -146,7 +146,10 @@ class PultBridge:
         self._sound_pending: Dict[str, int] = {"overload": 0, "clips": 0}
         self._sound_last_emit: Dict[str, float] = {}
         self._module_ext_window_at = 0.0
-        self._module_ext_pending: List[tuple] = []
+        self._module_ext_pending: Dict[str, float] = {}
+        self._param_action_from: Dict[str, float] = {}
+        self._refusal_last: Dict[str, tuple] = {}
+        self._vol_journal: Optional[Dict[str, int]] = None
         # Peak-hold for get_meters(): max peak since previous get_meters() call.
         self._peak_acc: Optional[List[Optional[float]]] = None  # [L, R]
         self._last_meters_out: Optional[dict] = None
@@ -558,6 +561,8 @@ class PultBridge:
         self._model_columns = None
         self._param_write = {}
         self._param_write_gen = {}
+        self._param_action_from = {}
+        self._module_ext_pending = {}
         self._peak_acc = None
         self._last_meters_out = None
         self._lock_volume_unlocked()
@@ -566,6 +571,7 @@ class PultBridge:
         """Lock controls and drop any local intent (never replay after lock events)."""
         self._vol_locked = True
         self._vol_reported = None
+        self._vol_journal = None
         self._vol_intent = None
         self._vol_ack_await_echo = False
         self._vol_ack_gen = None
@@ -681,7 +687,7 @@ class PultBridge:
         with self._lock:
             now = self._clock()
             self._flush_action_defer_unlocked(now)
-            self._flush_module_external_batch_unlocked()
+            self._flush_module_external_batch_unlocked(now)
             self._note_sound_counters_unlocked(now)
             st = dict(self._state)
             meters = st.get("meters")
@@ -829,7 +835,6 @@ class PultBridge:
         with self._lock:
             self._state["logs"] = []
             self._console_logs = []
-            self._console_derive.reset()
             self._log_missed = 0
             self._log_served_seq = self._log_seq
             return {
@@ -862,10 +867,8 @@ class PultBridge:
             "error_text": _PARAM_ERROR_TEXT.get(reason, reason),
         }
         err_text = _PARAM_ERROR_TEXT.get(reason, reason)
-        self._append_log(
-            "WARN",
-            f"{labels.display_name(pid)}: {err_text}",
-            cat="action",
+        self._refusal_log_unlocked(
+            f"param:{pid}", f"{self._param_title_unlocked(pid)}: {err_text}"
         )
 
     def set_param(self, param_id: Any, value: Any) -> dict:
@@ -915,6 +918,9 @@ class PultBridge:
         with self._lock:
             self._param_write_gen[pid] = int(self._param_write_gen.get(pid, 0)) + 1
             wgen = int(self._param_write_gen[pid])
+            if known is not None:
+                # Value before the gesture; kept until its journal line is written.
+                self._param_action_from.setdefault(pid, float(known))
             self._param_write[pid] = {
                 "status": "pending",
                 "pending": float(number),
@@ -1677,12 +1683,24 @@ class PultBridge:
             if ok:
                 self._state["port_opened_at"] = self._clock()
                 self._vol_link_was_no_reply = False
+                if port and port != self._link_port_announced:
+                    self._append_log("LOG", f"Порт {port} открыт", cat="link")
+                    self._link_port_announced = port
+                    self._module_replied_logged = False
             else:
                 self._clear_session_unlocked()
                 self._state["port_opened_at"] = 0.0
+                if self._link_port_announced:
+                    self._append_log(
+                        "WARN", f"Порт {self._link_port_announced} закрыт", cat="link"
+                    )
                 self._link_journal_status = ""
                 self._link_port_announced = ""
                 self._module_replied_logged = False
+                # The next connection starts from its own counters.
+                self._sound_overload_base = None
+                self._sound_clips_base = None
+                self._sound_pending = {"overload": 0, "clips": 0}
                 # Transport already discards volume on close; keep lock state.
 
     def _on_pong(self, info: dict) -> None:
@@ -1859,11 +1877,12 @@ class PultBridge:
                 self._request_eq_curve_refresh_unlocked()
             if kind == "confirmed" and entry.get("confirmed") is not None:
                 self._schedule_param_action_unlocked(spid, float(entry["confirmed"]))
-            elif kind not in ("pending",) and entry.get("error"):
-                self._append_log(
-                    "WARN",
-                    f"{labels.display_name(spid)}: {entry.get('error_text') or entry.get('error')}",
-                    cat="action",
+            elif kind not in ("pending", "readback") and entry.get("error"):
+                if f"param:{spid}" not in self._action_defer:
+                    self._param_action_from.pop(spid, None)
+                self._refusal_log_unlocked(
+                    f"param:{spid}",
+                    f"{self._param_title_unlocked(spid)}: {entry['error_text']}",
                 )
 
     def _on_blocks(self, info: Optional[dict]) -> None:
@@ -1912,6 +1931,15 @@ class PultBridge:
                 entry["error"] = reason or kind or "failed"
                 entry["error_text"] = _PARAM_ERROR_TEXT.get(entry["error"], entry["error"])
             self._block_write[name] = entry
+            title = labels.slot_title(name)
+            if kind == "confirmed" and info.get("enabled") is not None:
+                if entry["status"] != "unchanged":
+                    self._defer_action_log_unlocked(
+                        f"block:{name}",
+                        f"{title}: " + ("включён" if int(info["enabled"]) else "выключен"),
+                    )
+            elif kind not in ("pending", "readback") and entry["error"]:
+                self._refusal_log_unlocked(f"block:{name}", f"{title}: {entry['error_text']}")
             was_pending = str(prev_write.get("status") or "") == "pending"
             if (
                 kind == "confirmed"
@@ -1971,9 +1999,13 @@ class PultBridge:
                     model, state_revision=int(ev.get("state_revision") or 0),
                 )
             if int(ev.get("origin_session_id") or 0) == 0:
+                name = next(
+                    (str(r.get("name") or "") for r in records if r.get("slot") == slot), ""
+                )
                 self._append_log(
-                    "EVENT",
-                    "BLOCK от модуля (не от этого пульта)",
+                    "LOG",
+                    f"Изменено на модуле: {labels.slot_title(name) or f'блок {slot}'}: "
+                    + ("включён" if enabled else "выключен"),
                     cat="module",
                 )
 
@@ -2054,6 +2086,7 @@ class PultBridge:
                 # the rebooted module's truth (including an in-flight SET_VOLUME
                 # the demo may still have applied).
                 self._vol_reported = reported
+                self._vol_journal = dict(reported)
                 self._state["volume"] = dict(v)
                 self._vol_locked = False
                 self._vol_intent = None
@@ -2078,6 +2111,7 @@ class PultBridge:
                     self._schedule_volume_action_unlocked(reported)
                 # else: keep intent (older echoes / console keys while busy)
                 return
+            self._vol_journal = dict(reported)
 
             # No intent and not interacting: follow module (console keys, etc.).
 
@@ -2172,6 +2206,8 @@ class PultBridge:
                     "bypass",
                     "Обход DSP: включён" if on else "Обход DSP: выключен",
                 )
+            elif kind not in ("pending", "readback", "transitioning") and entry["error"]:
+                self._refusal_log_unlocked("bypass", f"Обход DSP: {entry['error_text']}")
 
     def _on_eq_curve(self, snap: Optional[dict]) -> None:
         with self._lock:
@@ -2422,6 +2458,8 @@ class PultBridge:
             if not spec:
                 continue
             text = spec.get("text")
+            if key.startswith("param:"):
+                self._param_action_from.pop(key[6:], None)
             if not text:
                 continue
             self._append_log(str(spec.get("level") or "LOG"), text, cat="action")
@@ -2436,62 +2474,85 @@ class PultBridge:
             "level": level,
         }
 
+    def _refusal_log_unlocked(self, key: str, text: str) -> None:
+        """One WARN per refusal; a dragged slider must not repeat it every step."""
+        now = self._clock()
+        last = self._refusal_last.get(key)
+        self._refusal_last[key] = (text, now)
+        if last is not None and last[0] == text and (now - last[1]) < 2.0:
+            return
+        self._append_log("WARN", text, cat="action")
+
+    def _param_title_unlocked(self, pid: str) -> str:
+        slot = pid.split(".", 1)[0]
+        name = labels.display_name(pid)
+        if "." not in pid or name == pid:
+            return name
+        return f"{labels.slot_title(slot)} · {name}"
+
+    def _param_value_text_unlocked(self, pid: str, value: float) -> str:
+        param = self._model.by_id().get(pid) if self._model is not None else None
+        if param is None:
+            return str(value)
+        text = ui_model.format_value(param, value)
+        unit = labels.unit_for(pid) or str(getattr(param, "unit", "") or "")
+        return f"{text} {unit}" if unit else text
+
     def _schedule_param_action_unlocked(self, pid: str, value: float) -> None:
-        text = self._format_param_action_unlocked(pid, value)
+        old = self._param_action_from.get(pid)
+        if old is not None and abs(old - value) < 1e-6:
+            # Back where the gesture started: nothing changed for the listener.
+            self._action_defer.pop(f"param:{pid}", None)
+            self._param_action_from.pop(pid, None)
+            return
+        text = self._format_param_action_unlocked(pid, value, old)
         self._defer_action_log_unlocked(f"param:{pid}", text)
 
-    def _format_param_action_unlocked(self, pid: str, value: float) -> str:
-        if pid == "mono.mode":
-            modes = ("стерео", "моно")
-            idx = int(round(value))
-            mode = modes[idx] if 0 <= idx < len(modes) else str(value)
-            other = modes[1 - idx] if 0 <= idx < len(modes) else "?"
-            return f"Моно · Режим: {other} → {mode}, подтверждено"
-        name = labels.display_name(pid)
-        model = self._model
-        if model is not None:
-            param = model.by_id().get(pid)
-            if param is not None:
-                val_text = ui_model.format_value(param, value)
-                return f"{name}: {val_text}, подтверждено"
-        return f"{name}: {value}, подтверждено"
+    def _format_param_action_unlocked(
+        self, pid: str, value: float, old: Optional[float] = None
+    ) -> str:
+        val_text = self._param_value_text_unlocked(pid, value)
+        if old is not None:
+            val_text = f"{self._param_value_text_unlocked(pid, old)} → {val_text}"
+        return f"{self._param_title_unlocked(pid)}: {val_text}, подтверждено"
 
     def _schedule_volume_action_unlocked(self, reported: Dict[str, int]) -> None:
-        cdb = int(reported.get("volume_cdb") or 0)
-        mute = int(reported.get("mute") or 0)
-        bal = int(reported.get("balance_db") or 0)
-        if mute:
-            self._defer_action_log_unlocked("volume:mute", "Звук выключен")
-            return
-        vol = format_volume_readout(cdb, locked=False)
-        self._defer_action_log_unlocked("volume:level", f"Громкость: {vol}")
-        if bal != 0:
+        """Log only the fields that differ from the last known module volume."""
+        prev = self._vol_journal
+        self._vol_journal = dict(reported)
+        if prev is None or prev["mute"] != reported["mute"]:
+            if prev is not None or reported["mute"]:
+                self._defer_action_log_unlocked(
+                    "volume:mute",
+                    "Звук выключен" if reported["mute"] else "Звук включён",
+                )
+        if prev is None or prev["volume_cdb"] != reported["volume_cdb"]:
+            vol = format_volume_readout(reported["volume_cdb"], locked=False)
+            self._defer_action_log_unlocked("volume:level", f"Громкость: {vol}")
+        if prev is not None and prev["balance_db"] != reported["balance_db"]:
             self._defer_action_log_unlocked(
-                "volume:balance",
-                f"Баланс: {balance_thumb(bal)}",
+                "volume:balance", f"Баланс: {reported['balance_db']:+d} dB"
+                if reported["balance_db"] else "Баланс: центр",
             )
 
     def _update_link_journal_unlocked(self, link: str, st: dict) -> None:
-        port = str(st.get("opened_port") or "")
         prev = self._link_journal_status
-        if port and port != self._link_port_announced:
-            self._append_log("LOG", f"Порт {port} открыт", cat="link")
-            self._link_port_announced = port
-            self._module_replied_logged = False
         if link == prev:
             return
+        self._link_journal_status = link
         if link == "online":
             if not self._module_replied_logged:
                 self._append_log("LOG", "Модуль ответил", cat="link")
                 self._module_replied_logged = True
-            if prev == "no_reply":
+            elif prev == "no_reply":
                 self._append_log("LOG", "Связь восстановлена", cat="link")
         elif link == "no_reply":
-            if prev in ("online", "waiting"):
-                self._append_log("WARN", "Модуль не отвечает", cat="link")
-                if prev == "online":
-                    self._append_log("WARN", "Связь потеряна", cat="link")
-        self._link_journal_status = link
+            self._append_log(
+                "WARN",
+                "Связь потеряна: модуль не отвечает"
+                if self._module_replied_logged else "Модуль не отвечает",
+                cat="link",
+            )
 
     def _note_sound_counters_unlocked(self, now: float) -> None:
         load = self._state.get("load") or {}
@@ -2518,9 +2579,9 @@ class PultBridge:
         if cur < int(base):
             setattr(self, base_attr, cur)
             return
+        # No early return on delta 0: growth held back by the limit below must
+        # still be reported once the counter stops.
         delta = cur - int(base)
-        if delta <= 0:
-            return
         self._sound_pending[key] = int(self._sound_pending.get(key, 0)) + delta
         setattr(self, base_attr, cur)
         last = float(self._sound_last_emit.get(key) or 0.0)
@@ -2538,46 +2599,32 @@ class PultBridge:
         )
 
     def _queue_module_external_unlocked(self, pid: str, value: float, now: float) -> None:
-        if self._module_ext_window_at <= 0.0 or (now - self._module_ext_window_at) > 1.0:
-            self._flush_module_external_batch_unlocked()
+        if not self._module_ext_pending:
             self._module_ext_window_at = now
-        model = self._model
-        if model is not None:
-            param = model.by_id().get(pid)
-            val_text = (
-                ui_model.format_value(param, value)
-                if param is not None
-                else str(value)
-            )
-        else:
-            val_text = str(value)
-        self._module_ext_pending.append((labels.display_name(pid), val_text))
-        if len(self._module_ext_pending) > 5:
-            self._flush_module_external_batch_unlocked()
+        # Last value per parameter: one second of changes becomes one batch.
+        self._module_ext_pending[pid] = value
 
-    def _flush_module_external_batch_unlocked(self) -> None:
+    def _flush_module_external_batch_unlocked(self, now: float) -> None:
         batch = self._module_ext_pending
-        self._module_ext_pending = []
-        self._module_ext_window_at = 0.0
-        if not batch:
+        if not batch or (now - self._module_ext_window_at) < 1.0:
             return
+        self._module_ext_pending = {}
         if len(batch) > 5:
             self._append_log(
-                "LOG",
-                f"Модуль изменил {len(batch)} параметров",
-                cat="module",
+                "LOG", f"Модуль изменил параметры: {len(batch)}", cat="module"
             )
             return
-        for name, val in batch:
-            self._append_log("LOG", f"{name}: {val}", cat="module")
+        for pid, value in batch.items():
+            self._append_log(
+                "LOG",
+                f"Изменено на модуле: {self._param_title_unlocked(pid)}: "
+                f"{self._param_value_text_unlocked(pid, value)}",
+                cat="module",
+            )
 
     def _format_rate_bits(self, rate: Any, bits: Any) -> str:
         try:
-            r = int(rate)
-            khz = r // 1000 if r >= 1000 else r
-            unit = "кГц" if r >= 1000 else "Гц"
-            b = int(bits)
-            return f"Частота: {khz} {unit}, {b} бит"
+            return f"Частота: {cf.format_rate(int(rate))}, {int(bits)} бит"
         except (TypeError, ValueError):
             return f"Частота: {rate}, {bits} бит"
 

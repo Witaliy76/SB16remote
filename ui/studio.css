@@ -483,7 +483,7 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
 .mono-meters b{min-width:8ch;text-align:right;font-variant-numeric:tabular-nums;color:var(--cyan);background:#101717;padding:3px 7px;border-radius:4px}
 
 /* Journal categories and console strip (step journal-filters) */
-.log-console-now{font-size:11px;color:var(--cyan);padding:2px 8px 0;flex:1 1 100%}
+.log-console-now{font-size:11px;color:var(--cyan);padding:2px 8px 0;flex:0 0 auto}
 .log-cat-toggles{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .log-cat{font-size:10px;padding:2px 8px;border:1px solid #4a5a55;border-radius:4px;background:#1a2220;color:#c8d4d0;cursor:pointer}
 .log-cat.on{background:#264a3a;border-color:#82f844;color:#e8ffe0}

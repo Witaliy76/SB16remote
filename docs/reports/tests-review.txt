@@ -1,0 +1,1041 @@
+............................................................................................................connection session restart 1/3: malformed ping reply: PONG: payload is 3 bytes, need at least 5
+connection session restart 2/3: malformed ping reply: PONG: payload is 3 bytes, need at least 5
+connection session restart 3/3: malformed ping reply: PONG: payload is 3 bytes, need at least 5
+connection session restart 4/3: malformed ping reply: PONG: payload is 3 bytes, need at least 5
+..connection session restart 1/3: malformed ping reply: PONG: payload is 3 bytes, need at least 5
+...connection session restart 1/3: SESSION_OPEN answered 1
+.............................................................................model session restart 1/3: STATE_RESYNC during acquisition
+.model session restart 1/3: STATE_RESYNC during acquisition
+.....model session restart 1/3: STATE_RESYNC during acquisition
+......model session restart 1/3: STATE_RESYNC during acquisition
+...model session restart 1/3: STATE_RESYNC during acquisition
+.....................................................................................................................................................................model session restart 1/3: desc answered BAD_ARG
+.........model session restart 1/3: STATE_RESYNC during acquisition
+......model session restart 1/3: DESC layout_fp 0x00000001 != CAPS 0x63FD69D0
+.model session restart 1/3: DESC layout_fp 0xDEADBEEF != CAPS 0x63FD69D0
+.model session restart 1/3: DESC layout_fp 0x00000007 != CAPS 0x63FD69D0
+.model session restart 1/3: DESC layout_fp 0x00000001 != CAPS 0x63FD69D0
+model session restart 2/3: DESC layout_fp 0x00000001 != CAPS 0x63FD69D0
+model session restart 3/3: DESC layout_fp 0x00000001 != CAPS 0x63FD69D0
+model session restart 4/3: DESC layout_fp 0x00000001 != CAPS 0x63FD69D0
+model session: giving up after 3 restarts; v0 path keeps meters and volume working
+.model session restart 1/3: STATE layout_fp 0x00000001 != CAPS 0x63FD69D0
+..model session restart 1/3: malformed desc reply: DESC: header is 10 bytes, got 0
+.model session restart 1/3: malformed desc reply: DESC: header is 10 bytes, got 0
+.model session restart 1/3: malformed state reply: STATE: header is 10 bytes, got 4
+..model session restart 1/3: malformed caps reply: CAPS: fixed part is 18 bytes, got 0
+model session restart 2/3: malformed caps reply: CAPS: fixed part is 18 bytes, got 1
+model session restart 3/3: malformed caps reply: CAPS: fixed part is 18 bytes, got 2
+model session restart 4/3: malformed caps reply: CAPS: fixed part is 18 bytes, got 3
+model session: giving up after 3 restarts; v0 path keeps meters and volume working
+.model session restart 1/3: DESC sent count 0 with params_left 3
+.model session restart 1/3: DESC says params_left 0, page implies 2
+..model session restart 1/3: DESC says params_left 5, page implies 2
+.model session restart 1/3: DESC page 0+3 exceeds param_count 2
+.model session restart 1/3: malformed desc reply: DESC: cannot split 1 records out of 56 bytes at 10
+.model session restart 1/3: STATE says params_left 0, page implies 1
+..........model session restart 1/3: desc unanswered after 3 tries
+.............C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmp53wisno6'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpb6f81bbe'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmp5sn7uapj'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmp3csgmug8'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmp2mh4pncj'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpdpd_49kh'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmp7x7btmp0'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmp_s_3pjum'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpde0k7vx6'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpzwok6fdl'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmp2ff48wlo'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpu9otqz7t'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmptjkyl2ye'>
+  _warnings.warn(warn_message, ResourceWarning)
+C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpg25pxglh'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpu8ky4uc4'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpo4uq5_ds'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpexorzzuf'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpd71dxco3'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpm2c5ukrp'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.....................................................................................................................................................................................................................................................................................................................F...........F....................C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmp0e2vt5df'>
+  _warnings.warn(warn_message, ResourceWarning)
+.F.....F.F......FFFF....FFF..C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmp010o_hc2'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+F.PultTransport callback on_event failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_load_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_load failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_load_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_eq_curve_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_eq_curve failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_eq_curve_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_load_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_eq_curve_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_stats failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+.........PultTransport callback on_eq_curve failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_eq_curve_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_load_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_eq_curve_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_stats failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_load_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_load failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_load_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_eq_curve_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_eq_curve failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_eq_curve_diag failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 135, in _cb
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+PultTransport callback on_connection failed
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\transport.py", line 2527, in _safe_cb
+    fn(*args)
+    ~~^^^^^^^
+  File "C:\work\SB16-journal\tests\test_transport.py", line 129, in _conn
+    raise RuntimeError("callback boom")
+RuntimeError: callback boom
+.................................................................................C:\Users\plaks\AppData\Local\Python\pythoncore-3.14-64\Lib\tempfile.py:962: ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\plaks\\AppData\\Local\\Temp\\tmpyrq03c_8'>
+  _warnings.warn(warn_message, ResourceWarning)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+[pywebview] Error occurred in script
+Traceback (most recent call last):
+  File "C:\work\SB16remote\.venv\Lib\site-packages\webview\platforms\edgechromium.py", line 152, in evaluate_js
+    self.webview.Invoke(
+    ~~~~~~~~~~~~~~~~~~~^
+        Func[Object](
+        ^^^^^^^^^^^^^
+    ...<4 lines>...
+        )
+        ^
+    )
+    ^
+System.ObjectDisposedException: Доступ к ликвидированному объекту невозможен.
+Имя объекта: "WebView2".
+   в System.Windows.Forms.Control.MarshaledInvoke(Control caller, Delegate method, Object[] args, Boolean synchronous)
+   в System.Windows.Forms.Control.Invoke(Delegate method, Object[] args)
+.............
+======================================================================
+FAIL: test_real_app_creates_and_updates_block_toggles (test_pult4_fix3.TestBlockUiDom.test_real_app_creates_and_updates_block_toggles)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult4_fix3.py", line 289, in test_real_app_creates_and_updates_block_toggles
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        proc.returncode,
+        ^^^^^^^^^^^^^^^^
+        0,
+        ^^
+        (proc.stdout or "") + (proc.stderr or ""),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+AssertionError: 1 != 0 : C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInThisContext (node:vm:138:12)
+    at Object.runInThisContext (node:vm:318:38)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_block_ui_dom.js:227:4)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_real_dom_bypass_clicks (test_pult_d152_fix.TestBypassUiDom.test_real_dom_bypass_clicks)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_d152_fix.py", line 718, in test_real_dom_bypass_clicks
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        proc.returncode,
+        ^^^^^^^^^^^^^^^^
+        0,
+        ^^
+        (proc.stdout or "") + (proc.stderr or ""),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+AssertionError: 1 != 0 : C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInContext (node:vm:150:12)
+    at Object.runInContext (node:vm:302:6)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_bypass_ui_dom.js:285:4)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_real_app_keeps_widget_meters_on_live_nodes (test_pult_d164_meter_display.TestMeterDisplayDom.test_real_app_keeps_widget_meters_on_live_nodes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_d164_meter_display.py", line 86, in test_real_app_keeps_widget_meters_on_live_nodes
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        proc.returncode,
+        ^^^^^^^^^^^^^^^^
+        0,
+        ^^
+        (proc.stdout or "") + (proc.stderr or ""),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+AssertionError: 1 != 0 : C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInThisContext (node:vm:138:12)
+    at Object.runInThisContext (node:vm:318:38)
+    at bootApp (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:509:6)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:518:1)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_param_unchanged_clears_stale_confirmed_text (test_pult_hw_fix1.TestHwFix1Bridge.test_param_unchanged_clears_stale_confirmed_text)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_hw_fix1.py", line 221, in test_param_unchanged_clears_stale_confirmed_text
+    self._run_js("pult_hw_fix1_param_unchanged.js")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\work\SB16-journal\tests\test_pult_hw_fix1.py", line 218, in _run_js
+    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : FAIL languages is not defined
+
+
+======================================================================
+FAIL: test_d164_meters_still_pass (test_pult_hw_fix2_multiband_gr.TestHwFix2MultibandGrDom.test_d164_meters_still_pass)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_hw_fix2_multiband_gr.py", line 100, in test_d164_meters_still_pass
+    self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInThisContext (node:vm:138:12)
+    at Object.runInThisContext (node:vm:318:38)
+    at bootApp (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:509:6)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:518:1)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_fix2_dom_apply_state_path (test_pult_param_fix2.TestParamFix2Dom.test_fix2_dom_apply_state_path)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_param_fix2.py", line 108, in test_fix2_dom_apply_state_path
+    self.assertEqual(proc.returncode, 0, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInThisContext (node:vm:138:12)
+    at Object.runInThisContext (node:vm:318:38)
+    at bootApp (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:509:6)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_param_fix2_dom.js:6:1)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_legacy_param_dom_scripts (test_pult_param_fix2.TestParamFix2Dom.test_legacy_param_dom_scripts) (script='pult_param_pending_dom.js')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_param_fix2.py", line 118, in test_legacy_param_dom_scripts
+    _run_node(name)
+    ~~~~~~~~~^^^^^^
+  File "C:\work\SB16-journal\tests\test_pult_param_fix2.py", line 46, in _run_node
+    assert proc.returncode == 0, (proc.stdout or "") + (proc.stderr or "")
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInThisContext (node:vm:138:12)
+    at Object.runInThisContext (node:vm:318:38)
+    at bootApp (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:509:6)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_param_pending_dom.js:21:1)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_legacy_param_dom_scripts (test_pult_param_fix2.TestParamFix2Dom.test_legacy_param_dom_scripts) (script='pult_param_bool_dom.js')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_param_fix2.py", line 118, in test_legacy_param_dom_scripts
+    _run_node(name)
+    ~~~~~~~~~^^^^^^
+  File "C:\work\SB16-journal\tests\test_pult_param_fix2.py", line 46, in _run_node
+    assert proc.returncode == 0, (proc.stdout or "") + (proc.stderr or "")
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInThisContext (node:vm:138:12)
+    at Object.runInThisContext (node:vm:318:38)
+    at bootApp (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:509:6)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_param_bool_dom.js:17:1)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_legacy_param_dom_scripts (test_pult_param_fix2.TestParamFix2Dom.test_legacy_param_dom_scripts) (script='pult_param_scale_dom.js')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_param_fix2.py", line 118, in test_legacy_param_dom_scripts
+    _run_node(name)
+    ~~~~~~~~~^^^^^^
+  File "C:\work\SB16-journal\tests\test_pult_param_fix2.py", line 46, in _run_node
+    assert proc.returncode == 0, (proc.stdout or "") + (proc.stderr or "")
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInThisContext (node:vm:138:12)
+    at Object.runInThisContext (node:vm:318:38)
+    at bootApp (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:509:6)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_param_scale_dom.js:26:1)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_generation_red_on_b99a479_e2e (test_pult_param_fix3.TestFix3GenerationRed.test_generation_red_on_b99a479_e2e)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_param_fix3.py", line 40, in test_generation_red_on_b99a479_e2e
+    self.assertIn("OK fix3 generation red probe", proc.stdout)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'OK fix3 generation red probe' not found in ''
+
+======================================================================
+FAIL: test_fix2_dom_still_green (test_pult_param_fix3.TestFix3RegressionBundle.test_fix2_dom_still_green)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_param_fix3.py", line 111, in test_fix2_dom_still_green
+    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInThisContext (node:vm:138:12)
+    at Object.runInThisContext (node:vm:318:38)
+    at bootApp (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:509:6)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_param_fix2_dom.js:6:1)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_stale_live_green_on_head (test_pult_param_fix3.TestFix3StaleLiveDom.test_stale_live_green_on_head)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_pult_param_fix3.py", line 95, in test_stale_live_green_on_head
+    self.assertEqual(proc.returncode, 0, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : C:\work\SB16-journal\ui\app.js:5
+  const localText = languages.translate;
+                    ^
+
+ReferenceError: languages is not defined
+    at C:\work\SB16-journal\ui\app.js:5:21
+    at C:\work\SB16-journal\ui\app.js:5375:3
+    at Script.runInThisContext (node:vm:138:12)
+    at Object.runInThisContext (node:vm:318:38)
+    at bootApp (C:\work\SB16-journal\tests\pult_d164_meter_display_dom.js:509:6)
+    at Object.<anonymous> (C:\work\SB16-journal\tests\pult_param_fix3_dom.js:6:1)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+
+Node.js v26.13.1
+
+
+======================================================================
+FAIL: test_minimum_size_geometry_and_shot_agree (test_shot_consistency.TestMinimumSizeShotMatchesMeasurements.test_minimum_size_geometry_and_shot_agree)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\SB16-journal\tests\test_shot_consistency.py", line 227, in test_minimum_size_geometry_and_shot_agree
+    self.assertFalse(r["noteTextClipped"])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: True is not false
+
+----------------------------------------------------------------------
+Ran 912 tests in 855.278s
+
+FAILED (failures=13)
+
+[console] 400 lines in 0.009s (45453 lines/s)
+
+Golden vectors (DFE_proto v1.0.0-rc1, commit c1340cd)
+file                vectors         frames        checked         passed    not covered not applicable
+------------------------------------------------------------------------------------------------------
+blocks                   35             35             27             27              0              8
+control                  45             45             12             12             29              4
+extras                   29             29              0              0             29              0
+handshake                21             21             21             21              0              0
+live                     66             66             59             59              0              7
+params                   41             41             35             35              0              6
+presets                  41             30             34             34              0              7
+------------------------------------------------------------------------------------------------------
+TOTAL                   278            267            188            188             58             32
+
+Not covered yet (message: vectors):
+  AUTO: 5 (auto_count_0, auto_mask_long, auto_mask_short, auto_read, auto_write)
+  AUTO_STATE: 2 (auto_state, auto_state_short)
+  COORDINATOR: 4 (coord_on, coord_read, coord_revision, coord_value_2)
+  COORD_STATE: 2 (coord_state, coord_state_short)
+  DIAGNOSTICS: 3 (diagnostics, diagnostics_longer, diagnostics_short)
+  FORMAT: 3 (format, format_no_clocks, format_short)
+  GET_DIAGNOSTICS: 2 (get_diagnostics, get_diagnostics_with_payload)
+  GET_SCOPE: 7 (get_scope, get_scope_1025_points, get_scope_channel_3, get_scope_kind_0, get_scope_kind_3, get_scope_long, get_scope_zero_points)
+  JR_I2S_FORMAT: 3 (jr_i2s_format, jr_i2s_format_long, jr_i2s_format_short)
+  JR_LEVEL: 2 (jr_level, jr_level_short)
+  JR_SET_VOLUME: 4 (jr_set_volume, jr_set_volume_128, jr_set_volume_empty, jr_set_volume_long)
+  JR_VOLUME: 2 (jr_volume, jr_volume_128)
+  RESET: 6 (reset_factory, reset_mask_0, reset_params_revision, reset_short, reset_unknown_bit, reset_unknown_tag)
+  SCOPE: 6 (scope, scope_beyond_total, scope_data_cut, scope_data_len_wrong, scope_header_cut, scope_unknown_encoding)
+  STREAM: 7 (stream_expected_revision, stream_kind_0, stream_kind_4, stream_long_station, stream_start, stream_stop, stream_two_stations)
+
+Not applicable: module-side rejection rules of host messages:
+  BYPASS: 1 (bypass_unknown_tag)
+  GET_BLOCK_DESC: 2 (get_block_desc_long, get_block_desc_short)
+  GET_CAPS: 1 (get_caps_with_payload)
+  GET_EQ_CURVE: 1 (get_eq_curve_long)
+  GET_LOAD: 1 (get_load_with_payload)
+  PRESET_APPLY: 2 (preset_apply_short, preset_apply_unknown_tag)
+  PRESET_BEGIN: 1 (preset_begin_extra)
+  PRESET_CHUNK: 2 (preset_chunk_cut, preset_chunk_extra)
+  PRESET_COMMIT: 1 (preset_commit_short)
+  PRESET_DELETE: 1 (preset_delete_extra)
+  SESSION_CLOSE: 1 (session_close_with_payload)
+  SESSION_OPEN: 2 (session_open_extra, session_open_short)
+  SET_BLOCK: 5 (set_block_revision_size, set_block_revision_twice, set_block_short, set_block_stray_byte, set_block_unknown_tag)
+  SET_PARAM: 6 (set_param_id_cut, set_param_revision_twice, set_param_short, set_param_stray_byte, set_param_unknown_form, set_param_unknown_tag)
+  SUBSCRIBE: 2 (subscribe_mask_cut, subscribe_short)
+  VOLUME_CMD: 2 (volume_short, volume_stray_byte)
+  VOLUME_OWNER: 1 (owner_long)
+
+[demo burst] n=400 append=590493 lines/s fetch=2832861 lines/s

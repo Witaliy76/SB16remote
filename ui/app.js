@@ -1253,7 +1253,7 @@
   }
 
   function setLogPreviewFromEntry(entry) {
-    if (!isPreviewWorthy(entry)) return;
+    if (entry && !isPreviewWorthy(entry)) return;
     if (els.logPreview) els.logPreview.textContent = formatLogPreview(entry);
   }
 
@@ -1264,7 +1264,7 @@
     const mode = cons ? String(cons.mode || "off") : "off";
     const active = cons && mode !== "off" &&
       ["open", "connecting", "busy", "reconnect"].indexOf(String(cons.state || "")) >= 0;
-  if (!active) {
+    if (!active) {
       bar.classList.add("hidden");
       bar.textContent = "";
       return;
@@ -4907,6 +4907,7 @@
       logPausedOverflow = 0;
       logPausedArrived = 0;
       updatePausedCount();
+      updateConsoleHiddenLabel(0);
       setLogPreviewFromEntry(null);
       try {
         const res = await call("get_logs", 0);
