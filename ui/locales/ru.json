@@ -433,5 +433,10 @@
   "search": "Поиск",
   "console": "Консоль",
   "sideLow": "НЧ · Side",
-  "sideHigh": "ВЧ · Side"
+  "sideHigh": "ВЧ · Side",
+  "monoTitle": "Моно",
+  "monoPolarity": "Полярность",
+  "monoCorr": "Корреляция",
+  "monoLoss": "Потери в моно",
+  "monoFlip": "Инверсия R"
 }

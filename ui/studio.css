@@ -474,3 +474,10 @@
 @media(max-width:1450px){.topbar .brand-name{display:none}}
 
 html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::before{content:"No data"}
+
+/* Optional D-165 card keeps the standard enum controls. */
+#strips.studio [data-strip="mono"] .plist{flex:0 0 auto;min-height:0}
+#strips.studio [data-strip="mono"] .prow{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.mono-meters{display:grid;gap:5px;margin-top:4px}
+.mono-meters>div{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.mono-meters b{min-width:8ch;text-align:right;font-variant-numeric:tabular-nums;color:var(--cyan);background:#101717;padding:3px 7px;border-radius:4px}

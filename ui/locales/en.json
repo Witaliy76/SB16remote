@@ -433,5 +433,10 @@
   "search": "Search",
   "console": "Console",
   "sideLow": "Low · Side",
-  "sideHigh": "High · Side"
+  "sideHigh": "High · Side",
+  "monoTitle": "Mono",
+  "monoPolarity": "Polarity",
+  "monoCorr": "Correlation",
+  "monoLoss": "Mono loss",
+  "monoFlip": "R inverted"
 }

@@ -76,6 +76,8 @@ class TestLabelCoverage(unittest.TestCase):
 
     def test_no_label_points_at_a_parameter_that_does_not_exist(self):
         ids = {p.param_id for p in demo_chain.build_params()}
+        from demo_mono import MONO
+        ids.update(f"{MONO[0]}.{param[0]}" for param in MONO[2])
         extra = sorted(set(labels.PARAM_LABELS) - ids)
         self.assertEqual(extra, [], f"labels for absent ids: {extra}")
 

@@ -2131,6 +2131,8 @@ class PultBridge:
             block, int(meters.get("clips_total") or 0)
         )
         return {
+            **({"mono": {key: block.get(key) for key in meters_registry.MONO_IDS}}
+               if any(key in block for key in meters_registry.MONO_IDS) else {}),
             "agc2": {
                 "gain_low_db": agc.gain_low_db,
                 "gain_high_db": agc.gain_high_db,

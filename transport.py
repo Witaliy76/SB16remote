@@ -2584,7 +2584,8 @@ class PultTransport:
                 mask &= ~proto_v1.STREAM_BLOCK_METERS
             return proto_v1.encode_subscribe(mask, hz)
         selected = [rec.meter_id for _i, rec in book.items()
-                    if rec.meter_id in meters_registry.BY_ID]
+                    if rec.meter_id in meters_registry.BY_ID
+                    or rec.meter_id in meters_registry.MONO_IDS]
         return proto_v1.encode_subscribe(
             mask, hz, book.meters_fp, meters_registry.mask_for(selected, book)
         )

@@ -26,6 +26,8 @@ Entry = Tuple[str, str]
 
 #: Full id -> (label, unit). Grouped by slot, in chain order (D-106).
 PARAM_LABELS: Dict[str, Entry] = {
+    "mono.mode": ("Режим", ""),
+    "mono.polarity": ("Полярность", ""),
     # ---- tone (dfe.eq) ------------------------------------------------------
     "tone.hpf_on": ("ФВЧ", ""),
     "tone.hpf_freq": ("Частота ФВЧ", "Гц"),
@@ -173,6 +175,7 @@ PARAM_LABELS: Dict[str, Entry] = {
 
 #: Column titles in chain order (D-106). Keys are slot names from DSP_DESC.
 SLOT_TITLES: Dict[str, str] = {
+    "mono": "Моно",
     "tone": "Тон / EQ",
     "agc2": "AGC2",
     "multiband": "Мультибенд",
@@ -182,7 +185,7 @@ SLOT_TITLES: Dict[str, str] = {
 
 #: The chain the pult knows how to order (D-106). A slot outside this list is
 #: still shown, as a generic column after these, in the model's own order.
-CHAIN_ORDER: Tuple[str, ...] = ("tone", "agc2", "multiband", "limiter", "out")
+CHAIN_ORDER: Tuple[str, ...] = ("mono", "tone", "agc2", "multiband", "limiter", "out")
 
 
 def label_for(full_id: str) -> Optional[str]:

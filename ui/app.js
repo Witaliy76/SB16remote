@@ -790,7 +790,46 @@
   var EMPTY_LIM = { gr_db: null, clips_total: null };
   var EMPTY_LUFS = { m: null, s: null, station: null, station_valid: false };
 
+  function addMonoMeters(card) {
+    const box = document.createElement("div");
+    box.className = "mono-meters";
+    for (const [id, key, fallback] of [
+      ["mono.corr", "monoCorr", "Корреляция"],
+      ["mono.loss_db", "monoLoss", "Потери в моно"],
+      ["mono.flipped", "monoFlip", "Инверсия R"]
+    ]) {
+      const row = document.createElement("div");
+      const label = document.createElement("span");
+      languages.bind(label, key, fallback);
+      const value = document.createElement("b");
+      value.dataset.monoMeter = id;
+      value.textContent = "—";
+      row.append(label, value);
+      box.append(row);
+    }
+    card.append(box);
+  }
+
+  function applyMono(values) {
+    const card = els.strips?.querySelector('[data-strip="mono"]');
+    if (!card) return;
+    for (const el of card.querySelectorAll("[data-mono-meter]")) {
+      const id = el.dataset.monoMeter;
+      const v = values?.[id];
+      let text = "—";
+      if (Number.isFinite(v)) {
+        if (id === "mono.flipped") {
+          if (v === 0 || v === 1) text = localText(v ? "вкл" : "выкл");
+        } else {
+          text = (v > 0 ? "+" : "") + v.toFixed(2) + (id === "mono.loss_db" ? " dB" : "");
+        }
+      }
+      if (el.textContent !== text) el.textContent = text;
+    }
+  }
+
   function applyWidgetMeters(w) {
+    applyMono(w?.mono);
     paintBandLevels(w?.multiband);
     applyAgc(w && w.agc2 ? w.agc2 : EMPTY_AGC);
     if (w && w.multiband) applyMultiband(w.multiband);
@@ -2736,6 +2775,7 @@
     }
 
     section.appendChild(buildParamList(col));
+    if (col.slot_name === "mono") addMonoMeters(section);
     const adv = buildAdvancedToggle(col, section);
     if (adv) section.appendChild(adv);
     applyAdvancedVisibility(col.slot_name, section);

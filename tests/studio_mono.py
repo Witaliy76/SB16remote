@@ -1,0 +1,106 @@
+"""Chromium + real PultBridge + in-memory v1 transport. No hardware."""
+import sys
+import os
+import tempfile
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+from playwright.sync_api import sync_playwright
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import bridge
+import demo_mono
+import serial
+
+
+def run(page, directory, mono, baseline):
+    if mono:
+        demo_mono.enable()
+    b = bridge.PultBridge(demo=True, v1_handshake=True, volume_on_subscribe=True,
+                          settings_path=directory / "settings.json")
+    b.start()
+    try:
+        page.on("pageerror", lambda e: print("ERROR", e))
+        for name in ("get_state", "get_meters", "get_model", "get_device_presets",
+                     "get_logs", "get_ui_settings", "set_ui_settings", "get_ui_languages",
+                     "set_param", "demo_action"):
+            page.expose_function(name, getattr(b, name))
+        page.goto((ROOT/"ui/index.html").as_uri())
+        page.evaluate("window.pywebview={api:window};window.dispatchEvent(new Event('pywebviewready'));true")
+        page.wait_for_selector(".sg-open")
+        page.wait_for_timeout(800)
+        order = page.locator("#strips>section").evaluate_all("els=>els.map(e=>e.dataset.strip)")
+        print("order",order)
+        card = page.locator('[data-strip="mono"]')
+        if mono:
+            print("mono",card.inner_text(),card.locator("select").count(), "mask",b._demo_module._selected.hex())
+        def check(pid, val, ui=False):
+            mod = b._demo_module
+            def values():
+                return {p.param_id:mod._values[p.index] for p in mod._params}
+            before = values()
+            assert before[pid] != val, (pid,val)
+            if ui:
+                sel = card.locator(f'[data-id="{pid}"] select')
+                assert sel.is_visible() and sel.is_enabled()
+                sel.dispatch_event("pointerdown")
+                sel.select_option(str(val))
+            else:
+                assert b.set_param(pid,val)["ok"],pid
+            for _ in range(80):
+                page.wait_for_timeout(60)
+                live=b.get_state()["param_live"]["by_id"][pid]
+                if live["value"]==val and live["status"] in ("live","confirmed","unchanged"):
+                    break
+            else:
+                raise AssertionError((pid,live))
+            after=values()
+            assert {k for k in after if after[k]!=before[k]}=={pid} and after[pid]==val
+            print(pid,val,live["status"])
+        if mono:
+            if not baseline:
+                assert len(card.locator("select").all()) == 2
+                assert [sel.input_value() for sel in card.locator("select").all()] == ["0","1"]
+                assert card.locator("[data-mono-meter]").count() == 3
+                for code, labels in [("ru",["Моно","Режим","Полярность","Корреляция","Потери в моно","Инверсия R"]),
+                                     ("en",["Mono","Mode","Polarity","Correlation","Mono loss","R inverted"])]:
+                    page.locator("#language").select_option(code)
+                    page.wait_for_timeout(300)
+                    print(code,card.evaluate("e=>[e.clientWidth,e.scrollWidth,e.clientHeight,e.scrollHeight]"))
+                    assert all(label in card.inner_text() for label in labels),card.inner_text()
+                    if os.getenv("SHOTS"):
+                        page.screenshot(path=f"{os.environ['SHOTS']}/mono-{code}.png")
+                assert all(t != "—" for t in card.locator("[data-mono-meter]").all_inner_texts())
+            check("mono.mode",1,True)
+            check("mono.polarity",2,True)
+            if baseline:
+                return
+            check("mono.mode",2,True)
+            check("mono.mode",3,True)
+            check("mono.mode",0,True)
+            check("mono.polarity",0,True)
+            page.wait_for_timeout(400)
+            assert card.locator('[data-mono-meter="mono.flipped"]').inner_text()=="off"
+            check("mono.polarity",1,True)
+            b.demo_action("stop_meters", True)
+            page.wait_for_function("""[...document.querySelectorAll('[data-mono-meter]')].every(e=>e.textContent==='—')""",timeout=6000)
+            b.demo_action("stop_meters", False)
+            page.wait_for_function("""[...document.querySelectorAll('[data-mono-meter]')].every(e=>e.textContent!=='—')""",timeout=6000)
+        else:
+            assert not card.count()
+        assert order==(["mono"] if mono else [])+["tone","agc2","multiband","limiter","out"]
+        for key,val in [("tone.p1_gain",2),("agc2.mode",1),("multiband.quality",2),("limiter.ceiling_db",-3)]:
+            check(key,val)
+    finally:
+        b.close()
+
+
+if __name__=="__main__":
+    with patch.object(serial,"Serial",side_effect=AssertionError("COM forbidden")), tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        for mono in ([True] if "--baseline" in sys.argv else [False,True]):
+            page=browser.new_page(viewport={"width":1280,"height":800})
+            run(page,Path(d),mono,"--baseline" in sys.argv)
+            page.close()
+        browser.close()

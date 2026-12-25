@@ -119,6 +119,10 @@ BY_ID: Dict[str, PublishedMeter] = {m.meter_id: m for m in PUBLISHED_METERS}
 UNPINNED_PREFIXES: Tuple[str, ...] = ("out.norm_", "out.night_gain")
 
 
+# Optional D-165 readings. Never report these missing on pre-Mono devices.
+MONO_IDS = ("mono.corr", "mono.loss_db", "mono.flipped")
+
+
 def published(meter_id: str) -> Optional[PublishedMeter]:
     """The §19.1 row for ``meter_id``, or None when the id is not pinned."""
     return BY_ID.get(meter_id)
