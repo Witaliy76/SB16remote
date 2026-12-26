@@ -354,7 +354,9 @@ class FakeModule:
         with self._lock:
             if self._unplugged:
                 return
-            tlv = bytes([codec.TLV_TEXT, len(text.encode("utf-8"))]) + text.encode("utf-8")
+            # Same tag as the real module: 0x20 in v1.0, 0x31 in v0.
+            tag = proto_v1.TLV_TEXT if self.v1_handshake else codec.TLV_TEXT
+            tlv = bytes([tag, len(text.encode("utf-8"))]) + text.encode("utf-8")
             self._queue_frame(codec.MSG_LOG, bytes([level]) + tlv)
 
     # ---- serial-facing API ------------------------------------------------

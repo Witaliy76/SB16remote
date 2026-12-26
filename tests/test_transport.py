@@ -262,6 +262,28 @@ class TestTransport(unittest.TestCase):
         vol_later = len([f for f in decode_tx(ser.writes) if f.type == codec.MSG_DSP_SET_VOLUME])
         self.assertEqual(vol_after, vol_later)
 
+    def _push_log(self, tag: int, level: int, text: str) -> dict:
+        ser = self._start_auto()
+        raw = text.encode("utf-8")
+        ser.push(codec.encode_frame(
+            codec.MSG_LOG, bytes([level, tag, len(raw)]) + raw
+        ))
+        self.assertTrue(wait_until(lambda: len(self.cbs.logs) >= 1))
+        return self.cbs.logs[0]
+
+    def test_log_text_v1_tag_reaches_callback(self):
+        # The module sends DFE_TAG_LOG_TEXT = 0x20; reading 0x31 gave empty text.
+        self.assertEqual(
+            self._push_log(0x20, 1, "ошибка: DAC"),
+            {"level": "ERROR", "text": "ошибка: DAC"},
+        )
+
+    def test_log_text_v0_tag_still_read(self):
+        self.assertEqual(
+            self._push_log(0x31, 2, "old module"),
+            {"level": "WARN", "text": "old module"},
+        )
+
     def test_subscription_never_gives_up_with_backoff(self):
         ser = self._start_auto()
         self.assertTrue(wait_until(lambda: any(

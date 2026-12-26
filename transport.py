@@ -2951,7 +2951,7 @@ class PultTransport:
                 if ev.get("code") == codec.EVT_BOOTED:
                     self._on_booted()
         elif f.type == codec.MSG_LOG:
-            lg = codec.unpack_log(f.payload)
+            lg = self._unpack_log_dict(f.payload)
             if lg:
                 self._safe_cb("on_log", lg)
         elif f.type == proto_v1.MSG_EQ_CURVE:
@@ -2987,6 +2987,15 @@ class PultTransport:
             self._accept_param_readback(f.payload)
         elif f.type == proto_v1.MSG_PARAM:
             self._on_param_frame(f.payload)
+
+    @staticmethod
+    def _unpack_log_dict(payload: bytes) -> Optional[dict]:
+        """v1.0 carries the text in TLV 0x20; a v0 module used 0x31."""
+        try:
+            frame = proto_v1.decode_log(payload)
+        except proto_v1.ProtoDecodeError:
+            return codec.unpack_log(payload)
+        return {"level": frame.level_name, "text": frame.text}
 
     def _unpack_event_dict(self, payload: bytes) -> Optional[dict]:
         if self._link_ready:
