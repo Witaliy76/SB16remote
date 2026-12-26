@@ -584,3 +584,11 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
 }
 .mono-source{display:none}
 .sg-editor .mono-source{display:block;background:linear-gradient(#126630,#002b13);padding:4px 10px;font-weight:600;border-radius:4px;color:#edffed}
+.mono-route .phase{fill:#ffc458;font-size:15px}
+.mono-route[data-flip="1"] g:first-of-type path:nth-child(2){stroke:#ffc458}
+.mono-meters>div:first-child{grid-template-columns:1fr auto auto}
+.mono-meters>div:first-child>b{grid-column:3}
+.mono-meters canvas{grid-row:2}
+.mono-meters .show-scope canvas:first-of-type{visibility:hidden}
+.mono-view{color:#c6decf;background:#15261e;border:1px solid #477258;border-radius:4px;padding:2px 6px;font-size:12px}
+.mono-view[aria-pressed=true]{color:#a6ff75;border-color:#95dc67}

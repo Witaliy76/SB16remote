@@ -839,6 +839,7 @@
         <circle cx="48" cy="30" r="6"/><circle cx="48" cy="90" r="6"/>
         <g stroke="#55eded" marker-end="url(#mono-arrow)"><path/><path/></g>
         <g stroke="#94fa78" marker-end="url(#mono-out)"><path/><path/></g>
+        <text class="phase" x="125" y="115"></text>
         <circle class="sum" cx="320" cy="60" r="48"/>
         <text class="formula" x="320" y="66"></text>
         <g stroke="#94fa78"><circle cx="592" cy="30" r="6"/><circle cx="592" cy="90" r="6"/></g>
@@ -873,6 +874,18 @@
     const route = card.querySelector(".mono-route");
     if (!route || route.dataset.mode === String(mode)) return;
     route.dataset.mode = String(mode);
+    updateRoute(route);
+  }
+
+  function updateRoute(route) {
+    const card = route.closest("[data-strip]");
+    const mode = Number(route.dataset.mode);
+    const flipped = route.dataset.flip;
+    const key = mode+"/"+flipped;
+    if (route._drawn===key) return;
+    route._drawn = key;
+    const inv = flipped==="1", known = inv || flipped==="0";
+    route.querySelector(".phase").textContent = mode===2 ? "" : inv ? "× −1" : known ? "" : "?";
     // v1 mode values identify the confirmed route. Names come from the model.
     const left = "M54 30H191L220 46H268";
     const right = "M54 90H191L220 74H268";
@@ -880,9 +893,9 @@
     const outR = "M366 74H420L449 90H581";
     const [a,b,c,d,label] = ({
       0:["M54 30H320","M54 90H320","M320 30H581","M320 90H581",""],
-      1:[left,right,outL,outR,"(L+R)/2"],
+      1:[left,right,outL,outR,!known ? "—" : inv ? "(L−R)/2" : "(L+R)/2"],
       2:[left,"",outL,outR,"L"],
-      3:["",right,outL,outR,"R"]
+      3:["",right,outL,outR,!known ? "—" : inv ? "−R" : "R"]
     })[mode] || ["","","","","—"];
     route.querySelectorAll("path").forEach((path,i)=>path.setAttribute("d",[a,b,c,d][i]));
     route.querySelector(".sum").style.display = label ? "" : "none";
@@ -936,6 +949,121 @@
     ctx.stroke();
   }
 
+  // Demo-only sink. Do not infer pairs from correlation or enable on a real link.
+  function demoScopeAvailable() {
+    return lastState?.demo && !!(lastState.demo_scope_caps & (1 << 25));
+  }
+
+  function setupScope(row) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "mono-view";
+    button.hidden = true;
+    button.dataset.monoHint = "scopeHelp";
+    button.setAttribute("aria-pressed","false");
+    languages.bind(button,"scopeView","Гониометр");
+    row.insertBefore(button,row.querySelector("b"));
+    const canvas = document.createElement("canvas");
+    canvas.className = "mono-scope";
+    canvas.dataset.monoHint = "scopeHelp";
+    canvas.hidden = true;
+    row.append(canvas);
+    button.onclick = () => {
+      if (!demoScopeAvailable()) return;
+      canvas.hidden = !canvas.hidden;
+      button.setAttribute("aria-pressed",String(!canvas.hidden));
+      row.classList.toggle("show-scope",!canvas.hidden);
+      canvas._frames = [];
+    };
+  }
+
+  function scopeVisible(canvas) {
+    if (!demoScopeAvailable() || !lastState.port_open || lastState.link_status !== "online" ||
+        document.hidden || !canvas.isConnected || canvas.hidden || canvas.closest("[inert]")) return false;
+    const r = canvas.getBoundingClientRect(), grid = els.strips.getBoundingClientRect();
+    return r.width>0 && r.height>0 && r.bottom>grid.top && r.top<grid.bottom;
+  }
+
+  let scopeRequest = null;
+  let nextScope = 0;
+  function refreshScope(card, valid) {
+    const button = card.querySelector(".mono-view");
+    if (!button) return;
+    const canvas = card.querySelector(".mono-scope");
+    button.hidden = !demoScopeAvailable();
+    if (button.hidden) {
+      canvas.hidden = true;
+      button.setAttribute("aria-pressed","false");
+      button.parentElement.classList.remove("show-scope");
+    }
+    const now = performance.now();
+    if (!valid || !scopeVisible(canvas) || now-(canvas._stamp||0)>500) {
+      if (canvas._frames?.length) canvas.getContext("2d").clearRect(0,0,canvas.width,canvas.height);
+      canvas._frames = [];
+      canvas._stamp = 0;
+      if (!valid || !scopeVisible(canvas)) return;
+    }
+    if (scopeRequest || now<nextScope || Object.values(lastState.param_live?.by_id || {}).some(item=>item?.pending != null)) return;
+    nextScope = now+1000/15;
+    const ticket = {};
+    scopeRequest = ticket;
+    const timeout = setTimeout(()=>{if(scopeRequest===ticket) scopeRequest=null;},500);
+    call("demo_scope_pair").then(data=>{
+      if (scopeRequest!==ticket || !scopeVisible(canvas) || performance.now()-now>=500) return;
+      if (!Array.isArray(data) || data.length!==128 ||
+          !data.every(v=>Number.isInteger(v) && v>=-32768 && v<=32767)) return;
+      paintScope(canvas,data);
+    }).catch(()=>{}).finally(()=>{
+      clearTimeout(timeout);
+      if (scopeRequest===ticket) scopeRequest=null;
+    });
+  }
+
+  function paintScope(canvas, data) {
+    const w=canvas.clientWidth, h=canvas.clientHeight, dpi=window.devicePixelRatio || 1;
+    const now=performance.now();
+    canvas._stamp=now;
+    const frames=(canvas._frames||[]).filter(f=>now-f.time<260);
+    frames.push({time:now,data});
+    canvas._frames=frames;
+    canvas.width=Math.round(w*dpi);
+    canvas.height=Math.round(h*dpi);
+    const ctx=canvas.getContext("2d");
+    ctx.setTransform(dpi,0,0,dpi,w*dpi/2,h*dpi/2);
+    const r=Math.min(w,h)*.46;
+    ctx.strokeStyle="#26564c";
+    ctx.beginPath();
+    ctx.arc(0,0,r,0,2*Math.PI);
+    for (let i=0;i<4;i++) {
+      const x=r*Math.cos(i*Math.PI/4), y=r*Math.sin(i*Math.PI/4);
+      ctx.moveTo(-x,-y);
+      ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+    ctx.fillStyle="#b1cdc4";
+    ctx.font="11px sans-serif";
+    ctx.fillText("L",-r-10,-r*.6);
+    ctx.fillText("R",r+4,-r*.6);
+    ctx.fillText("M",5,12-r);
+    ctx.fillText("S",r+4,4);
+    ctx.strokeStyle="#87ff66";
+    ctx.fillStyle="#87ff66";
+    ctx.shadowColor="#5aff66";
+    ctx.shadowBlur=3;
+    for (const f of frames) {
+      ctx.globalAlpha=Math.exp((f.time-now)/105);
+      ctx.beginPath();
+      for (let i=0;i<128;i+=2) {
+        const l=f.data[i]/32768, right=f.data[i+1]/32768;
+        const x=(right-l)*r/2, y=-(right+l)*r/2;
+        if (i===0) ctx.moveTo(x,y);
+        else ctx.lineTo(x,y);
+      }
+      ctx.stroke();
+      if (f.data.every(v=>v===0)) ctx.fillRect(-1,-1,2,2);
+    }
+  }
+
   function addMonoMeters(card) {
     const box = document.createElement("div");
     box.className = "mono-meters";
@@ -955,6 +1083,7 @@
       if (id === "mono.corr") {
         const canvas = document.createElement("canvas");
         row.append(canvas);
+        setupScope(row);
       } else row.insertBefore(document.createElement("i"), value);
       box.append(row);
     }
@@ -966,6 +1095,18 @@
     if (!card) return;
     const canvas = card.querySelector(".mono-meters canvas");
     if (canvas) drawCorrelation(canvas,values?.["mono.corr"]);
+    const route = card.querySelector(".mono-route");
+    const flag = values?.["mono.flipped"];
+    const source = card.querySelector(".mono-source");
+    if (source) {
+      const key = card.querySelector(".mono-scope")?.hidden === false ? "scopeSource" : "monoSource";
+      languages.bind(source,key);
+    }
+    if (route) {
+      route.dataset.flip = flag===1 ? "1" : flag===0 ? "0" : "?";
+      updateRoute(route);
+    }
+    refreshScope(card,Number.isFinite(values?.["mono.corr"]));
     for (const el of card.querySelectorAll("[data-mono-meter]")) {
       const id = el.dataset.monoMeter;
       const v = values?.[id];

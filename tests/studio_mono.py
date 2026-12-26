@@ -51,15 +51,21 @@ def layouts(page, mono):
 def run(page, directory, mono, baseline):
     if mono:
         demo_mono.enable()
-    b = bridge.PultBridge(demo=True, v1_handshake=True, volume_on_subscribe=True,
+    b = demo_mono.DemoBridge(demo=True, v1_handshake=True, volume_on_subscribe=True,
                           settings_path=directory / "settings.json")
     b.start()
     try:
-        page.on("pageerror", lambda e: print("ERROR", e))
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        calls = []
+        def read_scope():
+            calls.append(time.monotonic())
+            return b.demo_scope_pair()
+
         for name in ("get_state", "get_meters", "get_model", "get_device_presets",
                      "get_logs", "get_ui_settings", "set_ui_settings", "get_ui_languages",
-                     "set_param", "demo_action"):
-            page.expose_function(name, getattr(b, name))
+                     "set_param", "demo_action", "demo_scope_pair"):
+            page.expose_function(name, read_scope if name=="demo_scope_pair" else getattr(b, name))
         page.goto((ROOT/"ui/index.html").as_uri())
         page.evaluate("window.pywebview={api:window};window.dispatchEvent(new Event('pywebviewready'));true")
         page.wait_for_selector(".sg-open")
@@ -100,7 +106,8 @@ def run(page, directory, mono, baseline):
                 page.wait_for_function("(x)=>document.querySelector(x)?.getAttribute('aria-pressed')==='true'",
                     arg=f'[data-id="{pid}"] button[value="{val}"]')
                 if pid == "mono.mode":
-                    assert card.locator(".formula").text_content() == ["","(L+R)/2","L","R"][val]
+                    inv = card.locator(".mono-route").get_attribute("data-flip") == "1"
+                    assert card.locator(".formula").text_content() == ["","(L−R)/2" if inv else "(L+R)/2","L","−R" if inv else "R"][val]
                     assert card.locator(".mono-route path").evaluate_all(
                         "ps=>ps.map(p=>!!p.getAttribute('d'))") == [val!=3,val!=2,True,True]
             after=values()
@@ -129,9 +136,33 @@ def run(page, directory, mono, baseline):
                     page.locator("#language").select_option(code)
                     page.wait_for_timeout(350)
                     page.screenshot(path=str(Path(os.environ["LAYOUTS"])/f"sum-{code}.png"))
+            if not baseline:
+                assert not calls
+                card.locator(".mono-view").click()
+                page.wait_for_function("document.querySelector('.mono-scope')._frames?.length>1",timeout=3000)
+                page.wait_for_function("document.querySelector('.formula').textContent==='(L−R)/2'",timeout=35000)
+                assert card.locator('[data-mono-meter="mono.corr"]').inner_text().startswith("-")
+                if os.getenv("LAYOUTS"):
+                    page.screenshot(path=str(Path(os.environ["LAYOUTS"])/"scope-auto.png"))
+                page.wait_for_function("document.querySelector('.formula').textContent==='(L+R)/2'",timeout=16000)
+                b._scope_caps = 1 << 17
+                card.locator(".mono-view").wait_for(state="hidden",timeout=3000)
+                count = len(calls)
+                page.wait_for_timeout(350)
+                assert count == len(calls)
+                b._scope_caps = 1 << 25
+                card.locator(".mono-view").wait_for(state="visible",timeout=3000)
             check("mono.polarity",2,True)
             if baseline:
                 return
+            page.wait_for_function("document.querySelector('.formula').textContent==='(L−R)/2'")
+            card.locator(".mono-view").click()
+            page.wait_for_function("document.querySelector('.mono-scope')._frames?.length>1",timeout=3000)
+            if os.getenv("LAYOUTS"):
+                for code in ("ru","en"):
+                    page.locator("#language").select_option(code)
+                    page.wait_for_timeout(350)
+                    page.screenshot(path=str(Path(os.environ["LAYOUTS"])/f"scope-{code}.png"))
             check("mono.mode",2,True)
             check("mono.mode",3,True)
             page.keyboard.press("Escape")
@@ -144,6 +175,7 @@ def run(page, directory, mono, baseline):
             page.wait_for_function("""[...document.querySelectorAll('[data-mono-meter]')].every(e=>e.textContent==='—')""",timeout=6000)
             b.demo_action("stop_meters", False)
             page.wait_for_function("""[...document.querySelectorAll('[data-mono-meter]')].every(e=>e.textContent!=='—')""",timeout=6000)
+            assert not errors,errors
         else:
             assert not card.count()
         assert order==(["mono"] if mono else [])+["tone","agc2","multiband","limiter","out"]
