@@ -12,7 +12,6 @@ import zlib
 
 import journal_shots as js_shots
 
-import demo_mono
 import webview
 
 LAYOUT = """JSON.stringify([...document.querySelectorAll('#strips>section')].map(e=>{
@@ -88,11 +87,12 @@ def check():
 
 
 if __name__ == "__main__":
-    if "--no-mono" not in sys.argv:
-        demo_mono.enable()
     js_shots.check = check
     js_shots.app.PultBridge = js_shots.demo
     webview.start = js_shots.run
-    js_shots.app.main(["--demo", "--v1", "--volume-on-subscribe"])
+    argv = ["--demo", "--v1", "--volume-on-subscribe"]
+    if "--no-mono" in sys.argv:
+        argv.append("--demo-no-mono")
+    js_shots.app.main(argv)
     if js_shots.errors:
         raise AssertionError(js_shots.errors)

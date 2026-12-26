@@ -22,6 +22,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import demo_module  # noqa: E402
 import meters  # noqa: E402
 import proto_v1  # noqa: E402
 
@@ -551,7 +552,9 @@ class TestTransportMeterPath(unittest.TestCase):
     def test_v1_module_declares_the_list_and_names_the_readings(self):
         seen, wanted, phase = self._run(model_version=1, v1=True)
         self.assertTrue(seen["list"], "the meter list must be read")
-        self.assertEqual(seen["list"][0]["count"], len(meters.PUBLISHED_METERS))
+        # The pult's own list plus the three Mono readings the module declares.
+        self.assertEqual(seen["list"][0]["count"],
+                         len(meters.PUBLISHED_METERS) + len(demo_module.MONO_METERS))
         self.assertEqual(seen["list"][0]["missing"], [])
         self.assertEqual(phase, meters.MeterListReader.DONE)
         self.assertFalse(wanted)

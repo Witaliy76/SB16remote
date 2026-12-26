@@ -130,10 +130,10 @@ class TestBlockTransmissionAdmission(unittest.TestCase):
 
     def test_admit_accepts_legal_slot_zero(self) -> None:
         _ready_blocks(self.b)
-        tone = _slot_by_name(self.b.module, "tone")
-        self.assertEqual(tone, 0)
+        first = _slot_by_name(self.b.module, "mono")
+        self.assertEqual(first, 0)
         before = len(self.b.frames())
-        self.b.t.queue_set_block(self._intent(slot=tone, slot_name="tone", enabled=0))
+        self.b.t.queue_set_block(self._intent(slot=first, slot_name="mono", enabled=0))
         self.b.wait(lambda: _sets_block(self.b, before), "SET_BLOCK slot 0")
         slot_wire = struct.unpack_from("<H", _sets_block(self.b, before)[0].payload, 0)[0]
         self.assertEqual(slot_wire, 0)

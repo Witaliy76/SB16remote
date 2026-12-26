@@ -93,7 +93,11 @@ def check():
             return b.get_state()['param_live']['by_id'][threshold(i)]['value']
         assert b.set_param(threshold(2),2)['ok']
         assert wait_param_live(b,threshold(2),2,tol=.01)
-        time.sleep(.5)
+        # The page polls the bridge: wait until it shows the new mean, -(0+2+0+0)/4.
+        for _ in range(100):
+            if js("!document.querySelector('#sgComp').disabled && document.querySelector('.sg-compression output').textContent==='-0.5 dB'"): break
+            time.sleep(.05)
+        else: raise AssertionError('page did not show the new threshold')
         before=[value(i) for i in range(1,7)]
         js("""(()=>{
             const c=document.querySelector('#sgComp');

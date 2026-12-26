@@ -163,7 +163,7 @@ class TestModelColumnsUi(unittest.TestCase):
             results["dom"] = dom
             self.assertEqual(
                 [c["strip"] for c in dom["columns"]],
-                ["tone", "agc2", "multiband", "limiter", "out"],
+                ["mono", "tone", "agc2", "multiband", "limiter", "out"],
                 "chain order D-106",
             )
             self._assert_model_coverage(js, dom)
@@ -277,7 +277,7 @@ class TestModelColumnsUi(unittest.TestCase):
             after = js(DOM_PROBE)
             self.assertEqual(
                 [c["strip"] for c in after["columns"]],
-                ["tone", "agc2", "multiband", "limiter", "out"],
+                ["mono", "tone", "agc2", "multiband", "limiter", "out"],
             )
             self._assert_model_coverage(js, after)
 

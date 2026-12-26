@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import codec  # noqa: E402
 import transport as tr  # noqa: E402
-from demo_module import DEMO_FW_MAJOR, DEMO_FW_MINOR, DEMO_FW_BUILD, FakeModule, make_demo_transport_hooks  # noqa: E402
+from demo_module import FakeModule, make_demo_transport_hooks  # noqa: E402
 
 
 def decode_all(buf: bytes):
@@ -36,7 +36,7 @@ class TestFakeModule(unittest.TestCase):
         pong = next(f for f in frames if f.type == codec.MSG_PONG)
         proto, maj, minor, build = struct.unpack_from("<BBBH", pong.payload, 0)
         # The demo emulates v0.1 by default, so PONG reports protocol 1 (§3.2).
-        self.assertEqual((proto, maj, minor, build), (1, DEMO_FW_MAJOR, DEMO_FW_MINOR, DEMO_FW_BUILD))
+        self.assertEqual((proto, maj, minor, build), (1, 0, 2, 0))
         booted = next(f for f in frames if f.type == codec.MSG_EVENT)
         self.assertEqual(booted.payload[0], codec.EVT_BOOTED)
 

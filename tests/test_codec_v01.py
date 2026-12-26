@@ -566,13 +566,23 @@ class TestLayoutFingerprint(unittest.TestCase):
         # Cross-checked against the real engine + proto/dfe_proto_fp.c built
         # outside the tree: 135 engine parameters, 134 in the protocol, and this
         # exact fingerprint for the D-106 chain tone/agc2/multiband/limiter/out.
-        params = demo_chain.build_params()
+        chain = demo_chain.CHAIN_NO_MONO
+        params = demo_chain.build_params(chain)
         self.assertEqual(len(params), 134)
-        self.assertEqual(demo_chain.layout_fingerprint(params), 0xC3256D13)
+        self.assertEqual(demo_chain.layout_fingerprint(params, chain), 0xC3256D13)
+
+    def test_mono_chain_fingerprint_matches_the_board(self):
+        # Read from the real module running the Mono firmware, 2026-12-26:
+        # "protocol v3 model: 136 parameters, layout_fp 0x4AA5483D" (DSP_for_ESP,
+        # test_logs/s4_monolog_hw_2026-12-26/02_log_journal.jsonl).
+        params = demo_chain.build_params()
+        self.assertEqual(len(params), 136)
+        self.assertEqual(demo_chain.layout_fingerprint(params), 0x4AA5483D)
 
     def test_service_parameters_are_excluded(self):
         params = demo_chain.build_params()
         self.assertNotIn("agc2._station", [p.param_id for p in params])
+        self.assertNotIn("mono._station", [p.param_id for p in params])
         self.assertEqual([p.index for p in params], list(range(len(params))))
 
     def test_fingerprint_ignores_descriptions(self):
