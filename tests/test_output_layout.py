@@ -165,6 +165,10 @@ class TestOutputColumnRegressions(unittest.TestCase):
             try:
                 time.sleep(1.4)
                 w = webview.windows[0]
+                for _ in range(50):  # a slow start answers None until the page exists
+                    if w.evaluate_js("window.innerWidth"):
+                        break
+                    time.sleep(0.1)
                 if size is not None:
                     w_css, h_css = size
                     for _ in range(10):
@@ -278,9 +282,9 @@ class TestOutputColumnRegressions(unittest.TestCase):
                 f"note overflows: right={note['right']} > client={note['clientW']}",
             )
             # Short text, full details in the tooltip.
-            self.assertIn("134", note["text"])
+            self.assertIn("136", note["text"])
             self.assertIn("layout_fp", note["title"])
-            self.assertIn("0xC3256D13", note["title"])
+            self.assertIn("0x4AA5483D", note["title"])
 
         results = self._with_page(1, body, size=(806, 493))
         self.assertIsNone(results.get("error"), results)

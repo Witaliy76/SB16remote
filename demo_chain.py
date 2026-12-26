@@ -1,4 +1,4 @@
-"""Demo chain for the SB16 Pult fake module: D-106 SB16 chain.
+"""Demo chain for the SB16 Pult fake module: the chain of firmware 0.2.0.
 
 Generated ONCE from the block descriptor tables in this repository and
 committed as data — the pult never reads the C sources at run time. Values
@@ -6,11 +6,13 @@ are copied, not invented; see SOURCES for the exact files and symbols.
 
 What is here and why:
 
-* the five slots of the D-106 chain, in chain order, with the pseudo-slot
+* `CHAIN`: `mono` (D-165/D-166) and then the five slots of the D-106 chain, in
+  chain order; `CHAIN_NO_MONO`: the same without `mono`, i.e. firmware 0.1.1.
+  Both end with the pseudo-slot
   `out` last (PROTOCOL.md §3.2: `slot` is the chain position, `out` counts);
 * every parameter of every block, in the tables' own order, so the protocol
   index order is the block order;
-* `agc2._station` is dropped: it is a service parameter (§3.2.8) and must not
+* `mono._station` and `agc2._station` are service parameters (§3.2.8): they must not
   reach DSP_DESC, DSP_STATE, param_count or layout_fp.
 
 `layout_fp` is NOT stored here: it is computed from the table by
@@ -25,6 +27,7 @@ from typing import List, Tuple
 import codec
 
 SOURCES: Tuple[str, ...] = (
+    "blocks/mono/mono.cpp: kParams (type_id dfe.mono)",
     "blocks/eq/eq.cpp: kParams (type_id dfe.eq)",
     "blocks/agc2/agc2.cpp: kParams (type_id dfe.agc2)",
     "blocks/multiband/multiband.cpp: kParams (type_id dfe.multiband)",
@@ -35,7 +38,8 @@ SOURCES: Tuple[str, ...] = (
 # Device identity the fake module reports (demo values, not firmware).
 DEVICE_NAME = "SB16 (demo)"
 CORE_VERSION = "0.0.0"
-FW_VERSION = "0.1.1"
+FW_VERSION = "0.2.0"
+FW_VERSION_NO_MONO = "0.1.1"
 
 MAX_RATE_HZ = 48000
 SLOT_BITS_MASK = 0x03  # bit 0 = 16 bit, bit 1 = 32 bit (§3.2.2)
@@ -51,7 +55,16 @@ def D(pid, ptype, scale, pmin, pmax, pdef, step, unit, group, advanced,
 # (slot name, block type_id, parameters) in chain order.
 # Parameter tuple layout: (id, type, scale, min, max, def, step, unit, group,
 #                        advanced, smooth_ms, enum_items)
-CHAIN: Tuple[Tuple[str, str, Tuple[tuple, ...]], ...] = (
+Chain = Tuple[Tuple[str, str, Tuple[tuple, ...]], ...]
+
+MONO: Tuple[str, str, Tuple[tuple, ...]] = ("mono", "dfe.mono", (
+    D("mode", 3, 0, 0.0, 3.0, 0.0, 1.0, "", "Моно", False, 20.0, ('Stereo', 'Mono', 'Mono L', 'Mono R')),
+    D("polarity", 3, 0, 0.0, 2.0, 1.0, 1.0, "", "Моно", True, 20.0, ('Normal', 'Auto', 'Invert R')),
+    D("_station", 1, 0, 0.0, 16777215.0, 0.0, 1.0, "", "", True, 0.0, ()),
+))
+
+# Firmware 0.1.1 and older: no Mono block. Kept for compatibility tests.
+CHAIN_NO_MONO: Chain = (
     ("tone", "dfe.eq", (
     D("hpf_on", 2, 0, 0.0, 1.0, 0.0, 1.0, "", "Фильтры", False, 20.0, ()),
     D("hpf_freq", 0, 1, 10.0, 500.0, 32.0, 0.0, "Hz", "Фильтры", False, 50.0, ()),
@@ -199,6 +212,9 @@ CHAIN: Tuple[Tuple[str, str, Tuple[tuple, ...]], ...] = (
     )),
 )
 
+# Firmware 0.2.0: what the demo module is by default.
+CHAIN: Chain = (MONO,) + CHAIN_NO_MONO
+
 
 def _is_service(full_id: str) -> bool:
     """§3.2.8: the LOCAL part of "<slot>.<id>" starting with "_" is service."""
@@ -206,15 +222,15 @@ def _is_service(full_id: str) -> bool:
     return local.startswith("_")
 
 
-def build_params() -> Tuple[codec.ParamDesc, ...]:
-    """Expand CHAIN into protocol records with gapless protocol indices.
+def build_params(chain: Chain = CHAIN) -> Tuple[codec.ParamDesc, ...]:
+    """Expand ``chain`` into protocol records with gapless protocol indices.
 
     Service parameters are skipped before numbering, so `index` runs 0..N-1
     with no holes (§3.2.8). `slot` is the chain position, `out` last.
     """
     records: List[codec.ParamDesc] = []
     index = 0
-    for slot_index, (slot, _type_id, params) in enumerate(CHAIN):
+    for slot_index, (slot, _type_id, params) in enumerate(chain):
         for (pid, ptype, scale, pmin, pmax, pdef, step, unit, group,
              advanced, smooth_ms, enum) in params:
             full_id = f"{slot}.{pid}"
@@ -240,9 +256,9 @@ def build_params() -> Tuple[codec.ParamDesc, ...]:
     return tuple(records)
 
 
-def slot_names() -> Tuple[str, ...]:
+def slot_names(chain: Chain = CHAIN) -> Tuple[str, ...]:
     """Chain slot names, pseudo-slot `out` last (§3.2.6 order)."""
-    return tuple(slot for slot, _type_id, _params in CHAIN)
+    return tuple(slot for slot, _type_id, _params in chain)
 
 
 def fnv1a32(data: bytes) -> int:
@@ -253,15 +269,15 @@ def fnv1a32(data: bytes) -> int:
     return h
 
 
-def layout_fingerprint(records=None) -> int:
+def layout_fingerprint(records=None, chain: Chain = CHAIN) -> int:
     """§3.2.6: slot name + 0x00, then each full id + 0x00, nothing else."""
     if records is None:
-        records = build_params()
+        records = build_params(chain)
     by_slot: dict = {}
     for rec in records:
         by_slot.setdefault(rec.slot, []).append(rec.param_id)
     stream = bytearray()
-    for slot_index, slot in enumerate(slot_names()):
+    for slot_index, slot in enumerate(slot_names(chain)):
         stream += slot.encode("utf-8") + b"\x00"
         for param_id in by_slot.get(slot_index, ()):
             stream += param_id.encode("utf-8") + b"\x00"

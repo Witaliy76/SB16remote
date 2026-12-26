@@ -95,6 +95,7 @@ class PultBridge:
         demo_model_version: int = 1,
         v1_handshake: bool = False,
         demo_admin: bool = False,
+        demo_mono: bool = True,
         clock: Optional[Callable[[], float]] = None,
         transport_factory: Optional[Callable[..., tr.PultTransport]] = None,
         settings_path: Optional[Union[str, Path]] = None,
@@ -111,6 +112,8 @@ class PultBridge:
         # module without PROTOCOL_INFO would only answer UNSUPPORTED.
         self.v1_handshake = bool(v1_handshake)
         self.demo_admin = bool(demo_admin) and self.demo and self.v1_handshake
+        # Demo only: False emulates firmware 0.1.1, which has no Mono block.
+        self.demo_mono = bool(demo_mono)
         self._lock = threading.Lock()
         self._transport: Optional[tr.PultTransport] = None
         self._demo_module: Optional[FakeModule] = None
@@ -506,6 +509,7 @@ class PultBridge:
                     model_version=self.demo_model_version,
                     v1_handshake=self.v1_handshake,
                     demo_admin=self.demo_admin,
+                    mono=self.demo_mono,
                 )
             )
             self._demo_module = mod

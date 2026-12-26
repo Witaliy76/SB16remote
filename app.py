@@ -64,6 +64,11 @@ def parse_args(argv=None):
         action="store_true",
         help="Demo only: request Admin at SESSION_OPEN (requires --demo and --v1)",
     )
+    p.add_argument(
+        "--demo-no-mono",
+        action="store_true",
+        help="Demo only: emulate firmware 0.1.1, which has no Mono block",
+    )
     args = p.parse_args(argv)
     if args.demo_admin and (not args.demo or not args.v1):
         p.error("--demo-admin requires both --demo and --v1")
@@ -112,6 +117,7 @@ def main(argv=None) -> int:
         demo_model_version=0 if args.demo_v0 else 1,
         v1_handshake=args.v1,
         demo_admin=args.demo_admin,
+        demo_mono=not args.demo_no_mono,
     )
     geom = _window_geometry()
 
