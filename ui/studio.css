@@ -592,3 +592,17 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
 .mono-meters .show-scope canvas:first-of-type{visibility:hidden}
 .mono-view{color:#c6decf;background:#15261e;border:1px solid #477258;border-radius:4px;padding:2px 6px;font-size:12px}
 .mono-view[aria-pressed=true]{color:#a6ff75;border-color:#95dc67}
+/* Compact Output when the open journal reduces the editor's viewport. */
+@media(max-height:700px){
+  #app:has(.sg-editor.strip-out):has(#logDrawer:not(.collapsed)) :is(#demoPanel,#devicePresetsPanel){display:none}
+  #app:has(.sg-editor.strip-out) #logDrawer:not(.collapsed){
+    min-height:136px;max-height:min(40vh,max(136px,100vh - 355px))
+  }
+  #strips.studio .sg-editor.strip-out{
+    grid-template-rows:auto minmax(0,1fr);gap:4px 10px;padding-bottom:4px
+  }
+  #strips.studio .sg-editor.strip-out .out-main{min-height:110px}
+  #strips.studio .sg-editor.strip-out .out-fixed{gap:2px;padding:3px}
+  #strips.studio .sg-editor.strip-out .vol-btns button{font-size:12px;padding:2px 6px}
+  #strips.studio .sg-editor.strip-out .lufs-box{gap:1px;padding:2px}
+}

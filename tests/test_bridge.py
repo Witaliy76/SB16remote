@@ -57,9 +57,9 @@ class TestV01ModelOnTheBridge(unittest.TestCase):
             # The whole state must survive json.dumps: js_api serializes it.
             json.dumps(st)
             self.assertEqual(summary["proto"], 1)
-            self.assertEqual(summary["param_count"], 134)
-            self.assertEqual(summary["layout_fp"], 0xC3256D13)
-            self.assertEqual(summary["fw_version"], "0.1.1")
+            self.assertEqual(summary["param_count"], 136)
+            self.assertEqual(summary["layout_fp"], 0x4AA5483D)
+            self.assertEqual(summary["fw_version"], "0.2.0")
             # No SET_PARAM went out: nothing in this step writes.
             self.assertIsNotNone(b._model)
         finally:

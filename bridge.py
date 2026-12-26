@@ -95,6 +95,7 @@ class PultBridge:
         demo_model_version: int = 1,
         v1_handshake: bool = False,
         demo_admin: bool = False,
+        demo_mono: bool = True,
         clock: Optional[Callable[[], float]] = None,
         transport_factory: Optional[Callable[..., tr.PultTransport]] = None,
         settings_path: Optional[Union[str, Path]] = None,
@@ -111,6 +112,9 @@ class PultBridge:
         # module without PROTOCOL_INFO would only answer UNSUPPORTED.
         self.v1_handshake = bool(v1_handshake)
         self.demo_admin = bool(demo_admin) and self.demo and self.v1_handshake
+        # Demo only: False emulates firmware 0.1.1, which has no Mono block.
+        self.demo_mono = bool(demo_mono)
+        self._scope_caps = (1 << 25) if demo and demo_mono else 0
         self._lock = threading.Lock()
         self._transport: Optional[tr.PultTransport] = None
         self._demo_module: Optional[FakeModule] = None
@@ -506,6 +510,7 @@ class PultBridge:
                     model_version=self.demo_model_version,
                     v1_handshake=self.v1_handshake,
                     demo_admin=self.demo_admin,
+                    mono=self.demo_mono,
                 )
             )
             self._demo_module = mod
@@ -683,6 +688,15 @@ class PultBridge:
 
     # ---- JS API -----------------------------------------------------------
 
+    def demo_scope_pair(self):
+        """Read the demo input snapshot only. No transport requests."""
+        with self._lock:
+            mod = self._demo_module
+            if not (self.demo and self._scope_caps & (1 << 25) and mod is not None):
+                return None
+            frame = mod.signal.frame
+            return frame[1] if frame and time.monotonic() - frame[0] < .5 else None
+
     def get_state(self) -> dict:
         with self._lock:
             now = self._clock()
@@ -690,6 +704,8 @@ class PultBridge:
             self._flush_module_external_batch_unlocked(now)
             self._note_sound_counters_unlocked(now)
             st = dict(self._state)
+            if self.demo and self.demo_mono and self._demo_module is not None:
+                st["demo_scope_caps"] = self._scope_caps
             meters = st.get("meters")
             meters_at = float(st.get("meters_at") or 0.0)
             logs = st.get("logs") or []

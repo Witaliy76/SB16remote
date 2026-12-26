@@ -20,15 +20,13 @@ from typing import Callable, List, Optional
 
 import codec
 import demo_chain
+import demo_signal
 import meters as meters_registry
 import proto_v1
 from volume_ui import clamp_balance_core, clamp_volume_cdb_core
 
 # Match pult.c PULT_PROTO_VERSION / PULT_FW_*
 DEMO_PROTO = 0
-DEMO_FW_MAJOR = 0
-DEMO_FW_MINOR = 1
-DEMO_FW_BUILD = 1
 
 # Protocol version the demo reports when it emulates v0.1 (§3.2).
 DEMO_PROTO_V01 = 1
@@ -39,10 +37,17 @@ DEMO_FEATURES_V01 = codec.FEAT_STATE | codec.FEAT_ENUM_ITEMS | codec.FEAT_METERS
 
 SILENCE_CDB = codec.SILENCE_CDB
 
-#: §19.1: the slot a published meter belongs to, by the id's own prefix. The demo
-#: declares meters in this order, which is what a real module's numbering looks
-#: like: numbers are per-session, so the order itself carries no meaning.
-_METER_SLOTS = {"tone": 0, "agc2": 1, "multiband": 2, "limiter": 3, "out": 4}
+#: Meters of the Mono block, as firmware 0.2.0 declares them: ranges from
+#: blocks/mono/mono.cpp (kMeters), kinds from mr_kind_for_id(), which knows no
+#: ``mono.*`` id and answers "general" even for the flag.
+MONO_METERS = (
+    meters_registry.PublishedMeter(
+        "mono.corr", proto_v1.METER_KIND_COMMON, "", -1.0, 1.0, "корреляция L/R"),
+    meters_registry.PublishedMeter(
+        "mono.loss_db", proto_v1.METER_KIND_COMMON, "dB", -60.0, 0.0, "потери в моно"),
+    meters_registry.PublishedMeter(
+        "mono.flipped", proto_v1.METER_KIND_COMMON, "", 0.0, 1.0, "R инвертирован"),
+)
 
 # Deterministic demo device presets (§26), only when FEAT_PRESET_STORAGE is on.
 DEMO_PRESET_A_ID = bytes(range(0x10, 0x20))
@@ -102,11 +107,19 @@ def _f32_bits(value: float) -> int:
     return struct.unpack("<I", struct.pack("<f", float(value)))[0]
 
 
-def _build_meter_records():
-    """The §19.1 table as ``METER_DESC`` records, numbered 0..N-1."""
+def _build_meter_records(slot_names):
+    """The §19.1 table as ``METER_DESC`` records, numbered 0..N-1.
+
+    The slot comes from the id's own prefix. Numbers are per-session (§19.1), so
+    the order carries no meaning; Mono goes first, like its slot in the chain.
+    """
+    slots = {name: i for i, name in enumerate(slot_names)}
+    published_meters = meters_registry.PUBLISHED_METERS
+    if "mono" in slots:
+        published_meters = MONO_METERS + published_meters
     records = []
-    for index, published in enumerate(meters_registry.PUBLISHED_METERS):
-        slot = _METER_SLOTS.get(published.meter_id.split(".", 1)[0], 0)
+    for index, published in enumerate(published_meters):
+        slot = slots.get(published.meter_id.split(".", 1)[0], 0)
         records.append(
             proto_v1.MeterRecord(
                 index=index,
@@ -184,7 +197,14 @@ class FakeModule:
         values: Optional[List[float]] = None,
         v1_handshake: bool = False,
         demo_admin: bool = False,
+        mono: bool = True,
     ) -> None:
+        # True = firmware 0.2.0 (with Mono), False = 0.1.1, the public release.
+        self.mono = bool(mono)
+        self._chain = demo_chain.CHAIN if self.mono else demo_chain.CHAIN_NO_MONO
+        self._fw_version = (
+            demo_chain.FW_VERSION if self.mono else demo_chain.FW_VERSION_NO_MONO
+        )
         self._clock = clock or time.monotonic
         self.volume_on_subscribe = volume_on_subscribe
         # 0 = today's firmware (no v0.1 at all), 1 = v0.1 CAPS/DESC/STATE (§3.2).
@@ -215,12 +235,12 @@ class FakeModule:
         # ---- v0.1 model state (§3.2) -----------------------------------
         # The parameter table and its fingerprint come from demo_chain, which is
         # a copy of the real block descriptor tables; nothing here is invented.
-        self._params = demo_chain.build_params()
-        self._layout_fp = demo_chain.layout_fingerprint(self._params)
-        self._slot_count = len(demo_chain.CHAIN)
+        self._params = demo_chain.build_params(self._chain)
+        self._layout_fp = demo_chain.layout_fingerprint(self._params, self._chain)
+        self._slot_count = len(self._chain)
         self._slot_flags = [
-            _slot_block_flags(demo_chain.slot_names()[i])
-            for i in range(self._slot_count)
+            _slot_block_flags(name)
+            for name in demo_chain.slot_names(self._chain)
         ]
         if values is None:
             # §3.2.4: STATE carries TARGET values, so a fresh read equals the
@@ -266,7 +286,9 @@ class FakeModule:
         # ---- meter registry (§19, §19.1, §20) ---------------------------
         # The published ids of §19.1 are what a real module declares; the demo
         # uses the same table so the widget path is exercised with the real names.
-        self._meter_records = _build_meter_records()
+        self._meter_records = _build_meter_records(
+            demo_chain.slot_names(self._chain)
+        )
         self._meters_fp = proto_v1.meters_fingerprint(
             [rec.meter_id for rec in self._meter_records]
         )
@@ -274,6 +296,9 @@ class FakeModule:
         self._clips_total = 0
         self._meter_frames = 0
         self._meter_phase = 0.0
+        #: Meter mask of the last accepted SUBSCRIBE (§18), for tests to look at.
+        self._selected = b""
+        self.signal = demo_signal.InputDemo()
 
         # §26 in-memory preset store (demo / tests only).
         self._preset_store = {
@@ -459,8 +484,20 @@ class FakeModule:
         values["out.lufs_station"] = level(-16.0, 0.5)
         values["out.station_valid"] = 0.0 if silence else 1.0
 
+        if self.mono:
+            by_id = {rec.param_id: self._values[rec.index] for rec in self._params}
+            values.update(self.signal.advance(
+                self._clock(), silence,
+                int(by_id["mono.mode"]), int(by_id["mono.polarity"]),
+            ))
+
         pairs = []
         for rec in self._meter_records:
+            # §18: only the meters the host asked for.
+            byte = rec.index // 8
+            if byte >= len(self._selected) \
+                    or not self._selected[byte] & (1 << (rec.index % 8)):
+                continue
             value = values.get(rec.meter_id)
             if rec.meter_id == meters_registry.CLIP_COUNTER_ID:
                 pairs.append(
@@ -539,7 +576,7 @@ class FakeModule:
             else (DEMO_PROTO_V01 if self.model_version >= 1 else DEMO_PROTO)
         )
         payload = struct.pack(
-            "<BBBH", proto, DEMO_FW_MAJOR, DEMO_FW_MINOR, DEMO_FW_BUILD
+            "<BBBH", proto, *(int(n) for n in self._fw_version.split("."))
         )
         self._queue_frame(codec.MSG_PONG, payload)
 
@@ -571,7 +608,7 @@ class FakeModule:
         payload += bytes([1, 1, 1, 0])  # class DFE, max_sessions 1, active 1, flags 0
         payload += codec.encode_tlv(codec.TLV_NAME, demo_chain.DEVICE_NAME.encode("utf-8"))
         payload += codec.encode_tlv(
-            codec.TLV_FW_VERSION, demo_chain.FW_VERSION.encode("utf-8")
+            codec.TLV_FW_VERSION, self._fw_version.encode("utf-8")
         )
         payload += codec.encode_tlv(codec.TLV_ENUM_ITEMS, b"SB16")  # 0x38 = MODEL here
         self._queue_frame(proto_v1.MSG_DEVICE_INFO, bytes(payload))
@@ -621,7 +658,7 @@ class FakeModule:
             + codec.encode_tlv(
                 codec.TLV_CORE_VERSION, demo_chain.CORE_VERSION.encode("utf-8")
             )
-            + codec.encode_tlv(codec.TLV_FW_VERSION, demo_chain.FW_VERSION.encode("utf-8"))
+            + codec.encode_tlv(codec.TLV_FW_VERSION, self._fw_version.encode("utf-8"))
         )
 
     def _model_caps(self) -> codec.Caps:
@@ -656,7 +693,7 @@ class FakeModule:
             slot_bits_mask=demo_chain.SLOT_BITS_MASK,
             name=demo_chain.DEVICE_NAME,
             core_version=demo_chain.CORE_VERSION,
-            fw_version=demo_chain.FW_VERSION,
+            fw_version=self._fw_version,
         )
 
     def _handle_model_request(self, f: codec.Frame) -> None:
@@ -782,7 +819,7 @@ class FakeModule:
         self._queue_frame(proto_v1.MSG_PARAM, payload)
 
     def _block_desc_record_bytes(self, slot_index: int) -> bytes:
-        slot_name, type_id, _params = demo_chain.CHAIN[slot_index]
+        slot_name, type_id, _params = self._chain[slot_index]
         name_b = slot_name.encode("utf-8")
         type_b = type_id.encode("utf-8")
         return (
@@ -867,7 +904,7 @@ class FakeModule:
         if not 0 <= int(slot) < self._slot_count:
             fail(codec.ACK_BAD_ARG)
             return
-        slot_name = demo_chain.slot_names()[int(slot)]
+        slot_name = demo_chain.slot_names(self._chain)[int(slot)]
         if enabled == 0 and (
             slot_name in ("limiter", "out")
             or not (self._slot_flags[int(slot)] & proto_v1.SLOT_FLAG_CAN_DISABLE)
@@ -1024,7 +1061,7 @@ class FakeModule:
         identity = dict(
             name=demo_chain.DEVICE_NAME if first == 0 else "",
             core_version=demo_chain.CORE_VERSION if first == 0 else "",
-            fw_version=demo_chain.FW_VERSION if first == 0 else "",
+            fw_version=self._fw_version if first == 0 else "",
         )
         if self.v1_handshake:
             payload = proto_v1.encode_desc(
@@ -1188,7 +1225,7 @@ class FakeModule:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
             return
         tone_slot = next(
-            i for i, name in enumerate(demo_chain.slot_names()) if name == "tone"
+            i for i, name in enumerate(demo_chain.slot_names(self._chain)) if name == "tone"
         )
         if slot != tone_slot:
             if f.flags & codec.FLAG_WANT_ACK:
@@ -1518,6 +1555,7 @@ class FakeModule:
                     if f.flags & codec.FLAG_WANT_ACK:
                         self._queue_ack(f.seq, codec.ACK_FAILED)
                     return
+                self._selected = bytes(f.payload[8:8 + mask_len])
             if supported == 0 or hz == 0:
                 self._streams = 0
                 self._meter_hz = 0

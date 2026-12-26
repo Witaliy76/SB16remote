@@ -99,6 +99,11 @@ def check():
                 clientX:box.left+box.width*(.4+{x}),clientY:box.top+box.height*(.5+{y})}}))
             }})()""")
         assert js("document.querySelectorAll('.sg-dot:not([hidden])').length")==8
+        # The page polls the bridge: wait until the point has the confirmed values.
+        for _ in range(100):
+            if js("(e=>!e.classList.contains('waiting') && e.title.includes('250 Hz') && e.title.includes('3.0 dB'))(document.querySelector('.sg-dot[data-band=p2]'))"): break
+            time.sleep(.05)
+        else: raise AssertionError('page did not show the new point')
         pointer('pointerdown')
         pointer('pointermove',.04,-.2)
         time.sleep(.45)
@@ -152,7 +157,7 @@ def check():
         b.demo_action("replug")
         assert wait_can_write(b,12)
         time.sleep(1)
-        assert js("[document.querySelectorAll('.sg-open').length,document.querySelectorAll('.eq-f-col').length,document.querySelectorAll('.sg-space').length]") == [5,8,0]
+        assert js("[document.querySelectorAll('.sg-open').length,document.querySelectorAll('.eq-f-col').length,document.querySelectorAll('.sg-space').length]") == [6,8,0]
         print('PASS reconnect')
     except Exception:
         errors.append(traceback.format_exc())

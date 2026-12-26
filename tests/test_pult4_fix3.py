@@ -175,21 +175,23 @@ class TestBlockEventDuringPages(unittest.TestCase):
         layout = int(live.layout_fp)
         rev = 5
         blobs = []
-        tone_flags = 0
+        tone_flags = tone_slot = 0
         for slot, (name, type_id, _params) in enumerate(demo_chain.CHAIN):
             flags = demo_module._slot_block_flags(name)
             if name == "tone":
-                tone_flags = flags
+                tone_flags, tone_slot = flags, slot
             blobs.append(_record(slot, flags, name, type_id))
         event_flags = (tone_flags & ~proto_v1.SLOT_FLAG_ENABLED) | proto_v1.SLOT_FLAG_AUTO_OFF
-        self.b.push_frame(proto_v1.MSG_BLOCK_DESC, _page(0, blobs[:1], 4, layout, rev))
+        split = tone_slot + 1
+        self.b.push_frame(
+            proto_v1.MSG_BLOCK_DESC, _page(0, blobs[:split], len(blobs) - split, layout, rev))
         self.b.quiet(0.05)
         self.b.push_frame(
             BLOCK_EVENT,
-            struct.pack("<HBIII", 0, event_flags & 0xFF, layout, rev + 1, 99),
+            struct.pack("<HBIII", tone_slot, event_flags & 0xFF, layout, rev + 1, 99),
         )
         self.b.quiet(0.05)
-        self.b.push_frame(proto_v1.MSG_BLOCK_DESC, _page(1, blobs[1:], 0, layout, rev))
+        self.b.push_frame(proto_v1.MSG_BLOCK_DESC, _page(split, blobs[split:], 0, layout, rev))
         self.b.wait(lambda: self.b.rec.blocks and self.b.rec.blocks[-1], "completed catalog")
         cat = self.b.t._block_catalog
         self.assertIsNotNone(cat)

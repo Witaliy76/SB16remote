@@ -72,12 +72,10 @@ class TestLabelCoverage(unittest.TestCase):
             (),
             f"{len(missing)} parameters have no label: {missing}",
         )
-        self.assertEqual(len(ids) - len(missing), 134)
+        self.assertEqual(len(ids) - len(missing), 136)
 
     def test_no_label_points_at_a_parameter_that_does_not_exist(self):
         ids = {p.param_id for p in demo_chain.build_params()}
-        from demo_mono import MONO
-        ids.update(f"{MONO[0]}.{param[0]}" for param in MONO[2])
         extra = sorted(set(labels.PARAM_LABELS) - ids)
         self.assertEqual(extra, [], f"labels for absent ids: {extra}")
 
@@ -124,7 +122,7 @@ class TestColumns(unittest.TestCase):
         cols = ui_model.build_columns(_model())
         self.assertEqual(
             [c["slot_name"] for c in cols],
-            ["tone", "agc2", "multiband", "limiter", "out"],
+            ["mono", "tone", "agc2", "multiband", "limiter", "out"],
         )
         # `out` is the pseudo-slot and must stay last (§3.2, D-106).
         self.assertEqual(cols[-1]["slot_name"], "out")
@@ -289,7 +287,7 @@ class TestColumns(unittest.TestCase):
         blob = json.dumps(payload, ensure_ascii=False)
         self.assertGreater(len(blob), 1000)
         back = json.loads(blob)
-        self.assertEqual(back["param_count"], 134)
+        self.assertEqual(back["param_count"], 136)
         self.assertEqual(back["read_only"], True)
 
     def test_expected_list_matches_the_model_for_the_demo(self):
@@ -387,8 +385,8 @@ class TestUnknownBlock(unittest.TestCase):
         self.assertEqual(generic["params"][0]["text"], "2.5")
         # The known chain keeps its order ahead of it.
         self.assertEqual(
-            [c["slot_name"] for c in cols][:5],
-            ["tone", "agc2", "multiband", "limiter", "out"],
+            [c["slot_name"] for c in cols][:6],
+            ["mono", "tone", "agc2", "multiband", "limiter", "out"],
         )
 
 
@@ -478,8 +476,8 @@ class TestBridgeModel(unittest.TestCase):
                 time.sleep(0.05)
             self.assertIsNotNone(first)
             self.assertTrue(first["changed"])
-            self.assertEqual(first["param_count"], 134)
-            self.assertEqual(len(first["columns"]), 5)
+            self.assertEqual(first["param_count"], 136)
+            self.assertEqual(len(first["columns"]), 6)
             # Same epoch again: no payload, just "nothing new".
             again = b.get_model(first["epoch"])
             self.assertEqual(again, {"epoch": first["epoch"], "changed": False})
@@ -501,9 +499,9 @@ class TestBridgeModel(unittest.TestCase):
             summary = st["model"]
             # Small: no columns, no parameter list — that is the whole point.
             self.assertNotIn("columns", [k for k in summary if k == "columns" and
-                                         summary[k] not in (0, 5)])
+                                         summary[k] not in (0, 6)])
             self.assertLess(len(json.dumps(summary)), 600)
-            self.assertEqual(summary["param_count"], 134)
+            self.assertEqual(summary["param_count"], 136)
         finally:
             b.close()
 
@@ -530,8 +528,8 @@ class TestBridgeModel(unittest.TestCase):
             texts = [line["text"] for line in b.get_logs(0)["lines"]]
             model_lines = [t for t in texts if "layout_fp" in t]
             self.assertEqual(len(model_lines), 1, model_lines)
-            self.assertIn("protocol v1 model: 134 parameters", model_lines[0])
-            self.assertIn("0xC3256D13", model_lines[0])
+            self.assertIn("protocol v1 model: 136 parameters", model_lines[0])
+            self.assertIn("0x4AA5483D", model_lines[0])
         finally:
             b.close()
 
@@ -562,7 +560,7 @@ class TestBridgeModel(unittest.TestCase):
             self.assertIsNotNone(model_after)
             self.assertTrue(model_after["changed"])
             self.assertNotEqual(model_after["epoch"], epoch0)
-            self.assertEqual(model_after["param_count"], 134)
+            self.assertEqual(model_after["param_count"], 136)
         finally:
             b.close()
 

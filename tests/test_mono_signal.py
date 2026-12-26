@@ -2,7 +2,7 @@
 import math
 import unittest
 
-from demo_mono import InputDemo
+from demo_signal import InputDemo
 
 
 class SignalTests(unittest.TestCase):

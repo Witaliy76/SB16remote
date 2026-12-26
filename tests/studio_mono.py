@@ -10,7 +10,6 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import bridge
-import demo_mono
 import serial
 
 
@@ -21,7 +20,8 @@ def layouts(page, mono):
         page.locator("#language").select_option(code)
         for width,height in [(1424,860),(1058,641),(806,493)]:
             page.set_viewport_size(dict(width=width,height=height))
-            for state in (["dashboard","journal","editor"] if mono else ["dashboard","journal"]):
+            for state in (["dashboard","advanced","journal","editor"] if mono else ["dashboard","journal"]):
+                if state=="advanced": page.click('[data-strip="mono"] .adv-toggle')
                 if state=="journal": page.click("#logToggle")
                 if state=="editor": page.click('[data-strip="mono"] .sg-open')
                 page.wait_for_timeout(240)
@@ -44,14 +44,13 @@ def layouts(page, mono):
                 page.screenshot(path=str(folder/(name+".png")))
                 if state=="journal": page.click("#logToggle")
                 if state=="editor": page.keyboard.press("Escape")
+                if state=="advanced": page.click('[data-strip="mono"] .adv-toggle')
     page.set_viewport_size(dict(width=1280,height=800))
 
 
 
 def run(page, directory, mono, baseline):
-    if mono:
-        demo_mono.enable()
-    b = demo_mono.DemoBridge(demo=True, v1_handshake=True, volume_on_subscribe=True,
+    b = bridge.PultBridge(demo=True, v1_handshake=True, volume_on_subscribe=True, demo_mono=mono,
                           settings_path=directory / "settings.json")
     b.start()
     try:
@@ -114,6 +113,11 @@ def run(page, directory, mono, baseline):
             assert {k for k in after if after[k]!=before[k]}=={pid} and after[pid]==val
             print(pid,val,live["status"])
         if mono:
+            # Как в прошивке: mono.polarity помечен ADVANCED, пульт прячет его до раскрытия.
+            polarity = card.locator('[data-id="mono.polarity"]')
+            assert not polarity.is_visible()
+            card.locator(".adv-toggle").click()
+            assert polarity.is_visible()
             if not baseline:
                 assert len(card.locator("select").all()) == 2
                 assert [sel.input_value() for sel in card.locator("select").all()] == ["0","1"]
