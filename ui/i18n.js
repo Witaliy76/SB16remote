@@ -15,7 +15,7 @@ window.languages = (() => {
   const original = new WeakMap();
   function refresh(previous) {
     const index = new Map(Object.entries(previous).map(([k, v]) => [v, k]));
-    const skip = "#devicePresetSelect,#portSelect option:not([value=auto]),#consoleSelect option[value^=port],#logBody,#logPreview,#language,script,style,[contenteditable],#fwLabel,#aboutFirmware";
+    const skip = ".mono-choice button,.mono-choice option,#devicePresetSelect,#portSelect option:not([value=auto]),#consoleSelect option[value^=port],#logBody,#logPreview,#language,script,style,[contenteditable],#fwLabel,#aboutFirmware";
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;

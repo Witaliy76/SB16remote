@@ -14,6 +14,40 @@ import demo_mono
 import serial
 
 
+def layouts(page, mono):
+    folder=Path(os.environ["LAYOUTS"])
+    folder.mkdir(parents=True,exist_ok=True)
+    for code in ("ru","en"):
+        page.locator("#language").select_option(code)
+        for width,height in [(1424,860),(1058,641),(806,493)]:
+            page.set_viewport_size(dict(width=width,height=height))
+            for state in (["dashboard","journal","editor"] if mono else ["dashboard","journal"]):
+                if state=="journal": page.click("#logToggle")
+                if state=="editor": page.click('[data-strip="mono"] .sg-open')
+                page.wait_for_timeout(240)
+                name=f"{'mono' if mono else 'nomono'}-{state}-{width}-{code}"
+                layout=page.evaluate("""()=>{
+                  const q=s=>document.querySelector(s), rect=s=>q(s).getBoundingClientRect();
+                  const cards=[...document.querySelectorAll('#strips>section')];
+                  const overflow=cards.filter(e=>e.scrollWidth-e.clientWidth>1 || e.scrollHeight-e.clientHeight>1).map(e=>[e.dataset.strip,e.scrollWidth-e.clientWidth,e.scrollHeight-e.clientHeight]);
+                  return [Math.round(rect('.strip-eq').width),overflow,rect('#strips').bottom<=rect('#logDrawer').top+1,
+                          q('#logBody').clientHeight, q('#logTools').scrollHeight-q('#logTools').clientHeight,
+                          q('#app').scrollWidth-innerWidth];
+                }""")
+                print(name,layout)
+                eq,overflow,separate,log_height,tools_overflow,extra_width=layout
+                assert eq>width*.45 and separate and extra_width<=1, (name,layout)
+                assert all(x<=1 and state=="editor" and width==806 for _,x,y in overflow), (name,layout)
+                if state=="journal":
+                    assert log_height>=32 and tools_overflow<=1, (name,layout)
+                    assert page.locator("#logClear").bounding_box()["y"] == page.locator("#logPause").bounding_box()["y"]
+                page.screenshot(path=str(folder/(name+".png")))
+                if state=="journal": page.click("#logToggle")
+                if state=="editor": page.keyboard.press("Escape")
+    page.set_viewport_size(dict(width=1280,height=800))
+
+
+
 def run(page, directory, mono, baseline):
     if mono:
         demo_mono.enable()
@@ -35,6 +69,8 @@ def run(page, directory, mono, baseline):
         card = page.locator('[data-strip="mono"]')
         if mono:
             print("mono",card.inner_text(),card.locator("select").count(), "mask",b._demo_module._selected.hex())
+        if os.getenv("LAYOUTS"):
+            layouts(page,mono)
         def check(pid, val, ui=False):
             mod = b._demo_module
             def values():
@@ -43,9 +79,14 @@ def run(page, directory, mono, baseline):
             assert before[pid] != val, (pid,val)
             if ui:
                 sel = card.locator(f'[data-id="{pid}"] select')
-                assert sel.is_visible() and sel.is_enabled()
-                sel.dispatch_event("pointerdown")
-                sel.select_option(str(val))
+                if baseline:
+                    assert sel.is_visible() and sel.is_enabled()
+                    sel.dispatch_event("pointerdown")
+                    sel.select_option(str(val))
+                else:
+                    button = card.locator(f'[data-id="{pid}"] button[value="{val}"]')
+                    assert button.is_visible() and button.is_enabled()
+                    button.click()
             else:
                 assert b.set_param(pid,val)["ok"],pid
             for _ in range(80):
@@ -55,6 +96,13 @@ def run(page, directory, mono, baseline):
                     break
             else:
                 raise AssertionError((pid,live))
+            if ui and not baseline:
+                page.wait_for_function("(x)=>document.querySelector(x)?.getAttribute('aria-pressed')==='true'",
+                    arg=f'[data-id="{pid}"] button[value="{val}"]')
+                if pid == "mono.mode":
+                    assert card.locator(".formula").text_content() == ["","(L+R)/2","L","R"][val]
+                    assert card.locator(".mono-route path").evaluate_all(
+                        "ps=>ps.map(p=>!!p.getAttribute('d'))") == [val!=3,val!=2,True,True]
             after=values()
             assert {k for k in after if after[k]!=before[k]}=={pid} and after[pid]==val
             print(pid,val,live["status"])
@@ -72,12 +120,21 @@ def run(page, directory, mono, baseline):
                     if os.getenv("SHOTS"):
                         page.screenshot(path=f"{os.environ['SHOTS']}/mono-{code}.png")
                 assert all(t != "—" for t in card.locator("[data-mono-meter]").all_inner_texts())
+            if not baseline:
+                card.locator(".sg-open").click()
             check("mono.mode",1,True)
+            if not baseline and os.getenv("LAYOUTS"):
+                page.set_viewport_size(dict(width=1424,height=860))
+                for code in ("ru","en"):
+                    page.locator("#language").select_option(code)
+                    page.wait_for_timeout(350)
+                    page.screenshot(path=str(Path(os.environ["LAYOUTS"])/f"sum-{code}.png"))
             check("mono.polarity",2,True)
             if baseline:
                 return
             check("mono.mode",2,True)
             check("mono.mode",3,True)
+            page.keyboard.press("Escape")
             check("mono.mode",0,True)
             check("mono.polarity",0,True)
             page.wait_for_timeout(400)

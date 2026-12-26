@@ -798,6 +798,144 @@
   var EMPTY_LIM = { gr_db: null, clips_total: null };
   var EMPTY_LUFS = { m: null, s: null, station: null, station_valid: false };
 
+  function setupMono(card) {
+    for (const id of ["mono.mode", "mono.polarity"]) {
+      const row = card.querySelector('.prow[data-id="'+id+'"]');
+      const select = row?.querySelector("select");
+      if (!select?.options.length) continue;
+      row.classList.add("mono-choice");
+      select.hidden = true;
+      for (const option of select.options) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.value = option.value;
+        button.textContent = option.dataset.enumKey;
+        button.dataset.monoHint = id === "mono.mode" ? "monoModeHelp" : "monoPolarityHelp";
+        button.disabled = true;
+        button.onclick = () => {
+          if (select.disabled || button.getAttribute("aria-pressed") === "true") return;
+          armParamGesture(select);
+          select.value = button.value;
+          select.dispatchEvent(new Event("change", {bubbles:true}));
+          disarmParamGesture(select, select._paramGestureToken);
+        };
+        select.parentNode.append(button);
+      }
+    }
+    const route = document.createElement("div");
+    route.className = "mono-route";
+    route.dataset.monoHint = "monoModeHelp";
+    route.innerHTML = `
+      <svg viewBox="0 0 640 120" role="img">
+        <defs>
+          <marker id="mono-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
+            <polygon points="0,0 6,3 0,6" fill="#55eded"/>
+          </marker>
+          <marker id="mono-out" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
+            <polygon points="0,0 6,3 0,6" fill="#94fa78"/>
+          </marker>
+        </defs>
+        <text x="20" y="37">L</text><text x="20" y="97">R</text>
+        <circle cx="48" cy="30" r="6"/><circle cx="48" cy="90" r="6"/>
+        <g stroke="#55eded" marker-end="url(#mono-arrow)"><path/><path/></g>
+        <g stroke="#94fa78" marker-end="url(#mono-out)"><path/><path/></g>
+        <circle class="sum" cx="320" cy="60" r="48"/>
+        <text class="formula" x="320" y="66"></text>
+        <g stroke="#94fa78"><circle cx="592" cy="30" r="6"/><circle cx="592" cy="90" r="6"/></g>
+        <text x="620" y="37">L</text><text x="620" y="97">R</text>
+      </svg>`;
+    addMonoMeters(card);
+    const polarity = card.querySelector('[data-id="mono.polarity"]');
+    if (polarity) polarity.before(route);
+    else card.querySelector(".mono-meters").before(route);
+    const source = document.createElement("div");
+    source.className = "mono-source";
+    languages.bind(source, "monoSource", "Вход до Mono · 10 с");
+    card.querySelector(".mono-meters").before(source);
+    const flip = card.querySelector('[data-mono-meter="mono.flipped"]').parentElement;
+    flip.className = "mono-flip";
+    if (polarity) polarity.after(flip);
+  }
+
+  function syncMono(card, items) {
+    if (!card) return;
+    for (const row of card.querySelectorAll(".mono-choice")) {
+      const select = row.querySelector("select");
+      const item = items[row.dataset.id];
+      for (const button of row.querySelectorAll("button[data-mono-hint]")) {
+        button.disabled = select.disabled || item?.value == null || item.pending != null;
+        const active = item?.value != null && Number(button.value) === Number(item.value);
+        button.setAttribute("aria-pressed", String(active));
+        button.classList.toggle("waiting", item?.pending != null && Number(item.pending) === Number(button.value));
+      }
+    }
+    const mode = items["mono.mode"]?.value;
+    const route = card.querySelector(".mono-route");
+    if (!route || route.dataset.mode === String(mode)) return;
+    route.dataset.mode = String(mode);
+    // v1 mode values identify the confirmed route. Names come from the model.
+    const left = "M54 30H191L220 46H268";
+    const right = "M54 90H191L220 74H268";
+    const outL = "M366 46H420L449 30H581";
+    const outR = "M366 74H420L449 90H581";
+    const [a,b,c,d,label] = ({
+      0:["M54 30H320","M54 90H320","M320 30H581","M320 90H581",""],
+      1:[left,right,outL,outR,"(L+R)/2"],
+      2:[left,"",outL,outR,"L"],
+      3:["",right,outL,outR,"R"]
+    })[mode] || ["","","","","—"];
+    route.querySelectorAll("path").forEach((path,i)=>path.setAttribute("d",[a,b,c,d][i]));
+    route.querySelector(".sum").style.display = label ? "" : "none";
+    route.querySelector(".formula").textContent = label;
+    const select = card.querySelector('[data-id="mono.mode"] select');
+    route.querySelector("svg").setAttribute("aria-label",select?.options[mode]?.dataset.enumKey || "—");
+  }
+
+  // Time axis follows UI meter polling. Break the trace on missing or delayed readings.
+  function drawCorrelation(canvas, value) {
+    const now = performance.now();
+    const samples = canvas._history ||= [];
+    while (samples.length && samples[0].time < now-10000) samples.shift();
+    samples.push({time:now, value});
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    const scale = window.devicePixelRatio || 1;
+    const width = Math.round(w*scale), height = Math.round(h*scale);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(scale,0,0,scale,0,0);
+    ctx.clearRect(0,0,w,h);
+    const mid = h/2, span = mid-9;
+    ctx.fillStyle = "#b2ccc3";
+    ctx.font = "11px Segoe UI, sans-serif";
+    for (const n of [-1,0,1]) {
+      const y = mid-n*span;
+      ctx.fillText(n===1?"+1":String(n),3,y+4);
+      ctx.fillRect(22,y,w-24,0.6);
+    }
+    ctx.fillStyle = "#214538";
+    for (let i=0;i<10;i++) ctx.fillRect(22+i*(w-26)/10,0,1,h);
+    ctx.beginPath();
+    let last = null;
+    for (const point of samples) {
+      if (!Number.isFinite(point.value)) { last=null; continue; }
+      const x = w-4-(now-point.time)*(w-26)/10000;
+      const y = mid-Math.max(-1,Math.min(1,point.value))*span;
+      if (!last || point.time-last.time>350) ctx.moveTo(x,y);
+      else ctx.lineTo(x,y);
+      last = point;
+    }
+    const gradient = ctx.createLinearGradient(0,0,0,h);
+    gradient.addColorStop(0.5,"#91ff57");
+    gradient.addColorStop(0.5,"#ffc351");
+    ctx.strokeStyle = gradient;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
   function addMonoMeters(card) {
     const box = document.createElement("div");
     box.className = "mono-meters";
@@ -813,6 +951,11 @@
       value.dataset.monoMeter = id;
       value.textContent = "—";
       row.append(label, value);
+      row.dataset.monoHint = key+"Help";
+      if (id === "mono.corr") {
+        const canvas = document.createElement("canvas");
+        row.append(canvas);
+      } else row.insertBefore(document.createElement("i"), value);
       box.append(row);
     }
     card.append(box);
@@ -821,9 +964,13 @@
   function applyMono(values) {
     const card = els.strips?.querySelector('[data-strip="mono"]');
     if (!card) return;
+    const canvas = card.querySelector(".mono-meters canvas");
+    if (canvas) drawCorrelation(canvas,values?.["mono.corr"]);
     for (const el of card.querySelectorAll("[data-mono-meter]")) {
       const id = el.dataset.monoMeter;
       const v = values?.[id];
+      if (id === "mono.loss_db") el.parentElement.style.setProperty("--loss",Number.isFinite(v) ? Math.min(100,Math.abs(v)*100/12)+"%" : "0%");
+      if (id === "mono.flipped") el.parentElement.classList.toggle("inverted",v===1);
       let text = "—";
       if (Number.isFinite(v)) {
         if (id === "mono.flipped") {
@@ -2136,6 +2283,7 @@
       paintParamRowDisplay(row, item, {});
     }
     syncMultiband(document.querySelector('#strips [data-strip="multiband"]'),live.by_id["multiband.quality"]);
+    syncMono(els.strips.querySelector('[data-strip="mono"]'), live.by_id);
     syncAgc(document.querySelector('#strips [data-strip="agc2"]'),live.by_id["agc2.mode"]);
     studioSync(document.querySelector('section[data-strip="tone"]'));
   }
@@ -2891,7 +3039,7 @@
     }
 
     section.appendChild(buildParamList(col));
-    if (col.slot_name === "mono") addMonoMeters(section);
+    if (col.slot_name === "mono") setupMono(section);
     const adv = buildAdvancedToggle(col, section);
     if (adv) section.appendChild(adv);
     applyAdvancedVisibility(col.slot_name, section);
@@ -3100,6 +3248,8 @@
   }
 
   function studioHint(target) {
+    const mono = target.closest("[data-mono-hint]");
+    if (mono) return mono.title = languages.t(mono.dataset.monoHint);
     const id = target.closest("[data-param]")?.dataset.param || target.closest(".prow")?.dataset.id || "";
     const message = studioParamHint(id) || studioMeterHint(target);
     if (message) return message;

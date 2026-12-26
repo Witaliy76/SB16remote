@@ -480,7 +480,7 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
 #strips.studio [data-strip="mono"] .prow{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .mono-meters{display:grid;gap:5px;margin-top:4px}
 .mono-meters>div{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.mono-meters b{min-width:8ch;text-align:right;font-variant-numeric:tabular-nums;color:var(--cyan);background:#101717;padding:3px 7px;border-radius:4px}
+.mono-meters b,.mono-flip b{min-width:8ch;text-align:right;font-variant-numeric:tabular-nums;color:var(--cyan);background:#101717;padding:3px 7px;border-radius:4px}
 
 /* Journal categories and console strip (step journal-filters) */
 .log-console-now{font-size:11px;color:var(--cyan);padding:2px 8px 0;flex:0 0 auto}
@@ -497,3 +497,90 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
   .log-cat-toggles{max-width:100%}
   .log-tools{flex-wrap:wrap}
 }
+
+/* Six modules: 1:2:1 on top and extra space for multiband below. */
+#strips.studio:has(>section[data-strip=mono]):has(>section:nth-of-type(6):last-of-type){
+  grid-template-columns:repeat(4,minmax(0,1fr))!important;
+  grid-auto-rows:minmax(302px,1fr)
+}
+.studio:has(>section[data-strip=mono]) :is(.strip-eq,.strip-mb):not(.sg-editor){grid-column:span 2}
+#strips.studio [data-strip=mono] .plist{display:flex;flex-direction:column;flex:none;gap:4px;padding:0;min-height:0;max-height:none;overflow:visible}
+#strips.studio .mono-choice{display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:0;flex:none}
+#strips .mono-choice :is(.pval,select){display:none}
+#strips .mono-choice .plab{font:12px "Segoe UI",sans-serif;color:#c5d4ce}
+#strips .mono-choice .pctl{display:flex;gap:3px;flex-wrap:wrap;width:100%}
+.mono-choice button,.log-drawer :is(.log-cat,.btn,#studioEvents){
+  font:600 12px "Segoe UI",sans-serif;min-height:27px;padding:3px 8px;
+  color:#e7efec;border:1px solid #596662;border-radius:5px;background:linear-gradient(#303735,#151917)
+}
+.mono-choice button{flex:1 0 auto;padding-inline:4px}
+.mono-choice button[aria-pressed=true],.log-drawer .log-cat.on{
+  border-color:#84c46a;background:linear-gradient(#305b36,#12391d);color:#caffad
+}
+.mono-choice button.waiting{outline:1px solid #ffc254}
+.mono-choice button:not(:disabled):hover,.log-drawer button:hover{border-color:#a1e98a}
+.mono-route{display:none}
+#strips.studio [data-strip=mono].sg-editor{max-width:860px;max-height:680px}
+.sg-editor .mono-route{display:block;flex:none;background:#071b19;border:1px solid #345746;border-radius:6px}
+.mono-route svg{width:100%;display:block;height:clamp(85px,16vh,158px)}
+.mono-route path{stroke-width:2;fill:none}
+.mono-route circle{fill:#071b19;stroke-width:2.5}
+.mono-route svg>circle{stroke:#55eded}
+.mono-route svg>circle.sum{fill:#082515;stroke:#94fa78;filter:drop-shadow(0 0 4px #6eff6899)}
+.mono-route text{stroke:none}
+.mono-route text{fill:white;text-anchor:middle;font:600 16px "Segoe UI",sans-serif}
+.sg-editor .mono-choice button{font-size:15px;min-height:34px}
+.mono-meters{min-height:0;flex:1 0 108px;grid-template-rows:minmax(0,1fr) auto;font:13px "Segoe UI",sans-serif}
+.mono-meters>div:first-child{min-height:0;display:grid;grid-template-columns:1fr auto;grid-template-rows:auto minmax(0,1fr);gap:2px}
+.mono-meters canvas{contain:size;width:100%;height:100%;min-height:48px;min-width:0;grid-column:1/-1;background:#071c19;border:1px solid #345746;border-radius:5px}
+.mono-meters i{margin-left:auto}
+.mono-meters>div:nth-child(2) i{flex:1;height:10px;background:linear-gradient(to right,#ffbd45 var(--loss,0%),#111c18 0);mask:repeating-linear-gradient(90deg,black 0 6px,transparent 6px 8px)}
+.mono-flip i{width:10px;height:10px;border-radius:50%;background:#687571}
+.mono-flip.inverted i{background:#ffbf44!important;box-shadow:0 0 6px #ffbf44}
+.sg-editor .mono-meters{font-size:16px;flex-basis:190px}
+#logDrawer.collapsed :is(#logPause,#logClear){display:none}
+#logDrawer:not(.collapsed){max-height:40vh;min-height:min(170px,38vh)}
+#logDrawer .log-bar{padding:3px 8px;background:linear-gradient(#203d29,#102318)}
+#logDrawer #logPause{margin-left:auto}
+#logDrawer .log-tools{padding-block:5px;max-height:46%;overflow:auto}
+#logDrawer .log-tool{font-size:12px}
+#logDrawer :is(select,input){height:27px;font-size:12px;max-width:10em}
+#logDrawer .log-body{font-size:12px;padding-top:4px}
+@media(max-width:1220px){
+  #strips.studio:has(>section[data-strip=mono]):has(>section:nth-of-type(6):last-of-type){
+    grid-template-columns:repeat(3,minmax(0,1fr))!important
+  }
+  .studio:has(>section[data-strip=mono]) .strip-out:not(.sg-editor){grid-column:span 2}
+  #strips.studio .strip-h{padding-inline:4px;gap:3px}
+  #strips.studio .strip-h h2{font-size:14px}
+  #strips.studio .strip-h .sg-open{font-size:12px;padding-inline:4px}
+}
+@media(max-width:930px){
+  #strips.studio:has(>section:nth-of-type(5):last-of-type),
+  #strips.studio:has(>section[data-strip=mono]):has(>section:nth-of-type(6):last-of-type){
+    grid-template-columns:repeat(2,minmax(0,1fr))!important
+  }
+  .studio:has(>section[data-strip=mono]) .strip-mono:not(.sg-editor),
+  .studio:has(>section[data-strip=mono]) [data-strip=mono]:not(.sg-editor){grid-column:span 2}
+  .studio:has(>section[data-strip=mono]) .strip-mb:not(.sg-editor){grid-column:span 1}
+  #logDrawer .log-cat{padding-inline:5px}
+}
+.mono-flip{display:flex;align-items:center;gap:8px;font:13px "Segoe UI",sans-serif}
+.mono-flip i{margin-left:auto}
+#strips.studio [data-strip=mono]:not(.sg-editor) .plist{display:contents}
+[data-strip=mono]:not(.sg-editor) .mono-flip{order:5}
+#strips.studio [data-strip=mono].sg-editor .plist{display:grid;grid-template-columns:1fr auto;align-items:end;gap:8px 18px}
+.sg-editor [data-id="mono.mode"],.sg-editor .mono-route{grid-column:1/-1}
+.sg-editor .mono-flip{min-height:34px;font-size:15px}
+.sg-editor .mono-meters{flex-basis:154px}
+@media(max-width:1150px){
+  #app:has(.studio) .topbar{flex-wrap:wrap;gap:4px}
+  .topbar .tb-sep{display:none}
+}
+#logDrawer #logLevel{max-width:none;width:15em}
+#logDrawer .log-search input{max-width:22em}
+@media(min-height:761px){
+  #strips.studio .sg-editor.strip-eq{padding-bottom:10px}
+}
+.mono-source{display:none}
+.sg-editor .mono-source{display:block;background:linear-gradient(#126630,#002b13);padding:4px 10px;font-weight:600;border-radius:4px;color:#edffed}
