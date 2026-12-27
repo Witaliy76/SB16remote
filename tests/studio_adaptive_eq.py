@@ -69,6 +69,9 @@ def run(page, directory, mono, adaptive):
                     assert layout[0]<=1 and not layout[1] and layout[2]<=1 and layout[3]>w*.45
                     if view=="editor":
                         assert card.locator('.ae-key:visible').count()==18
+                        protection = card.locator('[data-id="adaptive_eq.protect_db"]')
+                        expected = "Если полоса резко" if code=="ru" else "If a band suddenly"
+                        assert expected in protection.get_attribute("title")
                         card.locator('.ae-key').last.scroll_into_view_if_needed()
                         if folder and w==806:
                             page.screenshot(path=str(Path(folder)/(name+"-controls.png")))
@@ -118,7 +121,11 @@ def run(page, directory, mono, adaptive):
                 "s=>document.querySelector('.ae-meter')?.dataset.available===s",arg=state)
         wait_meter("yes")
         b.demo_action("silence",True)
-        wait_meter("no")
+        page.wait_for_timeout(450)
+        wait_meter("yes")
+        quiet = b.get_meters()["widgets"]["adaptive_eq"]
+        assert all(v is not None for v in quiet.values())
+        assert all(v == 0 for k,v in quiet.items() if ".held_" in k)
         b.demo_action("silence",False)
         mod.adaptive.start=time.monotonic()
         wait_meter("yes")

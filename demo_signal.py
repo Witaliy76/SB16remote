@@ -64,16 +64,35 @@ class AdaptiveDemo:
         self.start = self.last = now
         self.balance = [0.] * 5
 
-    def advance(self, now, params, muted=False):
+        self.gains = [0.] * 5
+        self.quiet_since = None
+
+    def advance(self, now, params, silent=False, *, unavailable=False):
         elapsed = (now - self.start) % 52
         dt = max(0., now - self.last)
         self.last = now
         scene = int(elapsed // 12)
+        pause = scene >= len(self.scenes)
+        quiet = silent or pause
+        if not quiet:
+            self.quiet_since = None
+        elif self.quiet_since is None:
+            # Scheduled pauses start at the actual scene boundary, even at low FPS.
+            self.quiet_since = now - (elapsed - 12 * len(self.scenes)) if pause else now
+        # Only the part of this interval after the hold counts towards decay.
+        decay = min(dt, max(0., now - self.quiet_since - 3.)) if quiet else 0.
         rate = 1 - math.exp(-3 * dt / (2 if params["speed"] else 10))
         result = {}
         for i in range(5):
             gain = held = math.nan
-            if scene < len(self.scenes) and not muted:
+            if quiet:
+                previous = self.gains[i]
+                gain = math.copysign(max(0., abs(previous) - decay), previous) or 0.
+                held = 0.
+                if decay and params["amount"]:
+                    # Resume from the decayed gain rather than the pre-pause target.
+                    self.balance[i] = gain * 100 / params["amount"] - params[f"target_{i+1}_db"]
+            else:
                 target = self.scenes[scene][i] + .23 * math.sin(now * 2 + i)
                 self.balance[i] += rate * (target - self.balance[i])
                 want = (self.balance[i] + params[f"target_{i+1}_db"]) * params["amount"] / 100
@@ -82,6 +101,9 @@ class AdaptiveDemo:
                 if scene == 1 and i == 4:
                     held = -min(max(0., gain), max(0., (8 - params["protect_db"]) / 2))
                     gain += held
+            self.gains[i] = gain
+            if unavailable:
+                gain = held = math.nan
             result[f"adaptive_eq.gain_{i+1}_db"] = gain
             result[f"adaptive_eq.held_{i+1}_db"] = held
         return result

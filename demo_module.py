@@ -496,8 +496,10 @@ class FakeModule:
             enabled = self._slot_flags[int(self.mono)] & proto_v1.SLOT_FLAG_ENABLED
             params = {p.param_id.split(".", 1)[1]: self._values[p.index]
                       for p in self._params if p.param_id.startswith("adaptive_eq.")}
-            values.update(self.adaptive.advance(self._clock(), params,
-                          silence or not enabled or self._bypass_on))
+            values.update(self.adaptive.advance(
+                self._clock(), params, silent=silence,
+                unavailable=not enabled or bool(self._bypass_on),
+            ))
 
         if self.mono:
             by_id = {rec.param_id: self._values[rec.index] for rec in self._params}

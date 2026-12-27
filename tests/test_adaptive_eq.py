@@ -37,7 +37,37 @@ class TestAdaptive(unittest.TestCase):
         self.assertEqual(read(10, max_cut_db=1)['adaptive_eq.gain_5_db'], -1)
         self.assertGreater(read(10, target_3_db=2)['adaptive_eq.gain_3_db'], 1)
         self.assertLess(read(2,speed=1)['adaptive_eq.gain_5_db'],read(2)['adaptive_eq.gain_5_db'])
-        self.assertTrue(all(math.isnan(v) for v in read(50).values()))
+        self.assertTrue(all(v == 0 for v in read(50).values()))
+
+    def test_silence_button_and_scheduled_pause(self):
+        for manual, start in ((True, 22.), (False, 48.)):
+            with self.subTest(manual=manual):
+                signal = AdaptiveDemo(0.)
+                params = dict(self.p, target_1_db=6., target_2_db=-6.)
+                active = signal.advance(start - .1, params)
+                if manual:
+                    self.assertLess(active["adaptive_eq.held_5_db"], 0)
+                for seconds in (0., 2.95, 3., 3.25, 3.9):
+                    frame = signal.advance(start + seconds, params, silent=manual)
+                    for key, value in active.items():
+                        expected = max(0., abs(value) - max(0., seconds - 3.))
+                        self.assertAlmostEqual(frame[key], 0. if ".held_" in key
+                                               else math.copysign(expected, value))
+                if manual:
+                    self.assertTrue(all(v == 0 for v in
+                                        signal.advance(start + 8, params, True).values()))
+                else:
+                    signal.advance(52.1, params)
+                    self.assertIsNone(signal.quiet_since)
+
+    def test_quiet_sources_overlap(self):
+        signal = AdaptiveDemo(0.)
+        params = dict(self.p, target_1_db=6.)
+        signal.advance(46., params)
+        signal.advance(47., params, True)
+        self.assertAlmostEqual(signal.advance(51., params)["adaptive_eq.gain_1_db"], 2.)
+        self.assertTrue(all(math.isnan(v) for v in
+                            signal.advance(51.5, params, True, unavailable=True).values()))
 
     def test_unavailable(self):
         mod = self.mod
