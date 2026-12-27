@@ -3278,8 +3278,12 @@
       show(s.mean);
     }
     card._syncCompression = sync;
-    slider.onpointerdown = ()=>{drag=snapshot();};
+    // Chromium can deliver pointerdown even while the range is disabled.
+    slider.onpointerdown = ()=>{
+      if (!slider.disabled && !card._compressing) drag=snapshot();
+    };
     slider.oninput = ()=>{
+      if (card._compressing) return;
       drag ||= snapshot();
       if (drag) show(drag.mean+slider.valueAsNumber*drag.step);
     };

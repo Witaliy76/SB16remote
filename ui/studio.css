@@ -569,10 +569,19 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
 .mono-flip i{margin-left:auto}
 #strips.studio [data-strip=mono]:not(.sg-editor) .plist{display:contents}
 [data-strip=mono]:not(.sg-editor) .mono-flip{order:5}
-#strips.studio [data-strip=mono].sg-editor .plist{display:grid;grid-template-columns:1fr auto;align-items:end;gap:8px 18px}
-.sg-editor [data-id="mono.mode"],.sg-editor .mono-route{grid-column:1/-1}
-.sg-editor .mono-flip{min-height:34px;font-size:15px}
+#strips.studio [data-strip=mono].sg-editor .plist{display:contents}
+.sg-editor .mono-flip{min-height:24px;font-size:15px}
 .sg-editor .mono-meters{flex-basis:154px}
+#strips.studio [data-strip=mono].sg-editor .adv-toggle{
+  order:6;flex:none;background:linear-gradient(#185b31,#092614);color:white;padding:5px 10px
+}
+#strips.studio [data-strip=mono].sg-editor [data-id="mono.polarity"]{order:7;flex:none}
+@media(max-height:700px){
+  #strips.studio [data-strip=mono].sg-editor{gap:3px;padding-bottom:4px}
+  .sg-editor .mono-route svg{height:clamp(62px,13vh,92px)}
+  .sg-editor .mono-meters{flex-basis:112px}
+  .sg-editor .mono-choice button{min-height:26px}
+}
 @media(max-width:1150px){
   #app:has(.studio) .topbar{flex-wrap:wrap;gap:4px}
   .topbar .tb-sep{display:none}
@@ -610,3 +619,22 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
 /* The disclosure and its contents stay together after the input meters. */
 #strips.studio [data-strip=mono]:not(.sg-editor) .adv-toggle{order:6}
 #strips.studio [data-strip=mono]:not(.sg-editor) [data-id="mono.polarity"]{order:7}
+#strips.studio [data-strip=mono].sg-editor .adv-toggle{font-size:13px}
+.sg-editor[data-strip=mono] .adv-mark::after{display:none}
+@media(min-width:780px) and (max-height:580px){
+  #strips.studio .strip.sg-editor[data-strip=mono]{
+    display:grid;grid-template-columns:1fr 1fr;column-gap:12px;
+    grid-template-rows:auto auto minmax(75px,1fr) auto auto auto
+  }
+  .sg-editor[data-strip=mono] .strip-sep{display:none}
+  .sg-editor[data-strip=mono] .strip-h{grid-area:1/1/2/-1}
+  .sg-editor [data-id="mono.mode"]{grid-area:2/1}
+  .sg-editor .mono-route{grid-area:3/1}
+  .sg-editor .mono-route svg{height:100%}
+  .sg-editor .mono-flip{grid-area:4/1}
+  .sg-editor .mono-source{grid-area:2/2;align-self:end}
+  .sg-editor .mono-meters{grid-area:3/2/5/3;margin-top:0;font-size:13px;gap:2px}
+  .sg-editor[data-strip=mono] .adv-toggle{grid-area:5/1/6/-1}
+  .sg-editor [data-id="mono.polarity"]{grid-area:6/1/7/-1}
+  #strips.studio .sg-editor[data-strip=mono] .mono-choice button{font-size:13px;min-height:24px}
+}

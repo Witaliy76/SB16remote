@@ -43,7 +43,21 @@ def layouts(page, mono):
                     assert page.locator("#logClear").bounding_box()["y"] == page.locator("#logPause").bounding_box()["y"]
                 page.screenshot(path=str(folder/(name+".png")))
                 if state=="journal": page.click("#logToggle")
-                if state=="editor": page.keyboard.press("Escape")
+                if state=="editor":
+                    editor=page.locator('.sg-editor[data-strip="mono"]')
+                    polarity=editor.locator('[data-id="mono.polarity"]')
+                    toggle=editor.locator(".adv-toggle")
+                    assert not polarity.is_visible()
+                    toggle.click()
+                    assert polarity.is_visible()
+                    polarity.scroll_into_view_if_needed()
+                    row,button=polarity.bounding_box(),toggle.bounding_box()
+                    assert 0 <= row["y"]-button["y"]-button["height"] <= 12
+                    assert button["y"]>=0 and row["y"]+row["height"]<=height
+                    page.screenshot(path=str(folder/(name+"-open.png")))
+                    toggle.click()
+                    assert not polarity.is_visible()
+                    page.keyboard.press("Escape")
                 if state=="advanced": page.click('[data-strip="mono"] .adv-toggle')
     page.set_viewport_size(dict(width=1280,height=800))
 
