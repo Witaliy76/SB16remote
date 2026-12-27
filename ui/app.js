@@ -913,6 +913,8 @@
         }
       }
     }
+    // Keep DOM tab order and visual order identical, including the narrow editor.
+    list.prepend(targets,note,panel.querySelector(".ae-legend"));
     card.syncAdaptive = items => {
       const mode=items["adaptive_eq.speed"]?.value;
       speed.forEach((b,i)=>b.setAttribute("aria-pressed",String(mode===i)));
@@ -937,7 +939,7 @@
       const c=canvas.getContext("2d");
       c.setTransform(scale,0,0,scale,0,0);
       c.clearRect(0,0,w,h);
-      const left=21,dx=(w-left)/5,top=9,half=(h-51)/2,zero=half+top;
+      const left=parseFloat(getComputedStyle(panel).getPropertyValue("--ae-axis")),dx=(w-left)/5,top=9,half=(h-51)/2,zero=half+top;
       const y=v=>zero-half*v/6;
       c.textAlign="center";c.textBaseline="middle";
       c.font="11px Segoe UI, sans-serif";

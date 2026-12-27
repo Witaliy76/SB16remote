@@ -69,6 +69,21 @@ def run(page, directory, mono, adaptive):
                     assert layout[0]<=1 and not layout[1] and layout[2]<=1 and layout[3]>w*.45
                     if view=="editor":
                         assert card.locator('.ae-key:visible').count()==18
+                        # All five targets must be visible and centered on their meters.
+                        assert card.evaluate("""e=>{
+                          const canvas=e.querySelector('.ae-meter'), r=canvas.getBoundingClientRect();
+                          const axis=parseFloat(getComputedStyle(e).getPropertyValue('--ae-axis'));
+                          const rows=[...e.querySelectorAll('.ae-targets .prow')];
+                          return rows.length===5 && r.top>=e.querySelector('.strip-h').getBoundingClientRect().bottom-1 &&
+                            rows.every((row,i)=>{
+                              const v=row.querySelector('.pval').getBoundingClientRect();
+                              const x=r.left+canvas.clientLeft+axis+(i+.5)*(canvas.clientWidth-axis)/5;
+                              const keys=[...row.querySelectorAll('.ae-key')];
+                              return Math.abs(x-v.left-v.width/2)<2 && v.top>=r.bottom &&
+                                row.getBoundingClientRect().bottom<=e.getBoundingClientRect().bottom &&
+                                keys.every(k=>Math.abs(k.getBoundingClientRect().top+k.offsetHeight/2-v.top-v.height/2)<2);
+                            });
+                        }"""),name
                         protection = card.locator('[data-id="adaptive_eq.protect_db"]')
                         expected = "Если полоса резко" if code=="ru" else "If a band suddenly"
                         assert expected in protection.get_attribute("title")

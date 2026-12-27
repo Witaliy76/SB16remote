@@ -622,20 +622,32 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
 #strips.studio [data-strip=adaptive_eq] .pctl input{width:100%;min-width:0}
 #strips.studio [data-strip=adaptive_eq] .pval{font:600 13px "Segoe UI",sans-serif;min-width:62px;text-align:center;background:#061619;color:var(--cyan);padding:3px}
 #strips.studio [data-id="adaptive_eq.color_db"] .pctl:after{content:"";position:absolute;left:var(--zero);top:0;bottom:0;background:#fff9;width:1px;pointer-events:none}
-.ae-panel{min-height:0;display:flex;flex-direction:column;flex:1 0 165px;gap:5px}
+[data-strip=adaptive_eq]{--ae-axis:21px}
+.ae-panel{min-height:0;display:flex;flex-direction:column;flex:1 0 145px;gap:5px}
 .ae-meter{contain:size;display:block;width:100%;height:0;flex:1;min-height:145px;background:linear-gradient(#071c19,#060a0a);border:1px solid #536363;border-radius:6px}
 .ae-note{text-align:center;color:#cadbd9;font-size:12px}
 .strip:not(.sg-editor) :is(.ae-extra,.ae-targets){display:none}
-.sg-editor .ae-panel{flex-basis:205px}
+.sg-editor .ae-panel{flex-basis:clamp(145px,26vh,220px)}
 .sg-editor .ae-extra,.sg-editor .ae-targets{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px 0;border-top:1px solid #527064}
-.sg-editor .ae-targets{grid-template-columns:repeat(5,1fr)}
+.sg-editor .ae-targets{
+  grid-template-columns:repeat(5,minmax(0,1fr));column-gap:0;row-gap:3px;
+  padding:0 1px 5px calc(var(--ae-axis) + 1px);border-top:0;
+}
+.sg-editor .ae-targets .prow{border-radius:5px;padding-block:2px}
+.sg-editor .ae-targets .prow:is(:hover,:focus-within){background:#194130}
+.sg-editor .ae-label{text-align:center;font-size:12px}
+@media(max-width:900px){
+  #strips.studio .sg-editor[data-strip=adaptive_eq] .ae-targets .prow{gap:2px}
+  .ae-targets .ae-key{min-width:24px;padding:2px}
+  #strips.studio .sg-editor[data-strip=adaptive_eq] .ae-targets .pval{min-width:54px}
+}
 .ae-label{grid-column:1/-1;color:var(--green)}
 :is(.ae-extra,.ae-targets) .plab{flex-basis:100%;text-align:center}
 :is(.ae-extra,.ae-targets) .pctl{display:none}
 .ae-key{border:1px solid #76817c;border-radius:5px;color:white;background:linear-gradient(#3c4243,#141715);min-width:29px;min-height:27px;cursor:pointer}
 .ae-key:hover,.ae-key[aria-pressed=true]{color:#beff96;border-color:#76df66;background:#174420}
 .ae-key:disabled{opacity:.5}
-@media(max-width:920px){.sg-editor .ae-extra,.sg-editor .ae-targets{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:920px){.sg-editor .ae-extra{grid-template-columns:repeat(3,1fr)}}
 [data-id="adaptive_eq.speed"] .pval{display:none}
 #strips.studio [data-strip=adaptive_eq] .pval:after{content:" dB";font-size:11px}
 html[lang=ru] #strips.studio [data-strip=adaptive_eq] .pval:after{content:" дБ"}
