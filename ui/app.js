@@ -851,7 +851,7 @@
     else card.querySelector(".mono-meters").before(route);
     const source = document.createElement("div");
     source.className = "mono-source";
-    languages.bind(source, "monoSource", "Вход до Mono · 10 с");
+    languages.bind(source, "monoSource", "Совпадение L и R, последние 10 с");
     card.querySelector(".mono-meters").before(source);
     const flip = card.querySelector('[data-mono-meter="mono.flipped"]').parentElement;
     flip.className = "mono-flip";
@@ -949,9 +949,9 @@
     ctx.stroke();
   }
 
-  // Demo-only sink. Do not infer pairs from correlation or enable on a real link.
-  function demoScopeAvailable() {
-    return lastState?.demo && !!(lastState.demo_scope_caps & (1 << 25));
+  // Demo and hardware have distinct data sources. Never synthesize missing pairs.
+  function scopeAvailable() {
+    return lastState?.demo ? !!(lastState.demo_scope_caps & (1 << 25)) : !!lastState?.scope_pair_available;
   }
 
   function setupScope(row) {
@@ -969,7 +969,7 @@
     canvas.hidden = true;
     row.append(canvas);
     button.onclick = () => {
-      if (!demoScopeAvailable()) return;
+      if (!scopeAvailable()) return;
       canvas.hidden = !canvas.hidden;
       button.setAttribute("aria-pressed",String(!canvas.hidden));
       row.classList.toggle("show-scope",!canvas.hidden);
@@ -978,7 +978,7 @@
   }
 
   function scopeVisible(canvas) {
-    if (!demoScopeAvailable() || !lastState.port_open || lastState.link_status !== "online" ||
+    if (!scopeAvailable() || !lastState.port_open || lastState.link_status !== "online" ||
         document.hidden || !canvas.isConnected || canvas.hidden || canvas.closest("[inert]")) return false;
     const r = canvas.getBoundingClientRect(), grid = els.strips.getBoundingClientRect();
     return r.width>0 && r.height>0 && r.bottom>grid.top && r.top<grid.bottom;
@@ -990,7 +990,7 @@
     const button = card.querySelector(".mono-view");
     if (!button) return;
     const canvas = card.querySelector(".mono-scope");
-    button.hidden = !demoScopeAvailable();
+    button.hidden = !scopeAvailable();
     if (button.hidden) {
       canvas.hidden = true;
       button.setAttribute("aria-pressed","false");
@@ -1001,14 +1001,17 @@
       if (canvas._frames?.length) canvas.getContext("2d").clearRect(0,0,canvas.width,canvas.height);
       canvas._frames = [];
       canvas._stamp = 0;
-      if (!valid || !scopeVisible(canvas)) return;
+      if (!valid || !scopeVisible(canvas)) {
+        scopeRequest = null;
+        return;
+      }
     }
     if (scopeRequest || now<nextScope || Object.values(lastState.param_live?.by_id || {}).some(item=>item?.pending != null)) return;
     nextScope = now+1000/15;
     const ticket = {};
     scopeRequest = ticket;
     const timeout = setTimeout(()=>{if(scopeRequest===ticket) scopeRequest=null;},500);
-    call("demo_scope_pair").then(data=>{
+    call(lastState.demo ? "demo_scope_pair" : "scope_pair").then(data=>{
       if (scopeRequest!==ticket || !scopeVisible(canvas) || performance.now()-now>=500) return;
       if (!Array.isArray(data) || data.length!==128 ||
           !data.every(v=>Number.isInteger(v) && v>=-32768 && v<=32767)) return;
@@ -1099,7 +1102,7 @@
     const flag = values?.["mono.flipped"];
     const source = card.querySelector(".mono-source");
     if (source) {
-      const key = card.querySelector(".mono-scope")?.hidden === false ? "scopeSource" : "monoSource";
+      const key = card.querySelector(".mono-scope")?.hidden === false ? (lastState?.demo ? "scopeSource" : "scopeLive") : "monoSource";
       languages.bind(source,key);
     }
     if (route) {
@@ -2222,7 +2225,7 @@
         && Math.abs(Number(item.value) - Number(loc.preview)) < 1e-6) {
       const unchangedSettled = item.status === "unchanged";
       if (unchangedSettled || !gesturing) {
-        studioEvent(id,(unchangedSettled ? localText("без изменений · ") : localText("подтверждено · "))+(localText(item.text) ?? item.value));
+        if (!loc.compression) studioEvent(id,(unchangedSettled ? localText("без изменений · ") : localText("подтверждено · "))+(localText(item.text) ?? item.value));
         delete paramLocalById[id];
         loc = undefined;
       }
@@ -2255,7 +2258,7 @@
       && !showPending
       && paramWriteSettled(item);
     if (authWins) {
-      if (loc.gen != null) studioEvent(id,localText("подтверждено · ")+(localText(item.text) ?? item.value));
+      if (loc.gen != null && !loc.compression) studioEvent(id,localText("подтверждено · ")+(localText(item.text) ?? item.value));
       if (control && paramGesture === control) {
         disarmParamGesture(control, control._paramGestureToken);
       }
@@ -2790,7 +2793,7 @@
     }
   }
 
-  async function sendParam(id, value, control) {
+  async function sendParam(id, value, control, compression) {
     const token = control && control._paramGestureToken;
     const ctx = paramContextForIntent(id);
     const liveAtSend = liveItemForId(id);
@@ -2804,10 +2807,11 @@
       confirmedText: liveAtSend && liveAtSend.text != null ? liveAtSend.text : null,
     };
     paramLocalById[id] = intent;
-    studioEvent(id,localText("запрос · ")+Number(Number(value).toFixed(4)));
+    intent.compression = compression;
+    if (!compression) studioEvent(id,localText("запрос · ")+Number(Number(value).toFixed(4)));
     let res;
     try {
-      res = await call("set_param", id, value);
+      res = await call("set_param", id, value, ...(compression ? [compression] : []));
     } catch (e) {
       res = { ok: false, reason: "exception" };
     }
@@ -3291,13 +3295,14 @@
       drag = null;
       let done = 0;
       const n = start.bands.length;
+      const gesture = String(performance.now());
       try {
         for (const b of start.bands) {
           const now = snapshot();
           if (!now || now.key!==start.key || now.bands[done].value!==b.value) break;
           const value = quantizeParamValue(b.value-delta,b.min,b.max,b.step);
           note.textContent = localText("Подтверждено ")+done+" / "+n;
-          const res = await sendParam(b.id,value,b.el);
+          const res = await sendParam(b.id,value,b.el,gesture);
           if (!res?.ok || res.generation==null) break;
           let confirmed = false;
           for (let j=0;j<80 && host.isConnected;j++) {
@@ -3312,6 +3317,11 @@
           done++;
         }
       } finally {
+        if (done===n) {
+          const mean = -start.bands.reduce((sum,b)=>sum+liveItemForId(b.id).value,0)/n;
+          studioEvent("Compression",Number(start.mean.toFixed(2))+" → "+Number(mean.toFixed(2))+
+            (document.documentElement.lang==="ru"?" дБ":" dB"));
+        }
         if (host.isConnected) card._compressing = false;
         note.textContent = done===n ? "" : localText("Подтверждено ")+done+" / "+n+localText(". Проверь пороги.");
         sync();
@@ -3430,7 +3440,9 @@
     const list = document.getElementById("studioEntries");
     if (!list || !list.prepend) return;
     const line = document.createElement("li");
-    line.textContent = new Date().toLocaleTimeString()+"  "+id+" · "+message;
+    const offset = /^multiband\.thr_(\d+)_ofs_db$/.exec(id);
+    if (offset) id=languages.t("ui.band."+offset[1]+".threshold",id);
+    line.textContent = new Date().toLocaleTimeString()+"  "+id+(id==="Compression"?": ":" · ")+message;
     list.prepend(line);
     if (list.childElementCount>100) list.lastElementChild.remove();
     document.getElementById("studioEvents").textContent = languages.t("actions","Действия")+" · "+list.childElementCount;

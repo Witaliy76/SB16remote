@@ -151,6 +151,7 @@ class PultBridge:
         self._sound_last_emit: Dict[str, float] = {}
         self._module_ext_window_at = 0.0
         self._module_ext_pending: Dict[str, float] = {}
+        self._compression_log = None
         self._param_action_from: Dict[str, float] = {}
         self._refusal_last: Dict[str, tuple] = {}
         self._vol_journal: Optional[Dict[str, int]] = None
@@ -566,6 +567,7 @@ class PultBridge:
         self._model_columns = None
         self._param_write = {}
         self._param_write_gen = {}
+        self._compression_log = None
         self._param_action_from = {}
         self._module_ext_pending = {}
         self._peak_acc = None
@@ -688,6 +690,16 @@ class PultBridge:
 
     # ---- JS API -----------------------------------------------------------
 
+    def scope_pair(self):
+        """No bridge lock across the wait for the dedicated serial thread."""
+        transport = self._transport
+        if self.demo or transport is None or not transport.scope_available():
+            return None
+        data = transport.scope_pair()
+        if transport is self._transport and transport.scope_available():
+            return data
+        return None
+
     def demo_scope_pair(self):
         """Read the demo input snapshot only. No transport requests."""
         with self._lock:
@@ -706,6 +718,8 @@ class PultBridge:
             st = dict(self._state)
             if self.demo and self.demo_mono and self._demo_module is not None:
                 st["demo_scope_caps"] = self._scope_caps
+            elif not self.demo and self._transport is not None:
+                st["scope_pair_available"] = self._transport.scope_available()
             meters = st.get("meters")
             meters_at = float(st.get("meters_at") or 0.0)
             logs = st.get("logs") or []
@@ -887,7 +901,7 @@ class PultBridge:
             f"param:{pid}", f"{self._param_title_unlocked(pid)}: {err_text}"
         )
 
-    def set_param(self, param_id: Any, value: Any) -> dict:
+    def set_param(self, param_id: Any, value: Any, compression=None) -> dict:
         """Queue one §10 write. The module's PARAM, not this call, is the value."""
         try:
             pid = str(param_id)
@@ -937,6 +951,9 @@ class PultBridge:
             if known is not None:
                 # Value before the gesture; kept until its journal line is written.
                 self._param_action_from.setdefault(pid, float(known))
+            # Journal metadata stays local. It never changes the write intent.
+            if isinstance(compression, str) and compression and len(compression) <= 64:
+                self._mark_compression(pid, wgen, compression)
             self._param_write[pid] = {
                 "status": "pending",
                 "pending": float(number),
@@ -1892,7 +1909,8 @@ class PultBridge:
                 self._eq_config_epoch += 1
                 self._request_eq_curve_refresh_unlocked()
             if kind == "confirmed" and entry.get("confirmed") is not None:
-                self._schedule_param_action_unlocked(spid, float(entry["confirmed"]))
+                if not self._confirm_compression(spid, wire_gen, entry["confirmed"]):
+                    self._schedule_param_action_unlocked(spid, float(entry["confirmed"]))
             elif kind not in ("pending", "readback") and entry.get("error"):
                 if f"param:{spid}" not in self._action_defer:
                     self._param_action_from.pop(spid, None)
@@ -2513,6 +2531,46 @@ class PultBridge:
         text = ui_model.format_value(param, value)
         unit = labels.unit_for(pid) or str(getattr(param, "unit", "") or "")
         return f"{text} {unit}" if unit else text
+
+    def _mark_compression(self, pid, generation, token):
+        n = {"eco": 3, "normal": 4, "hq": 6}.get(self._quality_value_unlocked())
+        if not n:
+            return
+        ids = [f"multiband.thr_{i}_ofs_db" for i in range(1, n+1)]
+        if pid not in ids:
+            return
+        if not self._compression_log or self._compression_log["token"] != token:
+            params = self._model.by_id()
+            if pid != ids[0] or not all(k in params for k in ids):
+                return
+            values = {k: self._model.value(params[k].index) for k in ids}
+            if any(v is None for v in values.values()):
+                return
+            self._compression_log = dict(token=token, before=-sum(values.values())/n,
+                                         values=values, done=set())
+        self._compression_log["pending"] = (pid, generation)
+
+    def _confirm_compression(self, pid, generation, value):
+        group = self._compression_log
+        if not group or group.get("pending") != (pid, generation):
+            return False
+        group.pop("pending")
+        self._param_action_from.pop(pid, None)
+        group["values"][pid] = value
+        group["done"].add(pid)
+        n = len(group["values"])
+        done = len(group["done"])
+        key = "compression:" + group["token"]
+        if done == n:
+            self._action_defer.pop(key, None)
+            old, new = round(group["before"], 2), round(-sum(group["values"].values())/n, 2)
+            self._append_log("LOG", f"Compression: {old or 0:g} → {new or 0:g} дБ", cat="action")
+            self._compression_log = None
+        else:
+            # One partial result if the sequential write stops before the last band.
+            self._defer_action_log_unlocked(key, f"Compression: подтверждено {done}/{n}",
+                                            level="WARN", delay_s=6.)
+        return True
 
     def _schedule_param_action_unlocked(self, pid: str, value: float) -> None:
         old = self._param_action_from.get(pid)

@@ -7,6 +7,7 @@ import hashlib
 import logging
 import socket
 import threading
+import struct
 import time
 from typing import Callable, List, Optional, Protocol
 
@@ -150,6 +151,9 @@ class PultTransport:
         self._opened_port: Optional[str] = None
         self._ser: Optional[SerialLike] = None
         self._dec = codec.SlipDecoder()
+        self._scope_lock = threading.Lock()
+        self._scope_ticket = None
+        self._scope_next = 0.
         self._seq = 0
         self._tx_dropped = 0
         self._connected = False
@@ -564,6 +568,66 @@ class PultTransport:
         self._eq_curve.reset()
         self._safe_cb("on_eq_curve", None)
         self._publish_eq_diag(self._eq_curve.diagnostics())
+
+    def scope_available(self) -> bool:
+        caps = self._dsp_caps
+        return bool(self._connected and self._link_ready and self._traffic_ready()
+                    and caps is not None and caps.has(1 << 25))
+
+    def scope_pair(self):
+        """One short-lived UI demand. Only the transport thread touches serial."""
+        with self._scope_lock:
+            now = self._clock()
+            if not self.scope_available() or self._scope_ticket or now < self._scope_next:
+                return None
+            ticket = dict(ready=threading.Event(), created=now, seq=None, data=None)
+            self._scope_ticket = ticket
+        ticket["ready"].wait(.5)
+        return ticket["data"]
+
+    def _finish_scope(self, data=None):
+        # Caller holds _scope_lock. Reset also wakes waiters on disconnect.
+        ticket, self._scope_ticket = self._scope_ticket, None
+        if ticket:
+            ticket["data"] = data
+            ticket["ready"].set()
+
+    def _tick_scope(self, now):
+        with self._scope_lock:
+            ticket = self._scope_ticket
+            if ticket is None:
+                return
+            if not self.scope_available():
+                self._finish_scope()
+                return
+            if ticket["seq"] is not None:
+                if now >= ticket["deadline"]:
+                    self._finish_scope()
+                return
+            if (now - ticket["created"] >= 1/15 or self._write_recovery
+                    or self._pending_vol is not None or self._param_queue or self._block_queue
+                    or self._bypass_queue or self._params.pending or self._blocks.pending
+                    or self._bypass.pending or self._outstanding_requests()):
+                self._finish_scope()
+                return
+            seq = self._send_frame(0x58, b"\x01\x03\x80\x00", 0)
+            if seq is None:
+                self._finish_scope()
+                return
+            ticket.update(seq=seq, deadline=now+.5)
+            self._scope_next = now + 1/15
+
+    def _accept_scope(self, frame):
+        with self._scope_lock:
+            t = self._scope_ticket
+            if (not t or t["seq"] != frame.seq or not self.scope_available()
+                    or self._clock() >= t["deadline"] or len(frame.payload) != 274):
+                return
+            _, kind, channel, encoding, flags, rate, total, first, count, size = (
+                struct.unpack_from("<HBBBBIHHHH", frame.payload))
+            if rate and (kind, channel, encoding, flags, total, first, count, size) == (
+                    1, 3, 1, 1, 128, 0, 128, 256):
+                self._finish_scope(list(struct.unpack_from("<128h", frame.payload, 18)))
 
     def _send_get_eq_curve(self, slot: int, n_points: int) -> Optional[int]:
         if self._outstanding_requests() >= self._max_inflight():
@@ -2025,6 +2089,9 @@ class PultTransport:
 
     def _reset_device_state(self) -> None:
         self._dsp_caps = None
+        with self._scope_lock:
+            self._finish_scope()
+            self._scope_next = 0.
         self._device_state_armed = False
         self._device_state_done = True
         self._device_read_queue = []
@@ -2680,6 +2747,7 @@ class PultTransport:
         self._tick_blocks(now)
         self._tick_write_recovery_bypass(now)
         self._tick_bypass(now)
+        self._tick_scope(now)
         if now - self._last_stats_at >= 1.0:
             self._last_stats_at = now
             self._safe_cb("on_stats", {
@@ -2954,6 +3022,8 @@ class PultTransport:
             lg = self._unpack_log_dict(f.payload)
             if lg:
                 self._safe_cb("on_log", lg)
+        elif f.type == 0xC7:
+            self._accept_scope(f)
         elif f.type == proto_v1.MSG_EQ_CURVE:
             gate_ok, reason = self._eq_curve_gate()
             slot = self._eq_request_slot()

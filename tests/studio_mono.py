@@ -117,6 +117,8 @@ def run(page, directory, mono, baseline):
             polarity = card.locator('[data-id="mono.polarity"]')
             assert not polarity.is_visible()
             card.locator(".adv-toggle").click()
+            gap = card.evaluate("""c => c.querySelector('[data-id="mono.polarity"]').getBoundingClientRect().top - c.querySelector(".adv-toggle").getBoundingClientRect().bottom""")
+            assert -1 <= gap <= 12, gap
             assert polarity.is_visible()
             if not baseline:
                 assert len(card.locator("select").all()) == 2

@@ -606,3 +606,7 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
   #strips.studio .sg-editor.strip-out .vol-btns button{font-size:12px;padding:2px 6px}
   #strips.studio .sg-editor.strip-out .lufs-box{gap:1px;padding:2px}
 }
+
+/* The disclosure and its contents stay together after the input meters. */
+#strips.studio [data-strip=mono]:not(.sg-editor) .adv-toggle{order:6}
+#strips.studio [data-strip=mono]:not(.sg-editor) [data-id="mono.polarity"]{order:7}
