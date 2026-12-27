@@ -57,6 +57,21 @@ def D(pid, ptype, scale, pmin, pmax, pdef, step, unit, group, advanced,
 #                        advanced, smooth_ms, enum_items)
 Chain = Tuple[Tuple[str, str, Tuple[tuple, ...]], ...]
 
+def _db(key, lo, hi, default, step=.1, advanced=True):
+    return D(key, 0, 0, lo, hi, default, step, "dB", "Adaptive EQ", advanced, 50., ())
+
+
+ADAPTIVE_EQ = ("adaptive_eq", "dfe.adaptive_eq", (
+    _db("color_db", -3., 3., -1.5, advanced=False),
+    D("amount", 0, 0, 0., 100., 70., 1., "%", "Adaptive EQ", False, 50., ()),
+    D("speed", 3, 0, 0., 1., 0., 1., "", "Adaptive EQ", True, 0., ("Calm", "Fast")),
+    _db("max_boost_db", 0., 6., 3.),
+    _db("max_cut_db", 0., 6., 3.),
+    *(_db(f"target_{i}_db", -6., 6., 0.) for i in range(1, 6)),
+    _db("protect_db", 3., 12., 6., .5),
+))
+
+
 MONO: Tuple[str, str, Tuple[tuple, ...]] = ("mono", "dfe.mono", (
     D("mode", 3, 0, 0.0, 3.0, 0.0, 1.0, "", "Моно", False, 20.0, ('Stereo', 'Mono', 'Mono L', 'Mono R')),
     D("polarity", 3, 0, 0.0, 2.0, 1.0, 1.0, "", "Моно", True, 20.0, ('Normal', 'Auto', 'Invert R')),

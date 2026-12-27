@@ -53,3 +53,35 @@ class InputDemo:
                 self.hold = 0.
         flip = polarity == 2 or (polarity == 1 and mode == 1 and self.reverse)
         return {"mono.corr":corr, "mono.loss_db":loss, "mono.flipped":float(flip)}
+
+
+class AdaptiveDemo:
+    """Silent UI fixture. Four stations, twelve seconds each, then a short pause."""
+    scenes = ((1, .6, 0, -2, -4), (0, -1, -.5, 2, 5),
+              (-5, -2, 1, 2, 1), (.2, -.2, .1, 0, .1))
+
+    def __init__(self, now):
+        self.start = self.last = now
+        self.balance = [0.] * 5
+
+    def advance(self, now, params, muted=False):
+        elapsed = (now - self.start) % 52
+        dt = max(0., now - self.last)
+        self.last = now
+        scene = int(elapsed // 12)
+        rate = 1 - math.exp(-3 * dt / (2 if params["speed"] else 10))
+        result = {}
+        for i in range(5):
+            gain = held = math.nan
+            if scene < len(self.scenes) and not muted:
+                target = self.scenes[scene][i] + .23 * math.sin(now * 2 + i)
+                self.balance[i] += rate * (target - self.balance[i])
+                want = (self.balance[i] + params[f"target_{i+1}_db"]) * params["amount"] / 100
+                gain = min(params["max_boost_db"], max(-params["max_cut_db"], want))
+                held = 0.
+                if scene == 1 and i == 4:
+                    held = -min(max(0., gain), max(0., (8 - params["protect_db"]) / 2))
+                    gain += held
+            result[f"adaptive_eq.gain_{i+1}_db"] = gain
+            result[f"adaptive_eq.held_{i+1}_db"] = held
+        return result

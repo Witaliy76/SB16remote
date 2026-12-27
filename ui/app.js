@@ -798,6 +798,195 @@
   var EMPTY_LIM = { gr_db: null, clips_total: null };
   var EMPTY_LUFS = { m: null, s: null, station: null, station_valid: false };
 
+  // Optional model slot. Reuse normal parameter rows, gestures and readback.
+  function setupAdaptive(card, col) {
+    languages.bind(card.querySelector("h2"),"aeTitle",col.title);
+    const list = card.querySelector(".plist");
+    const make = (parent, tag, cls) => {
+      const node = document.createElement(tag);
+      node.className = cls;
+      parent.appendChild(node);
+      return node;
+    };
+    const panel = make(card, "div", "ae-panel");
+    card.insertBefore(panel, list);
+    const canvas = make(panel, "canvas", "ae-meter");
+    canvas.dataset.aeHint = "aeMeter";
+    const note = make(panel, "div", "ae-note");
+    languages.bind(note, "aeNote");
+    languages.bind(make(panel,"div","ae-legend"),"aeLegend");
+    const extra = make(list, "div", "ae-extra");
+    const targets = make(list, "div", "ae-targets");
+    languages.bind(make(targets, "strong", "ae-label"), "aeTargets");
+    const speed = [];
+    for (const p of col.params) {
+      const row = list.querySelector('[data-id="'+p.id+'"]');
+      if (!row) continue;
+      const key = p.id.split(".")[1];
+      const target = key.startsWith("target_");
+      const value = row.querySelector(".pval");
+      const lab = row.querySelector(".plab");
+      lab.ondblclick = e => {
+        e.stopPropagation();
+        const ctl = row.querySelector("select,input");
+        if (ctl && !ctl.disabled && Number.isFinite(p.default)) sendParam(p.id,p.default,ctl);
+      };
+      const refreshHint = () => {
+        const name = languages.t("ae_"+key,p.name);
+        return parameterTooltip({...p,name})+"\n"+languages.t(row.dataset.aeHint);
+      };
+      row.makeTooltip = refreshHint;
+      lab.classList.remove("no-label","adv-mark");
+      languages.bind(lab, "ae_"+key, p.name);
+      row.dataset.aeHint = target ? "aeTargetHelp" : "aeHelp_"+key;
+      row.title = refreshHint();
+      for (const el of row.querySelectorAll(".plab,input,select")) el.title = row.title;
+      if (!p.advanced) {
+        list.insertBefore(row,extra);
+        if (key==="color_db") {
+          const ctl=row.querySelector(".pctl");
+          ctl.style.setProperty("--zero",(-p.min/(p.max-p.min)*100)+"%");
+        }
+        continue;
+      }
+      (target ? targets : extra).appendChild(row);
+      const control = row.querySelector("select,input");
+      if (!control) continue;
+      function button(text, value) {
+        const b = make(row,"button","ae-key");
+        b.type="button";
+        b.textContent=text;
+        b.disabled=control.disabled;
+        b.onclick=()=>{
+          if (!control.disabled) sendParam(p.id,value(),control);
+        };
+        return b;
+      }
+      if (key==="speed") {
+        p.enum.forEach((name,index)=>{
+          const b=button(name,()=>index);
+          languages.bind(b,"ae"+name,name);
+          speed.push(b);
+        });
+      } else {
+        // The bound range remains the only source of preview/confirmed state.
+        const change = v => {
+          if (!control.disabled && Number.isFinite(v))
+            sendParam(p.id,quantizeParamValue(v,p.min,p.max,p.step),control);
+        };
+        const entry=make(row,"input","ae-edit");
+        entry.type="number";
+        entry.min=p.min;
+        entry.max=p.max;
+        entry.step=p.step;
+        entry.hidden=true;
+        value.tabIndex=0;
+        value.setAttribute("role","button");
+        function begin() {
+          if(control.disabled) return;
+          entry.value=control.value;
+          entry.hidden=false;
+          value.hidden=true;
+          entry.focus();
+          entry.select();
+        }
+        value.onclick=begin;
+        value.onkeydown=e=>{if(e.key==="Enter") begin();};
+        entry.onblur=()=>{entry.hidden=true;value.hidden=false;};
+        entry.onkeydown=e=>{
+          if(e.key==="Escape" || e.key==="Enter"){
+            e.preventDefault();
+            e.stopPropagation();
+            if(e.key==="Enter") change(entry.valueAsNumber);
+            entry.blur();
+          }
+        };
+        value.onwheel=e=>{
+          if(document.activeElement!==value || !e.deltaY) return;
+          e.preventDefault();
+          change(Number(control.value)-Math.sign(e.deltaY)*p.step);
+        };
+        for (const dir of [-1,1]) {
+          const b=button(dir<0?"−":"+",()=>quantizeParamValue(
+            Number(control.value)+dir*p.step,p.min,p.max,p.step));
+          if (dir<0) row.insertBefore(b,row.querySelector(".pval"));
+        }
+      }
+    }
+    card.syncAdaptive = items => {
+      const mode=items["adaptive_eq.speed"]?.value;
+      speed.forEach((b,i)=>b.setAttribute("aria-pressed",String(mode===i)));
+      for(const row of list.querySelectorAll(".prow[data-advanced='1']")){
+        const ctl=row.querySelector("input,select");
+        for(const b of row.querySelectorAll(".ae-key"))
+          b.disabled=!ctl || ctl.disabled || !Number.isFinite(items[row.dataset.id]?.value);
+      }
+    };
+    const history=Array.from({length:5},()=>[]);
+    let sampled=-Infinity;
+    card.drawAdaptive = values => {
+      const now=performance.now();
+      const sample=now-sampled>=200;
+      if(sample && values) sampled=now;
+      const w=canvas.clientWidth,h=canvas.clientHeight;
+      if(!w||!h) return;
+      const scale=window.devicePixelRatio || 1;
+      if(canvas.width!==Math.round(w*scale)||canvas.height!==Math.round(h*scale)){
+        canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
+      }
+      const c=canvas.getContext("2d");
+      c.setTransform(scale,0,0,scale,0,0);
+      c.clearRect(0,0,w,h);
+      const left=21,dx=(w-left)/5,top=9,half=(h-51)/2,zero=half+top;
+      const y=v=>zero-half*v/6;
+      c.textAlign="center";c.textBaseline="middle";
+      c.font="11px Segoe UI, sans-serif";
+      for(const v of [-6,-3,0,3,6]){
+        c.fillStyle=v?"#2b393a":"#acbcbb";c.fillRect(left,y(v),w-left,1);
+        c.fillStyle="#cadae0";c.fillText(v>0?"+"+v:String(v),10,y(v));
+      }
+      const points=[];
+      const ru=document.documentElement.lang==="ru";
+      for(let i=0;i<5;i++){
+        const g=values?.["adaptive_eq.gain_"+(i+1)+"_db"];
+        const held=values?.["adaptive_eq.held_"+(i+1)+"_db"];
+        const valid=Number.isFinite(g),x=left+(i+.5)*dx,bw=Math.min(dx*.52,45);
+        const hist=history[i];
+        while(hist.length && hist[0].at<now-300000) hist.shift();
+        if(valid && sample) hist.push({at:now,v:g});
+        if(sample || !hist.length){
+          const a=hist.map(r=>r.v).sort((a,b)=>a-b);
+          hist.mid=(a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2;
+        }
+        const n=Math.max(6,Math.floor(half/5)),step=half/n;
+        for(let k=0;k<2*n;k++){
+          const up=k<n, pos=up?n-k-1:k-n;
+          const lit=valid && pos<Math.round((up?g:-g)*n/6);
+          c.fillStyle=lit?(up?"#86ff36":"#ffba32"):"#172d29";
+          c.fillRect(x-bw/2,top+k*step+1,bw,step-1);
+          if(valid && Number.isFinite(held) && held<=-.5 && k<Math.round(-held*n/6)){
+            c.fillStyle="#c1c8cc";c.fillRect(x-bw/2,top+k*step+1,lit?bw*.3:bw,step-1);
+          }
+        }
+        if(valid && Number.isFinite(hist.mid)) points[i]=[x,y(hist.mid)];
+        c.fillStyle="#d2dfdc";c.font="11px Segoe UI,sans-serif";
+        c.fillText(languages.t("ae_target_"+(i+1)+"_db").replace(/ (Гц|Hz)$/,""),x,h-30,dx-3);
+        c.fillStyle="#071416";c.fillRect(x-dx*.46,h-20,dx*.92,19);
+        c.fillStyle="#5ff6fa";c.font="bold 13px Segoe UI,sans-serif";
+        const rounded=valid ? Number(g.toFixed(1)) : 0;
+        const text=rounded.toFixed(1);
+        c.fillText(valid?(rounded>0?"+":"")+(ru?text.replace(".",","):text):"—",x,h-10,dx-2);
+      }
+      canvas.dataset.available=points.some(Boolean)?"yes":"no";
+      c.strokeStyle="#39eeff";c.lineWidth=2;c.beginPath();
+      points.forEach(([x,y],i)=>{
+        if(points[i-1]) c.lineTo(x,y);else c.moveTo(x,y);
+        c.moveTo(x-9,y);c.lineTo(x+9,y);c.moveTo(x,y);
+      });
+      c.stroke();
+    };
+  }
+
   function setupMono(card) {
     for (const id of ["mono.mode", "mono.polarity"]) {
       const row = card.querySelector('.prow[data-id="'+id+'"]');
@@ -984,6 +1173,13 @@
   }
 
   function applyWidgetMeters(w) {
+    const ae = els.strips?.querySelector('[data-strip="adaptive_eq"]');
+    if (ae) {
+      const state=lastState?.block_live?.by_name?.adaptive_eq;
+      const active=lastState?.port_open && state?.enabled && !state.auto_off &&
+        authoritativeBypassOn(lastState)!==1 && !["offline","no_reply"].includes(lastState.link_status);
+      ae.drawAdaptive?.(active ? w?.adaptive_eq : null);
+    }
     applyMono(w?.mono);
     paintBandLevels(w?.multiband);
     applyAgc(w && w.agc2 ? w.agc2 : EMPTY_AGC);
@@ -1884,7 +2080,8 @@
     }
     const pending = (item.status === "pending" || item.status === "readback"
       || item.status === "ambiguous") && item.pending != null;
-    const manualOn = pending ? !!Number(item.pending) : !!item.enabled;
+    const previewToggle = pending && !btn.closest?.('[data-strip="adaptive_eq"]');
+    const manualOn = previewToggle ? !!Number(item.pending) : !!item.enabled;
     if (item.auto_off) btn.classList.add("auto-off");
     if (!item.present) {
       btn.disabled = true;
@@ -2283,6 +2480,7 @@
       paintParamRowDisplay(row, item, {});
     }
     syncMultiband(document.querySelector('#strips [data-strip="multiband"]'),live.by_id["multiband.quality"]);
+    els.strips.querySelector('[data-strip="adaptive_eq"]')?.syncAdaptive?.(live.by_id);
     syncMono(els.strips.querySelector('[data-strip="mono"]'), live.by_id);
     syncAgc(document.querySelector('#strips [data-strip="agc2"]'),live.by_id["agc2.mode"]);
     studioSync(document.querySelector('section[data-strip="tone"]'));
@@ -3040,6 +3238,10 @@
 
     section.appendChild(buildParamList(col));
     if (col.slot_name === "mono") setupMono(section);
+    if (col.slot_name === "adaptive_eq") {
+      setupAdaptive(section,col);
+      return section;
+    }
     const adv = buildAdvancedToggle(col, section);
     if (adv) section.appendChild(adv);
     applyAdvancedVisibility(col.slot_name, section);
@@ -3248,6 +3450,8 @@
   }
 
   function studioHint(target) {
+    const ae=target.closest("[data-ae-hint]");
+    if (ae) return languages.t(ae.dataset.aeHint);
     const mono = target.closest("[data-mono-hint]");
     if (mono) return mono.title = languages.t(mono.dataset.monoHint);
     const id = target.closest("[data-param]")?.dataset.param || target.closest(".prow")?.dataset.id || "";
@@ -3363,7 +3567,7 @@
           if (e.target === button) closeEditor();
           return;
         }
-        if (e.target.closest(".sg-quick") || card._compressing) return;
+        if (e.target.closest(".sg-quick,[data-strip=adaptive_eq] .plab") || card._compressing) return;
         if (e.target !== button && e.target.closest("input,select,button,.pchip,.tog,.gear,label")) return;
         fitEditor();
         active = card;
