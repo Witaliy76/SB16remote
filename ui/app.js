@@ -710,6 +710,7 @@
         '</div>' +
         '<div class="m-lab">' + (i + 1) + '</div>';
       els.mbMeters.appendChild(col);
+      els.strips._meterSize?.observe(col.querySelector(".gr-body"));
     }
     while (els.mbMeters.querySelectorAll(".gr-col").length > n) {
       els.mbMeters.removeChild(els.mbMeters.lastElementChild);
@@ -947,12 +948,16 @@
         c.fillStyle=v?"#2b393a":"#acbcbb";c.fillRect(left,y(v),w-left,1);
         c.fillStyle="#cadae0";c.fillText(v>0?"+"+v:String(v),10,y(v));
       }
+      // CSS bars have a 1px border and 2px inset on each side.
+      const track = card.classList.contains("sg-editor") ? 0 :
+        parseFloat(els.strips.style.getPropertyValue("--studio-meter"));
+      const bw = track ? Math.min(dx-3,track-6) : Math.min(dx*.52,45);
       const points=[];
       const ru=document.documentElement.lang==="ru";
       for(let i=0;i<5;i++){
         const g=values?.["adaptive_eq.gain_"+(i+1)+"_db"];
         const held=values?.["adaptive_eq.held_"+(i+1)+"_db"];
-        const valid=Number.isFinite(g),x=left+(i+.5)*dx,bw=Math.min(dx*.52,45);
+        const valid=Number.isFinite(g),x=left+(i+.5)*dx;
         const hist=history[i];
         while(hist.length && hist[0].at<now-300000) hist.shift();
         if(valid && sample) hist.push({at:now,v:g});
@@ -960,14 +965,15 @@
           const a=hist.map(r=>r.v).sort((a,b)=>a-b);
           hist.mid=(a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2;
         }
-        const n=Math.max(6,Math.floor(half/5)),step=half/n;
+        const n=track ? Math.max(1,Math.floor((half+1)/6)) : Math.max(6,Math.floor(half/5)),step=track ? 6 : half/n;
         for(let k=0;k<2*n;k++){
           const up=k<n, pos=up?n-k-1:k-n;
           const lit=valid && pos<Math.round((up?g:-g)*n/6);
+          const barY=Math.round(up ? zero-(pos+1)*step+1 : zero+pos*step+1);
           c.fillStyle=lit?(up?"#86ff36":"#ffba32"):"#172d29";
-          c.fillRect(x-bw/2,top+k*step+1,bw,step-1);
-          if(valid && Number.isFinite(held) && held<=-.5 && k<Math.round(-held*n/6)){
-            c.fillStyle="#c1c8cc";c.fillRect(x-bw/2,top+k*step+1,lit?bw*.3:bw,step-1);
+          c.fillRect(x-bw/2,barY,bw,step-2);
+          if(valid && Number.isFinite(held) && held<=-.5 && k<Math.max(1,Math.round(-held*n/6))){
+            c.fillStyle="#c1c8cc";c.fillRect(x-bw/2,barY,lit?bw*.3:bw,step-2);
           }
         }
         if(valid && Number.isFinite(hist.mid)) points[i]=[x,y(hist.mid)];
@@ -3658,10 +3664,47 @@
     document.getElementById("studioEvents").textContent = languages.t("actions","Действия")+" · "+list.childElementCount;
   }
 
+  // Measure the slots, never the bars themselves. No layout reads per meter frame.
+  function watchMeterWidths(grid) {
+    grid._meterSize?.disconnect();
+    const fit = () => {
+      if (!grid.classList.contains("studio") || grid.classList.contains("sg-editing")) return;
+      const limits = [54];
+      const band = grid.querySelector(".gr-col:not(.neutral) .gr-body");
+      if (band?.clientWidth) limits.push(band.clientWidth * .74);
+      const output = grid.querySelector(".out-meters .meter-track");
+      if (output?.clientWidth) {
+        const css = getComputedStyle(output);
+        const cell = (output.clientWidth - parseFloat(css.gridTemplateColumns) - 2*parseFloat(css.columnGap))/2;
+        if (cell > 0) limits.push(cell * .8);
+      }
+      const agc = grid.querySelector(".agc-body");
+      if (agc?.clientWidth) {
+        const scale = agc.querySelector(".m-scale")?.offsetWidth || 0;
+        limits.push(agc.clientWidth * .58, agc.clientWidth - scale - 5);
+      }
+      const eq = grid.querySelector(".ae-meter");
+      if (eq?.clientWidth) {
+        const axis = parseFloat(getComputedStyle(eq).getPropertyValue("--ae-axis")) || 0;
+        limits.push((eq.clientWidth-axis)/5);
+      }
+      const width = Math.max(10, Math.floor(Math.min(...limits)));
+      grid.style.setProperty("--studio-meter", width+"px");
+      grid.style.setProperty("--studio-output", Math.round(width*1.1)+"px");
+    };
+    grid._fitMeters = fit;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    grid._meterSize = observer;
+    observer.observe(grid);
+    grid.querySelectorAll(".gr-body,.agc-body,.meter-track,.ae-meter").forEach(el=>observer.observe(el));
+  }
+
   function studioDashboard() {
     studioFeedback();
     const grid = els.strips;
     grid.classList.add("studio");
+    watchMeterWidths(grid);
     const presets = els.devicePresetsPanel;
     if (presets && presets.querySelector("header") && !presets.querySelector(".sg-presets")) {
       const toggle = document.createElement("button");
@@ -3697,6 +3740,7 @@
       grid.classList.remove("sg-editing");
       for (const other of grid.children) other.inert = false;
       grid.querySelector(".sg-space")?.remove();
+      grid._fitMeters();
       card.querySelector(".sg-open").focus({preventScroll:true});
     }
     grid.classList.remove("sg-editing");

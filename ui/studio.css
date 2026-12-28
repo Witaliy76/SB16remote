@@ -703,20 +703,11 @@ html[lang=ru] #strips.studio .mb-meters:has(.gr-col:not(.neutral) .frequency)::a
 @media(max-height:570px){
   #strips.studio .strip:not(.sg-editor) .eq-curve{grid-template-rows:minmax(0,1fr) 17px}
 }
-/* Size dashboard meters inside their own tracks. Keep the segment pitch. */
-#strips.studio .strip:not(.sg-editor) .mb-meters .gr-body .seg-bar{
-  --meter-width:clamp(20px,39%,min(82px,10vh));
-  width:var(--meter-width);flex-basis:var(--meter-width)
+/* Dashboard only. Detailed editors keep their own scales. */
+#strips.studio .strip:not(.sg-editor) :is(.mb-meters .gr-body .seg-bar,.bidir-bar,.lim-bar){
+  width:var(--studio-meter,28px);flex-basis:var(--studio-meter,28px)
 }
-#strips.studio .strip:not(.sg-editor) .bidir-bar{
-  --meter-width:clamp(16px,40%,60px);
-  width:var(--meter-width);flex-basis:var(--meter-width)
-}
-#strips.studio .strip:not(.sg-editor) .lim-bar{
-  --meter-width:clamp(30px,22%,64px);
-  width:var(--meter-width);flex-basis:var(--meter-width)
-}
-#strips.studio .strip:not(.sg-editor) .out-meters .bars{width:clamp(18px,68%,46px)}
+#strips.studio .strip:not(.sg-editor) .out-meters .bars{width:var(--studio-output,31px)}
 /* Seven blocks in signal order. Give the plot and six GR meters more room. */
 #strips.studio:has(>[data-strip=adaptive_eq]){
   grid-template-columns:repeat(5,minmax(0,1fr))!important;
