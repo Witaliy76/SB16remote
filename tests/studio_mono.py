@@ -18,7 +18,7 @@ def layouts(page, mono):
     folder.mkdir(parents=True,exist_ok=True)
     for code in ("ru","en"):
         page.locator("#language").select_option(code)
-        for width,height in [(1424,860),(1058,641),(806,493)]:
+        for width,height in [(1424,860),(1058,641),(948,573),(806,493)]:
             page.set_viewport_size(dict(width=width,height=height))
             for state in (["dashboard","advanced","journal","editor"] if mono else ["dashboard","journal"]):
                 if state=="advanced": page.click('[data-strip="mono"] .adv-toggle')
@@ -38,6 +38,15 @@ def layouts(page, mono):
                 eq,overflow,separate,log_height,tools_overflow,extra_width=layout
                 assert eq>width*.45 and separate and extra_width<=1, (name,layout)
                 assert all(x<=1 and state=="editor" and width==806 for _,x,y in overflow), (name,layout)
+                if mono and state=="dashboard":
+                    assert page.locator("#strips").evaluate("""grid =>
+                      grid.scrollHeight <= grid.clientHeight+1 &&
+                      grid.scrollWidth <= grid.clientWidth+1 &&
+                      grid.querySelector(".eq-x").getBoundingClientRect().bottom <=
+                        grid.querySelector(".strip-eq .sg-quick").getBoundingClientRect().top+1
+                    """), name
+                    assert page.locator(".gr-col .frequency").all_text_contents()==[
+                        "<120","120–700","700–5000",">5000"]
                 if state=="journal":
                     assert log_height>=32 and tools_overflow<=1, (name,layout)
                     assert page.locator("#logClear").bounding_box()["y"] == page.locator("#logPause").bounding_box()["y"]
@@ -201,6 +210,20 @@ def run(page, directory, mono, baseline):
         assert order==(["mono"] if mono else [])+["tone","agc2","multiband","limiter","out"]
         for key,val in [("tone.p1_gain",2),("agc2.mode",1),("multiband.quality",2),("limiter.ceiling_db",-3)]:
             check(key,val)
+        if not baseline:
+            def ranges(expected):
+                page.wait_for_function("""expected => JSON.stringify(expected) === JSON.stringify(
+                    [...document.querySelectorAll('.gr-col .frequency')].map(e=>e.textContent))""",
+                    arg=expected,timeout=4000)
+            ranges(["<100","100–250","250–800","800–2500","2500–7000",">7000"])
+            check("multiband.xover_1_ofs_oct",1)
+            check("multiband.xover_2_ofs_oct",-1)
+            ranges(["<200","200–202","202–800","800–2500","2500–7000",">7000"])
+            check("multiband.xover_1_ofs_oct",0)
+            check("multiband.xover_2_ofs_oct",0)
+            check("multiband.quality",0)
+            ranges(["<200","200–3000",">3000"])
+            assert not errors,errors
     finally:
         b.close()
 

@@ -638,3 +638,82 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
   .sg-editor [data-id="mono.polarity"]{grid-area:6/1/7/-1}
   #strips.studio .sg-editor[data-strip=mono] .mono-choice button{font-size:13px;min-height:24px}
 }
+
+/* Keep the six-block chain on two rows. Reserve scrolling for very small
+   viewports and an expanded journal. Do not scale editor controls. */
+@media(min-width:800px){
+  #strips.studio:has(>section[data-strip=mono]):has(>section:nth-of-type(6):last-of-type){
+    grid-template-columns:repeat(4,minmax(0,1fr))!important;
+    grid-auto-rows:minmax(193px,1fr);gap:6px;padding:5px
+  }
+  .studio:has(>section[data-strip=mono]) :is(.strip-out,[data-strip=mono]):not(.sg-editor){grid-column:span 1}
+  .studio:has(>section[data-strip=mono]) .strip-mb:not(.sg-editor){grid-column:span 2}
+}
+@media(max-height:790px),(max-width:1220px){
+  #strips.studio .strip:not(.sg-editor){padding:4px;gap:3px}
+  #strips.studio .strip:not(.sg-editor) .strip-h{margin:-4px -4px 0;padding:2px 4px;min-height:26px;gap:3px}
+  #strips.studio .strip:not(.sg-editor) .strip-h h2{font-size:14px}
+  #strips.studio .strip:not(.sg-editor) .sg-open{font-size:12px;padding:2px 4px}
+  #strips.studio .strip:not(.sg-editor) :is(.agc-meters,.mb-meters,.lim-meter,.out-main){min-height:0}
+  .strip:not(.sg-editor) .mono-meters{flex-basis:80px;margin-top:0;gap:2px}
+  .strip:not(.sg-editor) .mono-choice button{min-height:22px;font-size:12px;padding:1px 3px}
+  .strip:not(.sg-editor) .sg-quick{padding-top:1px;gap:3px}
+}
+
+
+#strips.studio .mb-meters .gr-col .m-lab.frequency::before{content:none}
+#strips.studio .mb-meters .m-lab.frequency{font:600 11px/15px "Segoe UI",sans-serif;white-space:nowrap;letter-spacing:-.25px}
+.sg-editor .mb-band .mb-title{font:600 13px/17px "Segoe UI",sans-serif}
+@media(max-width:1100px),(max-height:680px){
+  #strips.studio .strip:not(.sg-editor) .mono-choice .plab{display:none}
+  #strips.studio .strip:not(.sg-editor) .mono-choice button{font-size:11px;padding:1px 2px}
+  .strip:not(.sg-editor) :is(.mono-meters,.mono-flip,.mono-view){font-size:11px}
+  .strip:not(.sg-editor) .mono-meters b{min-width:5ch;padding:1px 3px}
+  .strip:not(.sg-editor) .mono-meters canvas{min-height:26px}
+}
+@media(max-width:920px){
+  #strips.studio .strip:not(.sg-editor) .strip-h h2{font-size:12px}
+  #strips.studio .strip:not(.sg-editor) .sg-open{font-size:11px;padding-inline:2px}
+  #strips.studio .mb-meters .m-lab.frequency{font-size:10px}
+  #strips.studio .sg-compression label{font-size:11px}
+}
+
+#strips.studio .mb-meters{position:relative}
+#strips.studio .mb-meters:has(.gr-col:not(.neutral) .frequency)::after{
+  content:"Hz";position:absolute;left:1px;bottom:1px;font:11px "Segoe UI",sans-serif;color:#c5d4ce
+}
+html[lang=ru] #strips.studio .mb-meters:has(.gr-col:not(.neutral) .frequency)::after{content:"Гц"}
+#strips.studio .strip-mb:not(.sg-editor) h2::after{content:" · GR";font-size:12px;color:#b1e6be}
+@media(min-width:800px) and (max-height:570px){
+  #strips.studio:has(>section[data-strip=mono]):has(>section:nth-of-type(6):last-of-type){
+    grid-auto-rows:minmax(157px,1fr);padding:3px;gap:4px
+  }
+  #strips.studio .strip:not(.sg-editor){gap:1px}
+  #strips.studio .strip:not(.sg-editor) .strip-h{padding-block:0;min-height:24px}
+  #strips.studio .strip:not(.sg-editor) .mono-meters{flex-basis:60px;gap:1px}
+  #strips.studio .strip:not(.sg-editor) .mono-view{padding:0 3px}
+  #strips.studio .strip:not(.sg-editor) .mono-flip b{padding-block:0}
+  #strips.studio .strip:not(.sg-editor) .mono-choice button{min-height:19px}
+}
+#strips.studio:has(>section[data-strip=mono]:not(.sg-editor) .adv-toggle[aria-expanded=true]):has(>section:nth-of-type(6):last-of-type){grid-auto-rows:minmax(228px,1fr)}
+
+.sg-editor .mb-band .mb-title{white-space:pre-line}
+#strips.studio .sg-editor .mb-band .mb-offset{width:50px;flex:none}
+#strips.studio .strip:not(.sg-editor) .eq-plot{min-height:0}
+@media(max-height:570px){
+  #strips.studio .strip:not(.sg-editor) .eq-curve{grid-template-rows:minmax(0,1fr) 17px}
+}
+/* Size dashboard meters inside their own tracks. Keep the segment pitch. */
+#strips.studio .strip:not(.sg-editor) .mb-meters .gr-body .seg-bar{
+  --meter-width:clamp(20px,39%,min(82px,10vh));
+  width:var(--meter-width);flex-basis:var(--meter-width)
+}
+#strips.studio .strip:not(.sg-editor) .bidir-bar{
+  --meter-width:clamp(16px,40%,60px);
+  width:var(--meter-width);flex-basis:var(--meter-width)
+}
+#strips.studio .strip:not(.sg-editor) .lim-bar{
+  --meter-width:clamp(30px,22%,64px);
+  width:var(--meter-width);flex-basis:var(--meter-width)
+}
+#strips.studio .strip:not(.sg-editor) .out-meters .bars{width:clamp(18px,68%,46px)}

@@ -459,5 +459,10 @@
   "logConsoleShow": "Show",
   "logConsoleNow": "Now:",
   "logConsoleHidden": "hidden:",
-  "logConsoleStale": "no fresh data"
+  "logConsoleStale": "no fresh data",
+  "mbSound.bass": "Compression tames bass and kick drum peaks.",
+  "mbSound.body": "Compression reduces boom. Too much can thin out voices.",
+  "mbSound.mid": "This range shapes the body of voices and instruments.",
+  "mbSound.presence": "Compression softens sharp consonants and instrument attacks.",
+  "mbSound.air": "Compression tames sibilance and bright cymbals."
 }

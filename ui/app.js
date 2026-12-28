@@ -3349,7 +3349,7 @@
       const n = Array.from(band.parentElement.children).indexOf(band)+1;
       const text = {in_db:localText("IN — уровень до сжатия, dBFS."),out_db:localText("OUT — уровень после обработки, dBFS."),
         gr_db:localText("GR — ослабление компрессором. Чем дальше вниз, тем сильнее сжатие.")};
-      return localText("Полоса ")+n+" · "+text[mb.dataset.key || "gr_db"];
+      return (band.dataset.bandHint || localText("Полоса ")+n)+" · "+text[mb.dataset.key || "gr_db"];
     }
     for (const [selector,text] of [
       ["#limReadout,.lim-meter",localText("Limiter · GR — на сколько дБ лимитер сейчас снижает пики сигнала.")],
@@ -3979,6 +3979,8 @@
       const label = row.querySelector(".plab");
       if (label) {
         label.title = label.textContent;
+        // Keep the short panel caption when changing languages.
+        if (parent.closest(".mb-band,.mb-cross")) delete label.dataset.sourceLabel;
         label.textContent = title;
       }
       parent.append(row);
@@ -4036,6 +4038,63 @@
     syncMultiband(card,lastState?.param_live?.by_id?.["multiband.quality"]);
   }
 
+  // SB16 Core, blocks/multiband/multiband.cpp: resolve_xovers().
+  // The protocol reports offsets in octaves, not measured crossover Hz.
+  function bandEdges(mode, offsets) {
+    const base = {eco:[200,3000], normal:[120,700,5000], hq:[100,250,800,2500,7000]}[mode];
+    if (!base || base.length!==offsets.length || !offsets.every(Number.isFinite)) return null;
+    let previous = 0;
+    return base.map((hz,i)=>{
+      const oct = Math.max(-1,Math.min(1,offsets[i]));
+      previous = Math.min(16000,Math.max(40,previous*1.01,hz*2**oct));
+      return Math.round(previous);
+    });
+  }
+
+  function syncBandRanges(card, mode, count) {
+    const offsets = Array.from({length:count-1},(_,i)=>{
+      const item = liveItemForId("multiband.xover_"+(i+1)+"_ofs_oct");
+      return item?.value;
+    });
+    const edges = bandEdges(mode, offsets);
+    const ru = document.documentElement.lang==="ru";
+    const unit = ru ? " Гц" : " Hz";
+    const set = (el,s)=>{if (el && el.textContent!==s) el.textContent=s;};
+    const signature = [mode,ru,edges].join("|");
+    if (card._bandSignature===signature && card._bandPanel===card.querySelector(".mb-band") &&
+        card._lastGR===card.querySelector(".gr-col:last-child")) return;
+    card._bandSignature = signature;
+    card._bandPanel = card.querySelector(".mb-band");
+    card._lastGR = card.querySelector(".gr-col:last-child");
+    const panels = card.querySelectorAll(".mb-band");
+    const cols = card.querySelectorAll(".gr-col");
+    for (let i=0;i<6;i++) {
+      const a = edges?.[i-1], b = edges?.[i];
+      const range = !edges || i>=count ? "" : !a ? "<"+b : !b ? ">"+a : a+"–"+b;
+      const title = (ru?"Полоса ":"Band ")+(i+1)+(range ? " · "+range+unit : "");
+      const centre = Math.sqrt((a||30)*(b||18000));
+      const key = centre<110?"bass":centre<400?"body":centre<1500?"mid":centre<5000?"presence":"air";
+      const tip = range ? title+" · "+languages.t("mbSound."+key,"") : "";
+      const panel = panels[i], col = cols[i];
+      if (panel) {
+        const heading = panel.querySelector(".mb-title");
+        set(heading,range ? title.replace(" · ","\n") : title);
+        heading.title = panel.dataset.bandHint = tip;
+      }
+      if (col) {
+        const label = col.querySelector(".m-lab");
+        set(label,range || String(i+1));
+        label.classList.toggle("frequency",!!range);
+        col.dataset.bandHint = tip;
+        col.title = studioMeterHint(col);
+      }
+    }
+    for (const row of card.querySelectorAll("[data-boundary]")) {
+      const i = Number(row.dataset.boundary);
+      set(row.querySelector(".plab"),edges?.[i-1] ? edges[i-1]+unit : i+" / "+(i+1));
+    }
+  }
+
   function syncMultiband(card,item) {
     if (!card) return;
     const select = card.querySelector(".mb-quality select");
@@ -4047,6 +4106,7 @@
     const name = item?.value!=null ? select?.options[Number(item.value)]?.dataset.enumKey || item.text : null;
     const count = ({eco:3,normal:4,hq:6})[name] || 6;
     card.querySelectorAll(".mb-band").forEach((band,i)=>{band.hidden=i>=count;});
+    syncBandRanges(card,name,count);
     for (const row of card.querySelectorAll("[data-boundary]")) row.hidden=Number(row.dataset.boundary)>=count;
   }
 
