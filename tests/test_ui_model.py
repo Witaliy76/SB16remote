@@ -62,8 +62,18 @@ def _params(model):
 
 
 class TestLabelCoverage(unittest.TestCase):
+    @staticmethod
+    def _demo_ids():
+        # Labels are shared by the default and optional Adaptive EQ models.
+        adaptive = (demo_chain.MONO, demo_chain.ADAPTIVE_EQ) + demo_chain.CHAIN_NO_MONO
+        return {
+            p.param_id
+            for chain in (demo_chain.CHAIN, adaptive)
+            for p in demo_chain.build_params(chain)
+        }
+
     def test_every_demo_parameter_has_a_label(self):
-        ids = [p.param_id for p in demo_chain.build_params()]
+        ids = sorted(self._demo_ids())
         missing = labels.missing_labels(ids)
         # Reported, not assumed: this list is the answer to "how many are
         # unlabelled" and is empty today.
@@ -72,10 +82,11 @@ class TestLabelCoverage(unittest.TestCase):
             (),
             f"{len(missing)} parameters have no label: {missing}",
         )
-        self.assertEqual(len(ids) - len(missing), 136)
+        self.assertEqual(len(demo_chain.build_params()), 136)
+        self.assertEqual(len(ids) - len(missing), 147)
 
     def test_no_label_points_at_a_parameter_that_does_not_exist(self):
-        ids = {p.param_id for p in demo_chain.build_params()}
+        ids = self._demo_ids()
         extra = sorted(set(labels.PARAM_LABELS) - ids)
         self.assertEqual(extra, [], f"labels for absent ids: {extra}")
 
