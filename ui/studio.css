@@ -767,9 +767,6 @@ html[lang=ru] #strips.studio .mb-meters:has(.gr-col:not(.neutral) .frequency)::a
 .ae-key:disabled{opacity:.5}
 @media(max-width:920px){.sg-editor .ae-extra{grid-template-columns:repeat(3,1fr)}}
 [data-id="adaptive_eq.speed"] .pval{display:none}
-#strips.studio [data-strip=adaptive_eq] .pval:after{content:" dB";font-size:11px}
-html[lang=ru] #strips.studio [data-strip=adaptive_eq] .pval:after{content:" дБ"}
-#strips.studio [data-strip=adaptive_eq] [data-id="adaptive_eq.amount"] .pval:after{content:" %"!important}
 .ae-edit{width:63px;color:var(--cyan);background:#071416;border:1px solid var(--cyan)}
 :is(.ae-extra,.ae-targets) .pval{cursor:text}
 #strips.studio [data-strip=adaptive_eq] [hidden]{display:none!important}

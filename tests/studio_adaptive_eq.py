@@ -53,6 +53,18 @@ def run(page, directory, mono, adaptive):
                         card.locator(".sg-open").click()
                     page.wait_for_timeout(300)
                     name=f"{int(mono)}{int(adaptive)}-{view}-{w}-{code}"
+                    if adaptive:
+                        # innerText alone misses units added by CSS generated content.
+                        units = card.locator(".prow[data-id] .pval:visible").evaluate_all("""els => els.map(el => [
+                            el.closest('.prow').dataset.id,
+                            el.innerText,
+                            getComputedStyle(el, '::after').content
+                        ])""")
+                        assert len(units) == (10 if view == "editor" else 2), (name, units)
+                        for key, value, suffix in units:
+                            unit = "%" if key == "adaptive_eq.amount" else ("дБ" if code == "ru" else "dB")
+                            assert suffix in ("none", "normal"), (name, key, suffix)
+                            assert value.strip().endswith(unit) and value.count(unit) == 1, (name, key, value)
                     layout=page.evaluate("""()=>{
                       const grid=document.querySelector('#strips');
                       const cards=[...grid.querySelectorAll(':scope>section')];
