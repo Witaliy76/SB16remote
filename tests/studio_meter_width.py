@@ -14,7 +14,7 @@ import serial
 
 def run(page, directory, mono, adaptive):
     b = bridge.PultBridge(demo=True, v1_handshake=True, volume_on_subscribe=True, demo_mono=mono, demo_adaptive_eq=adaptive,
-                          settings_path=directory / "settings.json")
+                          settings_path=directory / f"settings-{mono}-{adaptive}.json")
     b.start()
     try:
         errors=[]
@@ -27,33 +27,49 @@ def run(page, directory, mono, adaptive):
         page.evaluate("window.pywebview={api:window};window.dispatchEvent(new Event('pywebviewready'));true")
         page.wait_for_selector(".sg-open",timeout=25000)
         page.wait_for_timeout(800)
-        page.select_option("#language","ru")
-        for ms in (0,1):
-            if ms:
-                assert b.set_param("agc2.mode",ms)["ok"]
-                page.wait_for_selector(".sg-ms")
-            for quality,count in [(2,6),(1,4),(0,3)]:
-                assert b.set_param("multiband.quality",quality)["ok"]
-                page.wait_for_function("n=>document.querySelectorAll('.gr-col:not(.neutral)').length===n",arg=count)
-                for w,h in [(948,573),(806,493),(1058,641),(1424,860)]:
-                    page.set_viewport_size(dict(width=w,height=h))
-                    page.wait_for_timeout(220)
-                    data=page.evaluate("""()=>{
-                      const grid=document.querySelector('#strips');
-                      const widths=s=>[...grid.querySelectorAll(s)].filter(e=>e.offsetHeight).map(e=>e.offsetWidth);
-                      return {base:parseInt(grid.style.getPropertyValue('--studio-meter')),
-                        agc:widths('.bidir-bar'), mb:widths('.gr-col:not(.neutral) .seg-bar'),
-                        lim:widths('.lim-bar'), output:widths('.out-meters .bars'),
-                        clipped:[...grid.querySelectorAll('.agc-body,.meter-track,.gr-body,.lim-meter')].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.clientWidth,e.scrollWidth,...Array.from(e.children,c=>[c.className,c.offsetWidth])])}
-                    }""")
-                    base=data["base"]
-                    print(ms,count,w,base,data["output"],data["clipped"])
-                    assert data["agc"]==[base]*(4 if ms else 2),data
-                    assert data["mb"]==[base]*count and data["lim"]==[base],data
-                    assert data["output"]==[int(base*1.1+.5)]*2,data
-                    assert not data["clipped"],data
-                    if os.getenv("LAYOUTS"):
-                        page.screenshot(path=str(Path(os.environ["LAYOUTS"])/f"meters-{adaptive}-{ms}-{count}-{w}.png"))
+        page.wait_for_function("document.querySelector('#studioAbout').textContent.trim()==='О программе'")
+        if adaptive:
+            page.wait_for_function("""()=>document.querySelector('[data-id="adaptive_eq.color_db"] .pnum')?.textContent.includes(',')""")
+        for opened in (False, True):
+            if page.locator("#logDrawer:not(.collapsed)").count() != int(opened):
+                page.locator("#logToggle").click()
+            page.wait_for_selector("#logDrawer:not(.collapsed)" if opened else "#logDrawer.collapsed")
+            for ms in (0,1):
+                if ms or opened:
+                    assert b.set_param("agc2.mode",ms)["ok"]
+                    page.wait_for_selector(".sg-ms",state="attached" if ms else "detached")
+                for quality,count in [(2,6),(1,4),(0,3)]:
+                    assert b.set_param("multiband.quality",quality)["ok"]
+                    page.wait_for_function("n=>document.querySelectorAll('.gr-col:not(.neutral)').length===n",arg=count)
+                    for w,h in [(948,573),(806,493),(1058,641),(1424,860)]:
+                        page.set_viewport_size(dict(width=w,height=h))
+                        page.wait_for_timeout(220)
+                        data=page.evaluate("""()=>{
+                          const grid=document.querySelector('#strips');
+                          const widths=s=>[...grid.querySelectorAll(s)].filter(e=>e.offsetHeight).map(e=>e.offsetWidth);
+                          return {base:parseInt(grid.style.getPropertyValue('--studio-meter')),
+                            agc:widths('.bidir-bar'), mb:widths('.gr-col:not(.neutral) .seg-bar'),
+                            lim:widths('.lim-bar'), output:widths('.out-meters .bars'),
+                            clipped:[...grid.querySelectorAll('.agc-body,.meter-track,.gr-body,.lim-meter')].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.clientWidth,e.scrollWidth,...Array.from(e.children,c=>[c.className,c.offsetWidth])])}
+                        }""")
+                        base=data["base"]
+                        print(ms,count,w,base,data["output"],data["clipped"])
+                        assert data["agc"]==[base]*(4 if ms else 2),data
+                        assert data["mb"]==[base]*count and data["lim"]==[base],data
+                        assert data["output"]==[int(base*1.1+.5)]*2,data
+                        assert not data["clipped"],data
+                        if opened and adaptive:
+                            heights = page.evaluate("""() => ['.ae-meter','.lim-bar','.gr-body'].map(
+                                s=>document.querySelector(s).clientHeight)""")
+                            assert min(heights)>=60,(w,h,heights)
+                            clipped = page.evaluate("""()=>[...document.querySelectorAll(
+                                '.mono-flip,.gr-col:not(.neutral) .m-lab')].filter(el=>{
+                                  const r=el.getBoundingClientRect(),card=el.closest('.strip').getBoundingClientRect();
+                                  return r.bottom>card.bottom+1 || el.scrollHeight>el.clientHeight+1;
+                                }).map(el=>el.textContent)""")
+                            assert not clipped,(w,h,clipped)
+                        if os.getenv("LAYOUTS"):
+                            page.screenshot(path=str(Path(os.environ["LAYOUTS"])/f"meters-{opened}-{adaptive}-{ms}-{count}-{w}.png"))
         assert not errors,errors
     finally:
         b.close()
@@ -62,7 +78,7 @@ if __name__=="__main__":
     with patch.object(serial,"Serial",side_effect=AssertionError("COM forbidden")), tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
         for mono,adaptive in [(True,True),(True,False)]:
-            page=browser.new_page(viewport={"width":1280,"height":800})
+            page=browser.new_page(locale="ru-RU", viewport={"width":1280,"height":800})
             page.set_default_timeout(6000)
             run(page,Path(d),mono,adaptive)
             page.close()

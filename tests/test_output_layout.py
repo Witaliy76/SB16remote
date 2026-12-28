@@ -152,11 +152,12 @@ class TestOutputColumnRegressions(unittest.TestCase):
         if not ok:
             raise unittest.SkipTest("WebView2 Runtime missing")
 
-    def _with_page(self, model_version: int, body, *, size=None):
+    def _with_page(self, model_version: int, body, *, size=None, mono=True):
         """Open the page, wait for the model (or the v0 fallback), run `body`."""
         bridge = PultBridge(
             demo=True,
             demo_model_version=model_version,
+            demo_mono=mono,
             settings_path=temp_settings_path(f"22b_{model_version}"),
         )
         results = {"error": None}
@@ -216,6 +217,13 @@ class TestOutputColumnRegressions(unittest.TestCase):
                         1, self._geometry_body(size, drawer), size=size
                     )
                     self.assertIsNone(results.get("error"), results)
+
+    def test_output_without_mono_open_log(self):
+        size = (806, 493)
+        results = self._with_page(
+            1, self._geometry_body(size, "expanded"), size=size, mono=False
+        )
+        self.assertIsNone(results.get("error"), results)
 
     def _geometry_body(self, size, drawer):
         def body(w, results):

@@ -26,6 +26,13 @@ Entry = Tuple[str, str]
 
 #: Full id -> (label, unit). Grouped by slot, in chain order (D-106).
 PARAM_LABELS: Dict[str, Entry] = {
+    "adaptive_eq.color_db": ("Мягче — Ярче", "дБ"),
+    "adaptive_eq.amount": ("Сила", "%"),
+    "adaptive_eq.speed": ("Режим", ""),
+    "adaptive_eq.max_boost_db": ("Предел подъёма", "дБ"),
+    "adaptive_eq.max_cut_db": ("Предел среза", "дБ"),
+    **{f"adaptive_eq.target_{i}_db": (f"Цель полосы {i}", "дБ") for i in range(1, 6)},
+    "adaptive_eq.protect_db": ("Порог защиты", "дБ"),
     "mono.mode": ("Режим", ""),
     "mono.polarity": ("Полярность", ""),
     # ---- tone (dfe.eq) ------------------------------------------------------

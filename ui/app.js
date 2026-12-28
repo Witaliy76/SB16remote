@@ -2589,7 +2589,7 @@
       conf.className = "pconf";
       const u0 = row.querySelector(".pval .punit");
       const u = u0 ? " " + u0.textContent : "";
-      conf.textContent = localText(" в модуле ") + localText(item.text) + u;
+      conf.textContent = localText(" в модуле ") + paramDisplay(row, localText(item.text)) + u;
       metaRow.appendChild(conf);
     }
   }
@@ -2933,8 +2933,13 @@
     });
   }
 
+  function paramDisplay(row, text) {
+    return row.dataset.id?.startsWith("adaptive_eq.") && document.documentElement.lang === "ru"
+      ? String(text).replace(/(\d)\.(\d)/, "$1,$2") : text;
+  }
+
   function formatParamNumber(row, value) {
-    return fmtNum(value, paramDecimalsFromRow(row));
+    return paramDisplay(row, fmtNum(value, paramDecimalsFromRow(row)));
   }
 
   function ensureParamMetaRow(row) {
@@ -2977,7 +2982,7 @@
         const conf = document.createElement("span");
         conf.className = "pconf";
         const u = unitCopy ? " " + unitCopy : "";
-        conf.textContent = localText(" в модуле ") + localText(item.text) + u;
+        conf.textContent = localText(" в модуле ") + paramDisplay(row, localText(item.text)) + u;
         metaRow.appendChild(conf);
       }
     } else {
@@ -2987,7 +2992,7 @@
         val.textContent = "";
         const mainNode = document.createElement("span");
         mainNode.className = "pnum";
-        mainNode.textContent = localText(item.text);
+        mainNode.textContent = paramDisplay(row, localText(item.text));
         val.appendChild(mainNode);
         if (unitCopy) {
           const unit = document.createElement("span");

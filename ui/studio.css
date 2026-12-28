@@ -797,3 +797,17 @@ html[lang=ru] #strips.studio [data-strip=adaptive_eq] .pval:after{content:" дБ
  #strips.studio:has(>[data-strip=adaptive_eq]) .strip-lim:not(.sg-editor) .sg-quick :is(.plab,.pval){font-size:11px;min-width:0}
  #strips.studio:has(>[data-strip=adaptive_eq]) .mb-six-bands .m-lab.frequency{white-space:normal;overflow-wrap:normal;max-width:5.3ch;line-height:11px;font-size:10px;height:22px;text-align:center}
 }
+
+/* Scroll the dashboard instead of compressing meters under the journal. */
+#app:has(#logDrawer:not(.collapsed)) #strips.studio:not(.sg-editing):has(>[data-strip=adaptive_eq], >[data-strip=mono]){
+  grid-auto-rows:minmax(246px,1fr)
+}
+#app:has(#logDrawer:not(.collapsed)) #strips.studio:not(.sg-editing):not(:has(>[data-strip=mono])) .strip-out .out-main{
+  min-height:110px
+}
+
+@media(max-height:540px){
+  #strips.studio .strip:not(.sg-editor) .out-main .vol-row{min-height:40px}
+  #strips.studio .strip:not(.sg-editor) .out-main .vol-btns{gap:1px}
+  #strips.studio .strip:not(.sg-editor) .out-main .vol-btns button{padding-block:0}
+}
