@@ -122,6 +122,7 @@ def _param_entry(
         "min": float(param.min),
         "max": float(param.max),
         "step": float(param.step),
+        **({"default": float(param.default)} if param.param_id.startswith("adaptive_eq.") else {}),
         "enum": list(param.enum_items),
         "value": None if value is None else float(value),
         "text": format_value(param, value),

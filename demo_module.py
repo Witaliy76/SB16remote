@@ -115,6 +115,8 @@ def _build_meter_records(slot_names):
     """
     slots = {name: i for i, name in enumerate(slot_names)}
     published_meters = meters_registry.PUBLISHED_METERS
+    if "adaptive_eq" in slots:
+        published_meters = meters_registry.ADAPTIVE_METERS + published_meters
     if "mono" in slots:
         published_meters = MONO_METERS + published_meters
     records = []
@@ -198,6 +200,7 @@ class FakeModule:
         v1_handshake: bool = False,
         demo_admin: bool = False,
         mono: bool = True,
+        adaptive_eq: bool = False,
     ) -> None:
         # True = firmware 0.2.0 (with Mono), False = 0.1.1, the public release.
         self.mono = bool(mono)
@@ -206,6 +209,11 @@ class FakeModule:
             demo_chain.FW_VERSION if self.mono else demo_chain.FW_VERSION_NO_MONO
         )
         self._clock = clock or time.monotonic
+        self.adaptive = None
+        if adaptive_eq:
+            self._chain = ((demo_chain.MONO,) if self.mono else ()) + (
+                demo_chain.ADAPTIVE_EQ,) + demo_chain.CHAIN_NO_MONO
+            self.adaptive = demo_signal.AdaptiveDemo(self._clock())
         self.volume_on_subscribe = volume_on_subscribe
         # 0 = today's firmware (no v0.1 at all), 1 = v0.1 CAPS/DESC/STATE (§3.2).
         self.model_version = 1 if int(model_version) >= 1 else 0
@@ -483,6 +491,15 @@ class FakeModule:
         values["out.lufs_s"] = level(-17.0, 1.0)
         values["out.lufs_station"] = level(-16.0, 0.5)
         values["out.station_valid"] = 0.0 if silence else 1.0
+
+        if self.adaptive is not None:
+            enabled = self._slot_flags[int(self.mono)] & proto_v1.SLOT_FLAG_ENABLED
+            params = {p.param_id.split(".", 1)[1]: self._values[p.index]
+                      for p in self._params if p.param_id.startswith("adaptive_eq.")}
+            values.update(self.adaptive.advance(
+                self._clock(), params, silent=silence,
+                unavailable=not enabled or bool(self._bypass_on),
+            ))
 
         if self.mono:
             by_id = {rec.param_id: self._values[rec.index] for rec in self._params}

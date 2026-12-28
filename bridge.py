@@ -96,6 +96,7 @@ class PultBridge:
         v1_handshake: bool = False,
         demo_admin: bool = False,
         demo_mono: bool = True,
+        demo_adaptive_eq: bool = False,
         clock: Optional[Callable[[], float]] = None,
         transport_factory: Optional[Callable[..., tr.PultTransport]] = None,
         settings_path: Optional[Union[str, Path]] = None,
@@ -115,6 +116,7 @@ class PultBridge:
         # Demo only: False emulates firmware 0.1.1, which has no Mono block.
         self.demo_mono = bool(demo_mono)
         self._scope_caps = (1 << 25) if demo and demo_mono else 0
+        self.demo_adaptive_eq = bool(demo_adaptive_eq)
         self._lock = threading.Lock()
         self._transport: Optional[tr.PultTransport] = None
         self._demo_module: Optional[FakeModule] = None
@@ -512,6 +514,7 @@ class PultBridge:
                     v1_handshake=self.v1_handshake,
                     demo_admin=self.demo_admin,
                     mono=self.demo_mono,
+                    adaptive_eq=self.demo_adaptive_eq,
                 )
             )
             self._demo_module = mod
@@ -2304,6 +2307,9 @@ class PultBridge:
             block, int(meters.get("clips_total") or 0)
         )
         return {
+            **({"adaptive_eq": {m.meter_id: block.get(m.meter_id)
+                                for m in meters_registry.ADAPTIVE_METERS}}
+               if any(m.meter_id in block for m in meters_registry.ADAPTIVE_METERS) else {}),
             **({"mono": {key: block.get(key) for key in meters_registry.MONO_IDS}}
                if any(key in block for key in meters_registry.MONO_IDS) else {}),
             "agc2": {

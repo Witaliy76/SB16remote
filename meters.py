@@ -120,6 +120,15 @@ UNPINNED_PREFIXES: Tuple[str, ...] = ("out.norm_", "out.night_gain")
 
 
 # Optional D-165 readings. Never report these missing on pre-Mono devices.
+# Optional descriptors. Keep the default firmware fixture unchanged.
+ADAPTIVE_METERS = tuple(
+    PublishedMeter(f"adaptive_eq.{key}_{i}_db", kind, "dB", -6., upper, key)
+    for key, kind, upper in (("gain", proto_v1.METER_KIND_GAIN, 6.),
+                             ("held", proto_v1.METER_KIND_REDUCTION, 0.))
+    for i in range(1, 6)
+)
+BY_ID.update((m.meter_id, m) for m in ADAPTIVE_METERS)
+
 MONO_IDS = ("mono.corr", "mono.loss_db", "mono.flipped")
 
 
