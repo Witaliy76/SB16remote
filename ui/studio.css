@@ -585,6 +585,14 @@ html[lang="en"] #strips.studio .mb-meters:not(:has(.gr-col:not(.neutral)))::befo
 @media(max-width:1150px){
   #app:has(.studio) .topbar{flex-wrap:wrap;gap:4px}
   .topbar .tb-sep{display:none}
+  /* Reserve the live readouts before flex chooses a line for the model. */
+  #app:has(.studio) .topbar #connStatus{min-width:174px}
+  #app:has(.studio) .topbar #dspLoadBadge{min-width:88px;text-align:center}
+  #app:has(.studio) .topbar #fmtBadge{min-width:126px;text-align:center}
+}
+@media(max-width:820px){
+  /* The firmware label is hidden at this breakpoint. */
+  #app:has(.studio) .topbar #connStatus{min-width:112px}
 }
 #logDrawer #logLevel{max-width:none;width:15em}
 #logDrawer .log-search input{max-width:22em}
