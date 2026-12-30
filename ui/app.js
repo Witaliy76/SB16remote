@@ -994,9 +994,8 @@
       }
       canvas.dataset.available=points.some(Boolean)?"yes":"no";
       c.strokeStyle="#39eeff";c.lineWidth=2;c.beginPath();
-      points.forEach(([x,y],i)=>{
-        if(points[i-1]) c.lineTo(x,y);else c.moveTo(x,y);
-        c.moveTo(x-9,y);c.lineTo(x+9,y);c.moveTo(x,y);
+      points.forEach(([x,y])=>{
+        c.moveTo(x-9,y);c.lineTo(x+9,y);
       });
       c.stroke();
     };
