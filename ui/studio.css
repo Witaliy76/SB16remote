@@ -816,3 +816,7 @@ html[lang=ru] #strips.studio .mb-meters:has(.gr-col:not(.neutral) .frequency)::a
   #strips.studio .strip:not(.sg-editor) .out-main .vol-btns{gap:1px}
   #strips.studio .strip:not(.sg-editor) .out-main .vol-btns button{padding-block:0}
 }
+
+:is(.ae-edit,.sg-number)[type=number]{appearance:textfield}
+:is(.ae-edit,.sg-number)::-webkit-inner-spin-button,
+:is(.ae-edit,.sg-number)::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
