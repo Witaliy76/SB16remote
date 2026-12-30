@@ -531,7 +531,7 @@
   "scopeLive": "Input before Mono · vectorscope",
   "scopeSource": "Input before Mono · vectorscope · DEMO",
   "scopeView": "Vectorscope",
-  "scopeHelp": "Input before Mono. Vertical means identical channels, horizontal means opposite polarity. Press again for 10 s of history.",
+  "scopeHelp": "Input before Mono. Vertical means identical channels, horizontal means opposite polarity.",
   "monoTitle": "Mono",
   "monoPolarity": "Polarity",
   "monoCorr": "Correlation",

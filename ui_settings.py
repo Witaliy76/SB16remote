@@ -17,6 +17,8 @@ SETTINGS_FILE = "ui_settings.json"
 
 DEFAULTS: Dict[str, Any] = {
     "language": "auto",
+    "stereo_restore": None,
+    "demo_stereo_restore": None,
     "log_drawer_open": False,
     "log_drawer_height_px": 220,
     # Read-only UART console choice: "off" | "auto" | "COMx". Remembered only —
@@ -49,6 +51,9 @@ def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
         raw = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             return out
+        for key in ("stereo_restore", "demo_stereo_restore"):
+            if raw.get(key) in ("mono", "stereo", "both"):
+                out[key] = raw[key]
         if isinstance(raw.get("language"), str):
             out["language"] = raw["language"]
         if "log_drawer_open" in raw:
@@ -86,6 +91,9 @@ def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         merged = load_settings(p)
+        for key in ("stereo_restore", "demo_stereo_restore"):
+            if data.get(key) in ("mono", "stereo", "both"):
+                merged[key] = data[key]
         if isinstance(data.get("language"), str):
             merged["language"] = data["language"]
         if "log_drawer_open" in data:

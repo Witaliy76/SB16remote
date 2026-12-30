@@ -1955,9 +1955,11 @@
     }
   }
 
+  let stereoPrefs=null;
   async function loadUiSettings() {
     try {
       const s = await call("get_ui_settings");
+      stereoPrefs=s||{};
       languages.init(call, s?.language).catch(console.warn);
       if (s && typeof s.log_drawer_height_px === "number") {
         logHeightPx = clampLogHeight(s.log_drawer_height_px);
@@ -1976,7 +1978,7 @@
         logConsoleMode = s.log_console_mode;
         if (els.logConsoleMode) els.logConsoleMode.value = logConsoleMode;
       }
-    } catch (e) { /* defaults */ }
+    } catch (e) { stereoPrefs ||= {}; }
     logSettingsReady = true;
   }
 
@@ -4039,35 +4041,58 @@
       }
       const item=live?.[active[0]||present[0]];
       paintBlockToggle(btn,item,!!live,blockWritesAllowed(state));
-      btn.disabled ||= !writable || busy || !!power || !!next;
-      mode.inert=!!power;
+      btn.disabled ||= !writable || busy || !!power || !!next || !!widthWrite ||
+        (slots.length===2 && !active.length && !stereoPrefs);
+      mode.inert=!!power || !!widthWrite;
     };
     mono.togglePower=()=>{
-      if(power || next || !blockWritesAllowed(lastState)) return;
+      if(power || next || widthWrite || !blockWritesAllowed(lastState)) return;
       const live=lastState.block_live.by_name;
       const active=slots.filter(k=>live[k]?.enabled);
-      if(active.length) restore=active;
+      const pref=lastState.demo?"demo_stereo_restore":"stereo_restore";
+      if(active.length){
+        restore=active;
+        if(slots.length===2){
+          const value=active.length===2?"both":active[0];
+          stereoPrefs={...stereoPrefs,[pref]:value};
+          call("set_ui_settings",{[pref]:value}).catch(console.warn);
+        }
+      }else if(!restore && slots.length===2){
+        // No prior choice: keep stereo widening off until explicitly selected.
+        const saved=stereoPrefs?.[pref];
+        restore=saved==="both"?slots:[saved==="stereo"?"stereo":"mono"];
+      }
       power={on:!active.length,keys:active.length?[...active].reverse():restore||slots,
              deadline:performance.now()+4000};
       mono.syncPower(lastState,mono.querySelector(".block-toggle"));
     };
     const routeStereo=plain.onclick;
-    let next=null;
+    let next=null, widthWrite=null;
+    function writeWidth(want){
+      widthWrite={want,until:performance.now()+4000};
+      mono.querySelector(".block-toggle").disabled=true;
+      mode.inert=true;
+      call("set_block","stereo",Number(want)).then(r=>{
+        if(!r?.ok) widthWrite=null;
+      }).catch(()=>{widthWrite=null;});
+    }
     function selectStereo(want){
       const live=lastState?.block_live?.by_name?.stereo;
-      if(next || !blockWritesAllowed(lastState)) return;
+      if(next || widthWrite || power || !blockWritesAllowed(lastState)) return;
       if(select && liveItemForId("mono.mode")?.value!==0){
         if(select.disabled) return;
         next={want,until:performance.now()+2500};
         routeStereo();
       }else if(live?.present && live.can_disable && !!live.enabled!==want){
-        call("set_block","stereo",Number(want));
+        writeWidth(want);
       }
     }
     plain.onclick=()=>selectStereo(false);
     plus.onclick=()=>selectStereo(true);
     function syncMode(item,live,state){
       const online=blockWritesAllowed(state);
+      if(widthWrite && (!online || performance.now()>widthWrite.until ||
+          (!busyBlock(live) && (live?.status==="rejected" || !!live?.enabled===widthWrite.want)))) widthWrite=null;
       const routed=!select || item?.value===0;
       const available=!!(st && live?.present && live.can_disable);
       const busy=live && ["pending","readback","ambiguous"].includes(live.status);
@@ -4076,7 +4101,7 @@
         else if(routed && item.pending==null && !busy){
           const {want}=next;
           next=null;
-          if(available && !!live.enabled!==want) call("set_block","stereo",Number(want));
+          if(available && !!live.enabled!==want) writeWidth(want);
         }
       }
       const locked=!online || busy || !!next || !!(select && (select.disabled || item?.value==null || item.pending!=null));

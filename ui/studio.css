@@ -1049,3 +1049,10 @@ html:lang(ru) #app #strips [data-strip=bass_punch]:not(.sg-editor) .nc-punch .nc
  #app #strips .strip-mb:not(.sg-editor) .sg-open{font-size:0;padding:2px 4px}
  #app #strips .strip-mb:not(.sg-editor) .sg-open:after{content:"\2699";font:14px/17px sans-serif}
 }
+
+/* Leave a full line between the last scale marks in a short Output editor. */
+@media(max-height:550px){
+ #app #strips .sg-editor.strip-out .lufs-box{padding:2px;gap:1px;grid-template-columns:auto repeat(3,minmax(0,1fr))}
+ #app #strips .sg-editor.strip-out .lufs-lab{grid-column:1;align-self:center;font-size:10px}
+ #app #strips .sg-editor.strip-out .out-meters .meter-track{padding-block:4px}
+}
