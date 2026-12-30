@@ -888,6 +888,14 @@ html[lang=ru] #strips.studio .mb-meters:has(.gr-col:not(.neutral) .frequency)::a
 #app #strips .nc-field .pmeta:empty,#app #strips .nc-field:has(select,.pchip) .pval,#app #strips .nc-hits :is(.pctl,.plab),.nc-caption{display:none}
 #app #strips .nc-field:not([data-id="bass_punch.strength"]) input[type=range]{width:100%;height:18px}
 #app #strips .nc-field .adv-mark:after{content:none}
+.nc-line i[hidden]{display:none!important}
+.nc-rail{flex:1;background:#080b09;border:1px solid #444;height:6px;margin:0 6px}
+.nc-punch .nc-rail{width:7px}
+.nc-controls .nc-missing{flex-wrap:wrap;opacity:.6}
+.nc-controls .nc-missing small{order:4;flex-basis:100%}
+.nc-controls .nc-missing:first-child small{display:none}
+html:lang(ru) #app #strips .nc-hit>span:after{content:"Удар"}
+html:lang(ru) #app #strips [data-strip=bass_punch]:not(.sg-editor) .nc-punch .nc-line span:after{content:"Авто"}
 .nc-dim>.nc-line,.nc-dim .nc-scale,.nc-locked,.nc-na,.absent>.strip-h{opacity:.52}
 .nc-missing{display:flex;align-items:center;justify-content:space-between;color:#aab8ad;gap:2px}
 .nc-missing small,.nc-line small,.nc-hit small,.nc-screen small{font-size:10px;text-align:center;color:#c1bba8}

@@ -1216,7 +1216,7 @@
     canvas.height=Math.round(h*dpi);
     const ctx=canvas.getContext("2d");
     ctx.setTransform(dpi,0,0,dpi,w*dpi/2,h*dpi/2);
-    const r=Math.min(w,h)*.46;
+    const r=Math.max(0,Math.min(w/2-15,h*.46));
     ctx.strokeStyle="#26564c";
     ctx.beginPath();
     ctx.arc(0,0,r,0,2*Math.PI);
@@ -2187,6 +2187,7 @@
     btn.className = "block-toggle";
     btn.addEventListener("click", function () {
       if (btn.disabled) return;
+      if(section.togglePower) return section.togglePower();
       const live = lastState && lastState.block_live;
       const item = live && live.by_name && live.by_name[name];
       if (!item || !item.can_disable || !item.present) return;
@@ -2275,7 +2276,12 @@
       let btn = section.querySelector(".block-toggle");
       if (!btn && item) btn = createBlockToggle(section, name);
       if (!btn) continue;
-      paintBlockToggle(btn, item, catalogOk, authOk);
+      if(section.syncPower) section.syncPower(st,btn);
+      else if(section.classList.contains("absent")){
+        btn.disabled=true;
+        btn.textContent=localText("вкл");
+        btn.title=languages.t("ncMissing");
+      }else paintBlockToggle(btn, item, catalogOk, authOk);
     }
   }
 
@@ -3714,6 +3720,7 @@
       card.dataset.strip=slot;
       const head=add(card,"header","strip-h");
       add(head,"h2","");
+      if(!first) add(head,"button","block-toggle").disabled=true;
       if(first) grid.prepend(card);
       return card;
     };
@@ -3748,14 +3755,15 @@
       const value=add(line,"b","");
       const note=add(line,"small","","ncMissing");
       return (v,lo,hi,absent,unit)=>{
-        const valid=Number.isFinite(v);
+        const valid=!absent && Number.isFinite(v);
+        fill.hidden=!valid;
         note.hidden=!absent;
         line.classList.toggle("nc-na",!!absent);
         fill.style.setProperty("--level",(valid?Math.max(0,Math.min(100,(v-lo)*100/(hi-lo))):0)+"%");
         value.textContent=valid?num(v,unit):"—";
       };
     }
-    const num=(v,unit="")=>v.toLocaleString(document.documentElement.lang,{maximumFractionDigits:unit==="%"?0:unit?1:2})+unit;
+    const num=(v,unit="")=>v.toLocaleString(document.documentElement.lang,{minimumFractionDigits:unit && unit!=="%"?1:0,maximumFractionDigits:unit==="%"?0:unit?1:2})+unit;
     const input=bar(width,"ncIn","ncInHelp"),output=bar(width,"ncOut","ncOutHelp");
     const screen=add(width,"div","nc-screen");
     const scope=mono.querySelector(".mono-scope");
@@ -3770,6 +3778,11 @@
       if(!p) {
         const blank=missing(parent,key);
         blank.dataset.unavailable=id;
+        if(["stereo.width_pct","stereo.auto_pct","bass_punch.strength"].includes(id)){
+          const rail=add(blank,"i","nc-rail");
+          blank.querySelector("small").before(rail);
+          add(blank,"b","").textContent="—";
+        }
         blank.setAttribute("aria-disabled","true");
         return blank;
       }
@@ -3801,6 +3814,47 @@
         off.title=languages.t("ncMissing");
       }
     }
+    // A single UI switch controls two independent, confirmed block states.
+    if(!mono.querySelector(".block-toggle")) createBlockToggle(mono,"mono");
+    const slots=["mono","stereo"].filter(name=>find(name));
+    const busyBlock=x=>["pending","readback","ambiguous"].includes(x?.status);
+    let restore=null, power=null;
+    mono.syncPower=(state,btn)=>{
+      const live=state?.block_live?.by_name;
+      const present=slots.filter(k=>live?.[k]?.present);
+      const active=present.filter(k=>live[k].enabled);
+      const writable=blockWritesAllowed(state) && present.length===slots.length &&
+        present.every(k=>live[k].can_disable);
+      const busy=present.some(k=>busyBlock(live[k]));
+      if(power){
+        if(!writable || performance.now()>power.deadline) power=null;
+        else if(!busy){
+          if(power.wait && !!live[power.wait].enabled!==power.on){
+            if(live[power.wait].status==="rejected") power=null;
+          }else{
+            const k=power.keys.find(key=>!!live[key].enabled!==power.on);
+            if(!k) power=null;
+            else{
+              power.wait=k;
+              call("set_block",k,Number(power.on));
+            }
+          }
+        }
+      }
+      const item=live?.[active[0]||present[0]];
+      paintBlockToggle(btn,item,!!live,blockWritesAllowed(state));
+      btn.disabled ||= !writable || busy || !!power || !!next;
+      mode.inert=!!power;
+    };
+    mono.togglePower=()=>{
+      if(power || next || !blockWritesAllowed(lastState)) return;
+      const live=lastState.block_live.by_name;
+      const active=slots.filter(k=>live[k]?.enabled);
+      if(active.length) restore=active;
+      power={on:!active.length,keys:active.length?[...active].reverse():restore||slots,
+             deadline:performance.now()+4000};
+      mono.syncPower(lastState,mono.querySelector(".block-toggle"));
+    };
     const routeStereo=plain.onclick;
     let next=null;
     function selectStereo(want){
@@ -3920,7 +3974,7 @@
       width.dataset.reason=unavailable?languages.t("ncMonoOnly"):"";
       for(const row of [manual,rows["stereo.auto_pct"],bass]){
         if(!row) continue;
-        row.inert=unavailable||!on;
+        row.inert=unavailable||!on||!!power;
         row.classList.toggle("nc-locked",unavailable||!on);
       }
     };

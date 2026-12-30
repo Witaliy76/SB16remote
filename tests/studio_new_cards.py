@@ -31,6 +31,23 @@ def run(page, directory, mono, adaptive):
         page.wait_for_selector(".nc-hit")
         assert len(page.locator("#strips > section").all())==8
         assert not page.locator(".mono-view:visible").count()
+        power=page.locator('[data-strip=mono] .block-toggle')
+        slots=["mono"]*int(mono)+["stereo"]*int(adaptive)
+        def cycle():
+            def snapshot():
+                live=b.get_state()["block_live"]["by_name"]
+                return [bool(live[k]["enabled"]) for k in slots]
+            initial=snapshot()
+            assert any(initial)
+            for target in [[False]*len(slots),initial]:
+                power.click()
+                for _ in range(60):
+                    page.wait_for_timeout(100)
+                    if snapshot()==target and power.is_enabled(): break
+                assert snapshot()==target,(initial,target,snapshot())
+        cycle()
+        if not mono:
+            assert not page.locator(".nc-summary .nc-line:first-child i i").is_visible()
         for mode in ([0,1] if adaptive and mono else [0]):
             if mode:
                 page.locator('.nc-mode button').nth(2).click()
@@ -80,6 +97,7 @@ def run(page, directory, mono, adaptive):
                 page.wait_for_timeout(450)
                 page.screenshot(path=str(Path(os.environ["LAYOUTS"])/f"plain-{w}.png"))
             page.set_viewport_size(dict(width=1058,height=641))
+            cycle()
             page.locator('.nc-plus').click()
             page.wait_for_selector('.nc-locked',state="detached")
             for key in ('stereo.width_pct','stereo.auto_pct','bass_punch.strength'):
