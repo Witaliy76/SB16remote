@@ -894,13 +894,19 @@
         }
         value.onclick=begin;
         value.onkeydown=e=>{if(e.key==="Enter") begin();};
-        entry.onblur=()=>{entry.hidden=true;value.hidden=false;};
+        function finish(apply) {
+          if(entry.hidden) return;
+          const v=entry.valueAsNumber;
+          entry.hidden=true;
+          value.hidden=false;
+          if(apply && Number.isFinite(v)) change(Math.max(p.min,Math.min(p.max,v)));
+        }
+        entry.onblur=()=>finish(true);
         entry.onkeydown=e=>{
           if(e.key==="Escape" || e.key==="Enter"){
             e.preventDefault();
             e.stopPropagation();
-            if(e.key==="Enter") change(entry.valueAsNumber);
-            entry.blur();
+            finish(e.key==="Enter");
           }
         };
         value.onwheel=e=>{
