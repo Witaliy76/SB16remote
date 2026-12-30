@@ -969,3 +969,83 @@ html:lang(ru) #app #strips [data-strip=bass_punch]:not(.sg-editor) .nc-punch .nc
  #app #strips .strip:not(.sg-editor) .nc-width .nc-line b{font-size:9px}
  #app #strips [data-strip=mono]:not(.sg-editor) h2{font-size:12px}
 }
+
+/* D-195 */
+@media(max-width:920px){#app #strips .strip-mb{--span:25!important}#app #strips .strip-out{--span:23!important}}
+
+#app #strips .pk .pk-fields .prow{display:flex!important;align-items:center;gap:3px!important;padding:0!important;margin:0!important}
+#app #strips .pk .pk-fields .pctl{flex:1;min-width:0!important}
+#app #strips .pk .pk-fields .pval{min-width:0!important;width:auto!important;padding:2px!important;white-space:nowrap}
+#app #strips .pk .pk-fields .plab{width:auto!important;min-width:0!important;white-space:nowrap}
+#app #strips .pk .pk-fields input{height:18px!important;width:100%!important;min-width:0!important}
+@media(max-width:920px){#app #strips .strip-mb .m-lab.frequency{font-size:9px!important;letter-spacing:-.25px;border-right:1px solid #49564a}#app #strips .pk .nc-mode button{font-size:9px!important}#app #strips .pk aside{font-size:9px} }
+
+#app #strips .strip-mb{--span:24}
+#app #strips .strip-lim.peaks{--span:19}
+#app #strips .strip-mb .strip-h,#app #strips .strip-lim.peaks .strip-h{flex-wrap:nowrap;gap:2px}
+#app #strips .strip-lim.peaks .strip-h h2{flex:1;order:0}
+#app #strips .strip-lim.peaks .sg-open{order:1}
+#app #strips .strip-lim.peaks .strip-h .block-toggle{display:none}
+#app #strips .pk{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px;font:600 12px 'Segoe UI';font-variant-numeric:tabular-nums}
+#app #strips .pk .nc-mode{order:0}
+#app #strips .pk .nc-mode button{flex:auto;font-size:11px}
+.pk article{display:flex;flex:1;min-height:0}
+.pk section{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px}
+.pk section i{flex:1;width:70%;max-width:49px;background:repeating-linear-gradient(#0000 0 4px,#080c0a 4px 6px),linear-gradient(var(--col) var(--pct),#29312e var(--pct));box-shadow:0 0 0 2px #090b09;border-radius:3px}
+.pk b{color:#61edf5}
+.pk aside{display:flex;flex-direction:column;justify-content:space-between;font:10px/10px Segoe UI;text-align:right;margin:14px 0}
+.pk .off{opacity:.42}
+@media(max-width:1100px){
+#app #strips .pk,#app #strips .pk .nc-mode button{font-size:9.5px}
+#app #strips .pk{gap:2px}
+}
+@media(max-width:920px){
+#app #strips .strip-mb .strip-h h2,#app #strips .strip-lim.peaks .strip-h h2{font-size:11px;white-space:nowrap;min-width:0}
+#app #strips .strip-mb .block-toggle{font-size:0!important;width:25px;min-width:25px;padding:1px}
+#app #strips .strip-mb .block-toggle:before{font-size:13px}
+#app #strips .strip-mb .strip-h .sg-open{margin-left:auto}
+}
+
+#app #strips .peaks>:not(.pk,.strip-h),#app #strips .pk [hidden],#app #strips .peaks:not(.sg-editor) .pk :is(strong,.pk-detail,.pk-note,.pk-blank),#app #strips .pk .pk-short{display:none!important}
+.pk-left{display:flex;flex-direction:column;flex:1;min-height:0;gap:4px}
+.pk-settings,.pk-limiter,.pk-fields{min-width:0}
+.pk section i{--col:#ffb844}
+.pk .pk-cut{flex:2}
+.pk .pk-cut i{--col:#ff9958}
+.pk .pk-limiter i{--col:#ffe164}
+.pk-info{text-align:center;background:#101715;border:1px solid #364c42;border-radius:4px;line-height:1.25}
+.pk-status.warn{background:#622410;color:#ffdd91}
+.pk-clips{color:#c5d5cf}
+.pk-clips.pk-new{color:#ff6969}
+.pk-inactive .pk-fields,.pk-empty,.pk button:disabled{opacity:.48}
+.pk .adv-mark:after{display:none}
+#app #strips .peaks.sg-editor{display:flex;flex-direction:column;width:min(940px,96vw);max-width:96vw;overflow:auto}
+#app #strips .peaks.sg-editor .pk{display:grid;grid-template-columns:27% 1fr 1fr;gap:8px;font-size:13px;min-height:365px}
+#app #strips .peaks.sg-editor .pk>div{background:#141917;border:1px solid #36463e;border-radius:6px;padding:8px}
+#app #strips .peaks.sg-editor .nc-mode{flex-direction:column;gap:5px}
+#app #strips .peaks.sg-editor .nc-mode button{font-size:13px;min-height:25px}
+#app #strips .peaks.sg-editor .pk .pk-fields .prow{display:grid!important;grid-template-areas:"lab val" "ctl ctl" "pmeta pmeta";grid-template-columns:1fr auto;margin-block:6px!important}
+#app #strips .peaks.sg-editor .pk .pk-fields :is(.plab,.pval){font-size:13px}
+#app #strips .peaks.sg-editor .pk .pk-fields .pctl{width:100%}
+.pk strong{color:#95dca8;text-transform:uppercase}
+.pk-note,.pk-blank{margin-top:10px;color:#cadad2}
+@media(max-width:920px){
+#app #strips .peaks:not(.sg-editor) .pk .pk-short{display:inline!important}
+#app #strips .peaks:not(.sg-editor) .pk .pk-full{display:none}
+}
+
+#app #strips .peaks.sg-editor{inset:2vh 2vw;margin:auto;max-height:560px;box-sizing:border-box}
+#app #strips .peaks.sg-editor .pk .pk-fields .prow{padding:3px 6px!important;margin-block:3px!important;gap:2px!important}
+#app #strips .peaks.sg-editor .pk .pk-fields .plab{white-space:normal}
+#app #strips .peaks.sg-editor .pk .pk-fields .pval{min-width:0}
+#app #strips .peaks.sg-editor .pk-inactive .pk-fields .pk-detail{display:none!important}
+#app #strips .peaks.sg-editor .pk .pk-fields .pmeta:empty{display:none}
+#app #strips .peaks .pk .pk-fields .adv-mark:after{display:none}
+@media(max-height:550px){
+ #app #strips .peaks.sg-editor{gap:3px;padding-bottom:4px}
+ #app #strips .peaks.sg-editor .pk .pk-fields .prow{padding:1px 5px!important}
+}
+@media(max-width:1399px){
+ #app #strips .strip-mb:not(.sg-editor) .sg-open{font-size:0;padding:2px 4px}
+ #app #strips .strip-mb:not(.sg-editor) .sg-open:after{content:"\2699";font:14px/17px sans-serif}
+}

@@ -64,11 +64,11 @@ def _params(model):
 class TestLabelCoverage(unittest.TestCase):
     @staticmethod
     def _demo_ids():
-        # Labels are shared by the default and optional Adaptive EQ models.
+        # Include the optional demo processors when checking the shared label table.
         adaptive = (demo_chain.MONO, demo_chain.ADAPTIVE_EQ) + demo_chain.CHAIN_NO_MONO
         return {
             p.param_id
-            for chain in (demo_chain.CHAIN, adaptive, adaptive + (demo_chain.STEREO, demo_chain.BASS_PUNCH))
+            for chain in (demo_chain.CHAIN, adaptive, adaptive + (demo_chain.STEREO, demo_chain.BASS_PUNCH, demo_chain.PRELIMITER, demo_chain.CLIPPER))
             for p in demo_chain.build_params(chain)
         }
 
@@ -83,7 +83,7 @@ class TestLabelCoverage(unittest.TestCase):
             f"{len(missing)} parameters have no label: {missing}",
         )
         self.assertEqual(len(demo_chain.build_params()), 136)
-        self.assertEqual(len(ids) - len(missing), 154)
+        self.assertEqual(len(ids) - len(missing), 165)
 
     def test_no_label_points_at_a_parameter_that_does_not_exist(self):
         ids = self._demo_ids()

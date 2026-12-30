@@ -120,7 +120,8 @@ def _build_meter_records(slot_names):
     if "mono" in slots:
         published_meters = MONO_METERS + published_meters
     if "stereo" in slots:
-        published_meters = meters_registry.CARD_METERS + published_meters
+        published_meters = tuple(m for m in meters_registry.CARD_METERS
+                                 if m.meter_id.split(".")[0] in slots) + published_meters
     records = []
     for index, published in enumerate(published_meters):
         slot = slots.get(published.meter_id.split(".", 1)[0], 0)
@@ -204,6 +205,7 @@ class FakeModule:
         mono: bool = True,
         adaptive_eq: bool = False,
         new_cards: bool = False,
+        peaks: Optional[str] = None,
     ) -> None:
         # True = firmware 0.2.0 (with Mono), False = 0.1.1, the public release.
         self.mono = bool(mono)
@@ -223,6 +225,10 @@ class FakeModule:
         if new_cards:
             i = demo_chain.slot_names(self._chain).index("limiter")
             self._chain = self._chain[:i] + (demo_chain.BASS_PUNCH, demo_chain.STEREO) + self._chain[i:]
+        if peaks in ("all", "both", "pre"):
+            i = demo_chain.slot_names(self._chain).index("limiter")
+            extra = (demo_chain.PRELIMITER,) if peaks == "pre" else (demo_chain.PRELIMITER, demo_chain.CLIPPER)
+            self._chain = self._chain[:i] + extra + self._chain[i:]
         self.volume_on_subscribe = volume_on_subscribe
         # 0 = today's firmware (no v0.1 at all), 1 = v0.1 CAPS/DESC/STATE (§3.2).
         self.model_version = 1 if int(model_version) >= 1 else 0
@@ -256,7 +262,8 @@ class FakeModule:
         self._layout_fp = demo_chain.layout_fingerprint(self._params, self._chain)
         self._slot_count = len(self._chain)
         self._slot_flags = [
-            _slot_block_flags(name)
+            _slot_block_flags(name) & ~proto_v1.SLOT_FLAG_ENABLED
+            if name in ("prelimiter", "clipper") and peaks != "both" else _slot_block_flags(name)
             for name in demo_chain.slot_names(self._chain)
         ]
         if values is None:
@@ -505,6 +512,13 @@ class FakeModule:
             # Synthetic display signal only, not a DSP algorithm.
             t = self._clock()
             params = {p.param_id: self._values[p.index] for p in self._params}
+            if "prelimiter.pre_gain_db" in params:
+                limit = params["prelimiter.max_reduction_db"]
+                values["prelimiter.gr_low_db"] = -limit * abs(math.sin(t * 2))
+                values["prelimiter.gr_high_db"] = -limit * abs(math.sin(t * 3))
+            if "clipper.boost_max_db" in params:
+                values["clipper.boost_db"] = max(-20, params["clipper.boost_max_db"] - 4 * abs(math.sin(t)))
+                values["clipper.cut_db"] = -17 * abs(math.sin(t * 2))
             width = -9 + 4 * math.sin(t * .6)
             values["stereo.in_db"] = width
             gain = 20 * math.log10(max(.01, params["stereo.width_pct"] / 100))

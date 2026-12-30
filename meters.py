@@ -129,7 +129,13 @@ ADAPTIVE_METERS = tuple(
 )
 BY_ID.update((m.meter_id, m) for m in ADAPTIVE_METERS)
 
-CARD_METERS = (
+PEAK_METERS = (
+    PublishedMeter("prelimiter.gr_low_db", 2, "dB", -12., 0., "Low reduction"),
+    PublishedMeter("prelimiter.gr_high_db", 2, "dB", -12., 0., "High reduction"),
+    PublishedMeter("clipper.cut_db", 2, "dB", -40., 0., "Peak cut"),
+    PublishedMeter("clipper.boost_db", 3, "dB", -20., 20., "Current boost"),
+)
+CARD_METERS = PEAK_METERS + (
     PublishedMeter("stereo.in_db", 1, "dB", -40., 10., "Input width"),
     PublishedMeter("stereo.gain_db", 3, "dB", -20., 6.1, "Width change"),
     PublishedMeter("bass_punch.hit_db", 3, "dB", 0., 12., "Hit"),

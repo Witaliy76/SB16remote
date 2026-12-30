@@ -1320,6 +1320,7 @@
     }
     applyMono(w?.mono);
     els.strips.paintCards?.(w);
+    els.strips.paintPeaks?.(w);
     paintBandLevels(w?.multiband);
     applyAgc(w && w.agc2 ? w.agc2 : EMPTY_AGC);
     if (w && w.multiband) applyMultiband(w.multiband);
@@ -2615,7 +2616,10 @@
 
   function applyAuthoritativeParams(st) {
     const live = st && st.param_live;
-    if (!live || !live.by_id) return;
+    if (!live || !live.by_id) {
+      els.strips.syncPeaks?.(st);
+      return;
+    }
     const rows = document.querySelectorAll("#strips .prow[data-id]");
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -2628,6 +2632,7 @@
     els.strips.querySelector('[data-strip="adaptive_eq"]')?.syncAdaptive?.(live.by_id);
     syncMono(els.strips.querySelector('[data-strip="mono"]'), live.by_id);
     els.strips.syncCards?.();
+    els.strips.syncPeaks?.(st);
     syncAgc(document.querySelector('#strips [data-strip="agc2"]'),live.by_id["agc2.mode"]);
     studioSync(document.querySelector('section[data-strip="tone"]'));
   }
@@ -3576,6 +3581,10 @@
   }
 
   function studioParamHint(id) {
+    if (/^(prelimiter|clipper|limiter)\./.test(id)) {
+      const hint=languages.t("pk.help."+id,"");
+      if(hint && hint!=="pk.help."+id) return hint;
+    }
     if (/^(stereo|bass_punch)\./.test(id)) return languages.t(id);
     const rules = [
       [/^tone\..+_on$/, localText("Включи фильтр, чтобы услышать его настройки. Выключение сохраняет значения.")],
@@ -3615,6 +3624,10 @@
   }
 
   function studioHint(target) {
+    const field=target.closest(".peaks .prow");
+    if(field) return field.dataset.peakHint||field.title;
+    const pk=target.closest(".peaks [title]");
+    if(pk?.title) return pk.title;
     const width=target.closest(".nc-controls");
     if (width?.dataset.reason) return width.dataset.reason;
     const ae=target.closest("[data-ae-hint]");
@@ -3705,6 +3718,186 @@
   }
 
   // One visual card, independent slot state and parameter IDs.
+  function setupPeaks(model) {
+    const grid=els.strips, card=grid.querySelector(".strip-lim");
+    grid.syncPeaks=grid.paintPeaks=null;
+    if(!card) return;
+    const names=["limiter","prelimiter","clipper"];
+    const columns=names.map(name=>model.columns.find(c=>c.slot_name===name));
+    if(!columns[0]) return;
+    card.syncPower=(_state,btn)=>{btn.disabled=true;};
+    const t=k=>languages.t("pk."+k);
+    const add=(parent,tag,cls="",value="")=>{
+      const el=document.createElement(tag);
+      el.className=cls; el.textContent=value; parent.append(el);
+      return el;
+    };
+    card.classList.add("peaks");
+    const header=card.querySelector("h2");
+    const root=add(card,"div","pk");
+    const left=add(root,"div","pk-left");
+    const modes=add(left,"div","nc-mode");
+    const buttons=names.map((name,i)=>{
+      const b=add(modes,"button");
+      add(b,"span","pk-full"); add(b,"span","pk-short");
+      b.onclick=()=>begin(i);
+      return b;
+    });
+    const panel=add(left,"article");
+    const scale=add(panel,"aside");
+    for(const n of ["0","−3","−6","−9","−12"]) add(scale,"span","",n);
+    const bars=["low","high","cut","limiter"].map(k=>{
+      const box=add(panel,"section","pk-"+k);
+      return {box,key:k,label:add(box,"span"),track:add(box,"i"),number:add(box,"b")};
+    });
+    const info=add(left,"div","pk-info");
+    const status=add(info,"div","pk-status");
+    const clips=add(info,"div","pk-clips");
+    const middle=add(root,"div","pk-settings"), right=add(root,"div","pk-limiter");
+    const before=add(middle,"strong"),always=add(right,"strong");
+    const groups=names.map((name,i)=>add(i?middle:right,"div","pk-fields"));
+    const rows=[];
+    for(const [i,keys] of [
+      ["ceiling_db","release_ms","lookahead_ms","hold_ms"],
+      ["pre_gain_db","threshold_db","time_s","max_reduction_db","crossover_hz","attack_ratio","diff"],
+      ["boost_max_db","character_pct","ceiling_db","quality"]
+    ].entries()){
+      for(const [index,key] of keys.entries()){
+        const id=names[i]+"."+key, p=columns[i]?.params.find(x=>x.id===id);
+        const row=p?(card.querySelector('.prow[data-id="'+id+'"]')||buildParamRow(p)):add(groups[i],"div","prow pk-empty");
+        if(!p){
+          add(row,"span","plab");add(row,"span","pctl");add(row,"span","pval","—");
+        }
+        delete row.dataset.lim;
+        row.querySelector(".sg-ceiling-scale")?.remove();
+        groups[i].append(row);
+        row.classList.remove("hidden");
+        row.classList.toggle("pk-detail",index>0);
+        rows.push({row,id,p});
+      }
+    }
+    const note=add(middle,"div","pk-note");
+    const blank=add(middle,"div","pk-blank");
+    const fmt=v=>Number.isFinite(v)?v.toLocaleString(document.documentElement.lang,{minimumFractionDigits:1,maximumFractionDigits:1}):"—";
+    let transaction=null, failed=false, mode=0, frame=null, lastClip=null, clipUntil=0;
+    let language=null;
+    function localize(){
+      if(language===document.documentElement.lang) return;
+      language=document.documentElement.lang;
+      header.textContent=t("title");
+      before.textContent=t("before");
+      always.textContent=t("always");
+      panel.title=t("scale");
+      clips.title=t("counter");
+      for(const {row,id,p} of rows){
+        const label=row.querySelector(".plab");
+        label.textContent=t(id);
+        row.dataset.peakHint=p?t("help."+id):t("missing");
+        label.title=row.title=p?parameterTooltip({...p,name:t(id)}):t("missing");
+        for(const e of row.querySelectorAll("input,select,.pchip")) e.title=row.title;
+      }
+    }
+    const busy=b=>["pending","readback","ambiguous"].includes(b?.status)||b?.pending!=null;
+    const keyOf=s=>[s.link?.session_id,s.link?.boot_id,s.block_live?.layout_fp].join("/");
+    function begin(target){
+      if(transaction || buttons[target].disabled || !blockWritesAllowed(lastState)) return;
+      transaction={target,key:keyOf(lastState),deadline:performance.now()+4000};
+      failed=false;
+      sync(lastState);
+    }
+    function stop(tx){
+      if(transaction===tx){transaction=null;failed=true;}
+    }
+    function advance(state,blocks){
+      const tx=transaction;
+      if(!tx) return;
+      if(!blockWritesAllowed(state)||keyOf(state)!==tx.key||performance.now()>=tx.deadline) return stop(tx);
+      if(tx.wait){
+        const b=blocks[tx.wait];
+        if(!b?.present) return stop(tx);
+        if(busy(b)||!tx.queued) return;
+        if(!!b.enabled!==tx.on) {
+          if(["unconfirmed","rejected","failed"].includes(b.status)) stop(tx);
+          return;
+        }
+        if(!["confirmed","unchanged"].includes(b.status)||b.error) return stop(tx);
+        tx.wait=0;
+      }
+      if(blocks.slice(1).some(busy)) return;
+      // Disable one unwanted processor at a time. Never address the final limiter.
+      const off=[1,2].find(i=>i!==tx.target && blocks[i]?.present && blocks[i].enabled);
+      const i=off||tx.target;
+      if(!i||(!off&&blocks[i]?.enabled)){transaction=null;return;}
+      if(!off && [1,2].some(k=>k!==i && columns[k] && !blocks[k]?.present)) return stop(tx);
+      if(!columns[i]||!blocks[i]?.present||!blocks[i].can_disable) return stop(tx);
+      tx.wait=i;tx.on=!off;tx.queued=false;
+      call("set_block",names[i],Number(tx.on)).then(result=>{
+        if(!result?.ok) stop(tx); else tx.queued=true;
+      }).catch(()=>stop(tx));
+    }
+    function sync(state){
+      const blocks=names.map(n=>state.block_live?.by_name?.[n]);
+      advance(state,blocks);
+      const active=[1,2].filter(i=>blocks[i]?.present&&blocks[i].enabled);
+      mode=active.length===2?-1:active[0]||0;
+      const available=i=>!!(columns[i]&&blocks[i]?.present);
+      localize();
+      buttons.forEach((b,i)=>{
+        const missing=i&&!available(i);
+        b.disabled=!!(transaction||missing||!blockWritesAllowed(state)||blocks.slice(1).some(busy)||
+          (i&&!blocks[i].can_disable)||active.some(a=>a!==i&&!blocks[a].can_disable));
+        b.setAttribute("aria-pressed",String(mode===i));
+        b.firstChild.textContent=t(names[i]); b.lastChild.textContent=t("short"+i);
+        b.title=missing?t("missing"):mode===-1?t("choose"):t(names[i]);
+      });
+      const missing=[1,2].filter(i=>!available(i)).map(i=>t(names[i]));
+      note.textContent=missing.length?missing.join(", ")+" · "+t("missing"):"";
+      blank.textContent=mode===-1?t("choose"):t("noedit");
+      blank.hidden=mode>0 || missing.length===2;
+      groups[1].hidden=mode===2;
+      groups[2].hidden=mode!==2;
+      middle.classList.toggle("pk-inactive",mode<1);
+      groups[1].inert=mode!==1||!!transaction;
+      groups[2].inert=mode!==2||!!transaction;
+      paint(frame);
+    }
+    function paint(w){
+      frame=w;
+      const live=lastState?.param_live?.by_id;
+      const value=id=>live?.[id]?.value;
+      const v=authoritativeBypassOn(lastState)===1 || lastState?.link_status!=="online" ? null:w?.cards;
+      const data=[mode===1?v?.["prelimiter.gr_low_db"]:null,mode===1?v?.["prelimiter.gr_high_db"]:null,
+        v?.["clipper.cut_db"],w?.limiter?.gr_db];
+      bars.forEach(({box,key,label,track,number},i)=>{
+        box.hidden=i===2?mode!==2:i<2&&mode===2;
+        label.textContent=t(i===3&&innerWidth<920?"short0":key);
+        const valid=Number.isFinite(data[i]), val=valid?-Math.abs(data[i]):null;
+        const mid=["prelimiter.gr_low_db","prelimiter.gr_high_db","clipper.cut_db","limiter.gr_db"][i];
+        box.title=lastState?.meter_list?.card_missing?.includes(mid)?t("missing"):t("scale");
+        box.classList.toggle("off",!valid);
+        track.style.setProperty("--pct",(valid?Math.min(100,-val*100/12):0)+"%");
+        number.textContent=fmt(val);
+      });
+      const n=w?.limiter?.clips_total;
+      if(Number.isFinite(n)&&lastClip!=null&&n>lastClip) clipUntil=performance.now()+500;
+      lastClip=n;
+      clips.textContent=t("clips")+" "+(n??"—");
+      clips.classList.toggle("pk-new",Number.isFinite(n)&&performance.now()<clipUntil);
+      const boost=v?.["clipper.boost_db"];
+      const a=value("clipper.ceiling_db"),b=value("limiter.ceiling_db");
+      const diff=mode===1&&!!value("prelimiter.diff");
+      const mismatch=mode===2&&Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)>.0001;
+      const k=transaction?"wait":mode===-1?"both":diff?"prelimiter.diff":mismatch?"mismatch":mode===2?"now":mode===1?"active":"only";
+      const text=t(k)+(k==="now"?" "+(boost>0?"+":"")+fmt(boost)+(document.documentElement.lang==="ru"?" дБ":" dB"):"");
+      status.textContent=failed?t("fail")+" · "+text:text;
+      status.title=mode===-1?t("choose"):diff?t("help.prelimiter.diff"):text;
+      status.classList.toggle("warn",["both","prelimiter.diff","mismatch"].includes(k));
+    }
+    grid.syncPeaks=sync;
+    grid.paintPeaks=paint;
+    if(lastState) sync(lastState);
+  }
+
   function setupNewCards(model) {
     const grid=els.strips;
     const find=name=>model.columns.find(col=>col.slot_name===name);
@@ -4070,13 +4263,13 @@
         button.title=languages.t("ncMissing");
         continue;
       }
-      studioQuick(card);
+      if(!card.classList.contains("peaks")) studioQuick(card);
       card.onclick = e => {
         if (active) {
           if (e.target === button) closeEditor();
           return;
         }
-        if (e.target.closest(".nc-controls,.nc-punch .nc-field,.sg-quick,[data-strip=adaptive_eq] .plab") || card._compressing) return;
+        if (e.target.closest(".pk-fields,.nc-controls,.nc-punch .nc-field,.sg-quick,[data-strip=adaptive_eq] .plab") || card._compressing) return;
         if (e.target !== button && e.target.closest("input,select,button,.pchip,.tog,.gear,label")) return;
         fitEditor();
         active = card;
@@ -4330,7 +4523,7 @@
     els.strips.innerHTML = "";
     for (let i = 0; i < model.columns.length; i++) {
       const col = model.columns[i];
-      if (col.slot_name==="stereo") continue;
+      if (col.slot_name==="stereo" || (["prelimiter","clipper"].includes(col.slot_name) && model.columns.some(c=>c.slot_name==="limiter"))) continue;
       const neutralKey = neutralStripKey(col.slot_name);
       const neutralStrip = findNeutralStrip(neutralKey);
       if (col.slot_name === "out" && neutralStrip) {
@@ -4349,6 +4542,7 @@
     modelEpoch = model.epoch;
     setStripsColumns(true);
     setupNewCards(model);
+    setupPeaks(model);
     studioDashboard();
 
     let note = document.getElementById("modelNote");

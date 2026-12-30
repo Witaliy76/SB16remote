@@ -66,6 +66,22 @@ STEREO = ("stereo", "dfe.stereo", (
     D("auto_pct", 0, 0, 0, 100, 100, 1, "%", "Stereo", False, 50),
     D("bass_mono", 2, 0, 0, 1, 0, 1, "", "Stereo", True, 0),
 ))
+PRELIMITER = ("prelimiter", "dfe.prelimiter", (
+    D("pre_gain_db", 0, 0, -6, 12, 0, .1, "dB", "Pre", False, 0),
+    D("threshold_db", 0, 0, -12, 0, -1, .1, "dB", "Pre", True, 0),
+    D("time_s", 0, 0, .05, 2, .4, .01, "s", "Pre", True, 0),
+    D("max_reduction_db", 0, 0, 0, 12, 6, .1, "dB", "Pre", True, 0),
+    D("crossover_hz", 0, 0, 80, 400, 200, 1, "Hz", "Pre", True, 0),
+    D("attack_ratio", 0, 0, .01, .5, .05, .01, "", "Pre", True, 0),
+    D("diff", 2, 0, 0, 1, 0, 1, "", "Pre", True, 0),
+))
+CLIPPER = ("clipper", "dfe.perceptual_clipper", (
+    D("boost_max_db", 0, 0, -20, 20, 9, .1, "dB", "Density", False, 0),
+    D("character_pct", 0, 0, 0, 5, 1, .1, "%", "Density", True, 0),
+    D("ceiling_db", 0, 0, -6, 0, -1, .1, "dB", "Density", True, 0),
+    D("quality", 3, 0, 0, 1, 0, 1, "", "Density", True, 0, ("Eco", "Normal")),
+))
+
 BASS_PUNCH = ("bass_punch", "dfe.bass_punch", (
     D("strength", 0, 0, 0, 100, 50, 1, "%", "Punch", False, 50),
     D("hits", 3, 0, 0, 1, 0, 1, "", "Punch", False, 0, ("Low only", "All hits")),

@@ -36,6 +36,17 @@ PARAM_LABELS: Dict[str, Entry] = {
     "stereo.width_pct": ("Ширина", "%"),
     "stereo.auto_pct": ("Автоматика", "%"),
     "stereo.bass_mono": ("Моно-бас", ""),
+    "prelimiter.pre_gain_db": ("Усиление", "дБ"),
+    "prelimiter.threshold_db": ("Порог", "дБ"),
+    "prelimiter.time_s": ("Восстановление", "с"),
+    "prelimiter.max_reduction_db": ("Предел снижения", "дБ"),
+    "prelimiter.crossover_hz": ("Раздел", "Гц"),
+    "prelimiter.attack_ratio": ("Доля атаки", ""),
+    "prelimiter.diff": ("Только убранное", ""),
+    "clipper.boost_max_db": ("Подъём", "дБ"),
+    "clipper.character_pct": ("Чище ↔ Громче", "%"),
+    "clipper.ceiling_db": ("Потолок блока", "дБ"),
+    "clipper.quality": ("Качество", ""),
     "bass_punch.strength": ("Сила", "%"),
     "bass_punch.hits": ("Удары", ""),
     "bass_punch.auto": ("Автоматика", ""),
@@ -191,6 +202,8 @@ PARAM_LABELS: Dict[str, Entry] = {
 SLOT_TITLES: Dict[str, str] = {
     "adaptive_eq": "Адаптивный EQ",
     "stereo": "Стерео",
+    "prelimiter": "Пред-лимитер",
+    "clipper": "Плотность",
     "bass_punch": "Ударный бас",
     "mono": "Моно",
     "tone": "Тон / EQ",
@@ -202,7 +215,7 @@ SLOT_TITLES: Dict[str, str] = {
 
 #: The chain the pult knows how to order (D-106). A slot outside this list is
 #: still shown, as a generic column after these, in the model's own order.
-CHAIN_ORDER: Tuple[str, ...] = ("mono", "adaptive_eq", "tone", "agc2", "multiband", "bass_punch", "stereo", "limiter", "out")
+CHAIN_ORDER: Tuple[str, ...] = ("mono", "adaptive_eq", "tone", "agc2", "multiband", "bass_punch", "stereo", "prelimiter", "clipper", "limiter", "out")
 
 
 def label_for(full_id: str) -> Optional[str]:

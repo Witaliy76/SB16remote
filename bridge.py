@@ -98,6 +98,7 @@ class PultBridge:
         demo_mono: bool = True,
         demo_adaptive_eq: bool = False,
         demo_new_cards: bool = False,
+        demo_peaks: Optional[str] = None,
         clock: Optional[Callable[[], float]] = None,
         transport_factory: Optional[Callable[..., tr.PultTransport]] = None,
         settings_path: Optional[Union[str, Path]] = None,
@@ -119,6 +120,7 @@ class PultBridge:
         self._scope_caps = (1 << 25) if demo and demo_mono else 0
         self.demo_adaptive_eq = bool(demo_adaptive_eq or demo_new_cards)
         self.demo_new_cards = demo_new_cards
+        self.demo_peaks = demo_peaks
         self._lock = threading.Lock()
         self._transport: Optional[tr.PultTransport] = None
         self._demo_module: Optional[FakeModule] = None
@@ -517,6 +519,7 @@ class PultBridge:
                     demo_admin=self.demo_admin,
                     mono=self.demo_mono,
                     adaptive_eq=self.demo_adaptive_eq, new_cards=self.demo_new_cards,
+                    peaks=self.demo_peaks,
                 )
             )
             self._demo_module = mod

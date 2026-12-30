@@ -69,10 +69,13 @@ def parse_args(argv=None):
         action="store_true",
         help="Demo only: emulate firmware 0.1.1, which has no Mono block",
     )
+    p.add_argument("--demo-peaks", choices=("all","pre","both","none"), help="Demo peak processors")
     p.add_argument("--demo-new-cards", action="store_true", help="Demo Stereo and Bass Punch")
     p.add_argument("--demo-adaptive-eq", action="store_true",
                    help="Demo only: add synthetic five-band Adaptive EQ")
     args = p.parse_args(argv)
+    if args.demo_peaks:
+        args.demo_new_cards = True
     if args.demo_new_cards and not args.demo:
         p.error("--demo-new-cards requires --demo")
     if args.demo_adaptive_eq and not args.demo:
@@ -126,6 +129,7 @@ def main(argv=None) -> int:
         demo_admin=args.demo_admin,
         demo_mono=not args.demo_no_mono,
         demo_adaptive_eq=args.demo_adaptive_eq, demo_new_cards=args.demo_new_cards,
+        demo_peaks=args.demo_peaks,
     )
     geom = _window_geometry()
 
