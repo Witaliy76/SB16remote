@@ -885,7 +885,8 @@
         value.setAttribute("role","button");
         function begin() {
           if(control.disabled) return;
-          entry.value=control.value;
+          const v=quantizeParamValue(Number(control.value),p.min,p.max,p.step);
+          entry.value=String(Number(v.toFixed(paramDecimals(p))));
           entry.hidden=false;
           value.hidden=true;
           entry.focus();
