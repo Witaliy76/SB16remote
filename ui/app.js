@@ -1158,26 +1158,11 @@
   }
 
   function setupScope(row) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "mono-view";
-    button.hidden = true;
-    button.dataset.monoHint = "scopeHelp";
-    button.setAttribute("aria-pressed","false");
-    languages.bind(button,"scopeView","Гониометр");
-    row.insertBefore(button,row.querySelector("b"));
-    const canvas = document.createElement("canvas");
-    canvas.className = "mono-scope";
-    canvas.dataset.monoHint = "scopeHelp";
-    canvas.hidden = true;
+    const canvas=document.createElement("canvas");
+    canvas.className="mono-scope";
+    canvas.dataset.monoHint="scopeHelp";
+    canvas.hidden=true;
     row.append(canvas);
-    button.onclick = () => {
-      if (!scopeAvailable()) return;
-      canvas.hidden = !canvas.hidden;
-      button.setAttribute("aria-pressed",String(!canvas.hidden));
-      row.classList.toggle("show-scope",!canvas.hidden);
-      canvas._frames = [];
-    };
   }
 
   function scopeVisible(canvas) {
@@ -1190,15 +1175,10 @@
   let scopeRequest = null;
   let nextScope = 0;
   function refreshScope(card, valid) {
-    const button = card.querySelector(".mono-view");
-    if (!button) return;
-    const canvas = card.querySelector(".mono-scope");
-    button.hidden = !scopeAvailable();
-    if (button.hidden) {
-      canvas.hidden = true;
-      button.setAttribute("aria-pressed","false");
-      button.parentElement.classList.remove("show-scope");
-    }
+    const canvas=card.querySelector(".mono-scope");
+    if(!canvas) return;
+    canvas.hidden=!scopeAvailable();
+    canvas.parentElement.querySelector("small").hidden=!canvas.hidden;
     const now = performance.now();
     if (!valid || !scopeVisible(canvas) || now-(canvas._stamp||0)>500) {
       if (canvas._frames?.length) canvas.getContext("2d").clearRect(0,0,canvas.width,canvas.height);
@@ -1305,7 +1285,7 @@
     const flag = values?.["mono.flipped"];
     const source = card.querySelector(".mono-source");
     if (source) {
-      const key = card.querySelector(".mono-scope")?.hidden === false ? (lastState?.demo ? "scopeSource" : "scopeLive") : "monoSource";
+    const key="monoSource";
       languages.bind(source,key);
     }
     if (route) {
@@ -1339,6 +1319,7 @@
       ae.drawAdaptive?.(active ? w?.adaptive_eq : null);
     }
     applyMono(w?.mono);
+    els.strips.paintCards?.(w);
     paintBandLevels(w?.multiband);
     applyAgc(w && w.agc2 ? w.agc2 : EMPTY_AGC);
     if (w && w.multiband) applyMultiband(w.multiband);
@@ -1567,7 +1548,7 @@
     if (status === "online") {
       els.connStatus.classList.add("online");
       languages.bind(els.connLabel, "connected", "Подключено");
-      els.fwLabel.textContent = st.firmware ? ("fw " + st.firmware) : "";
+      els.fwLabel.textContent = st.demo && st.block_live?.by_name?.bass_punch ? "D-192" : st.firmware ? ("fw " + st.firmware) : "";
     } else if (status === "no_reply") {
       els.connStatus.classList.add("no-reply");
       languages.bind(els.connLabel, "silent", "Нет ответа");
@@ -2640,6 +2621,7 @@
     syncMultiband(document.querySelector('#strips [data-strip="multiband"]'),live.by_id["multiband.quality"]);
     els.strips.querySelector('[data-strip="adaptive_eq"]')?.syncAdaptive?.(live.by_id);
     syncMono(els.strips.querySelector('[data-strip="mono"]'), live.by_id);
+    els.strips.syncCards?.();
     syncAgc(document.querySelector('#strips [data-strip="agc2"]'),live.by_id["agc2.mode"]);
     studioSync(document.querySelector('section[data-strip="tone"]'));
   }
@@ -3011,6 +2993,7 @@
   }
 
   async function sendParam(id, value, control, compression) {
+    if(id.startsWith("stereo.") && control?.closest(".nc-locked")) return;
     const token = control && control._paramGestureToken;
     const ctx = paramContextForIntent(id);
     const liveAtSend = liveItemForId(id);
@@ -3587,6 +3570,7 @@
   }
 
   function studioParamHint(id) {
+    if (/^(stereo|bass_punch)\./.test(id)) return languages.t(id);
     const rules = [
       [/^tone\..+_on$/, localText("Включи фильтр, чтобы услышать его настройки. Выключение сохраняет значения.")],
       [/tilt_freq/, localText("Частота, вокруг которой наклоняется АЧХ. Здесь уровень почти не меняется.")],
@@ -3625,6 +3609,8 @@
   }
 
   function studioHint(target) {
+    const width=target.closest(".nc-controls");
+    if (width?.dataset.reason) return width.dataset.reason;
     const ae=target.closest("[data-ae-hint]");
     if (ae) return languages.t(ae.dataset.aeHint);
     const mono = target.closest("[data-mono-hint]");
@@ -3712,6 +3698,255 @@
     grid.querySelectorAll(".gr-body,.agc-body,.meter-track,.ae-meter").forEach(el=>observer.observe(el));
   }
 
+  // One visual card, independent slot state and parameter IDs.
+  function setupNewCards(model) {
+    const grid=els.strips;
+    const find=name=>model.columns.find(col=>col.slot_name===name);
+    const add=(parent,tag,cls,key)=>{
+      const el=document.createElement(tag);
+      el.className=cls;
+      if(key) languages.bind(el,key,languages.t(key));
+      parent.append(el);
+      return el;
+    };
+    const empty=(slot,first)=>{
+      const card=add(grid,"section","strip strip-model absent");
+      card.dataset.strip=slot;
+      const head=add(card,"header","strip-h");
+      add(head,"h2","");
+      if(first) grid.prepend(card);
+      return card;
+    };
+    const mono=grid.querySelector('[data-strip=mono]')||empty("mono",true);
+    const punch=grid.querySelector('[data-strip=bass_punch]')||empty("bass_punch");
+    const lim=grid.querySelector(".strip-lim");
+    if(lim) lim.before(punch);
+    for(const [card,key] of [[mono,"stName"],[punch,"bpName"]]){
+      languages.bind(card.querySelector("h2"),key,languages.t(key));
+      card.querySelector(".adv-toggle")?.remove();
+      card.querySelectorAll(".prow.hidden").forEach(row=>row.classList.remove("hidden"));
+    }
+    const missing=(parent,key)=>{
+      const el=add(parent,"div","nc-missing");
+      add(el,"span","",key);
+      add(el,"small","","ncMissing");
+      return el;
+    };
+    const mode=mono.querySelector('[data-id="mono.mode"]')||missing(mono,"ncMode");
+    mode.classList.add("nc-mode");
+    const width=add(mono,"div","nc-width");
+    const scale=add(width,"div","nc-scale");
+    add(scale,"span","","ncNarrow");
+    const change=add(scale,"b","");
+    add(scale,"span","","ncWide");
+    function bar(parent,key,hint){
+      const line=add(parent,"div","nc-line");
+      line.dataset.aeHint=hint;
+      add(line,"span","",key);
+      const track=add(line,"i","");
+      const fill=add(track,"i","");
+      const value=add(line,"b","");
+      const note=add(line,"small","","ncMissing");
+      return (v,lo,hi,absent,unit)=>{
+        const valid=Number.isFinite(v);
+        note.hidden=!absent;
+        line.classList.toggle("nc-na",!!absent);
+        fill.style.setProperty("--level",(valid?Math.max(0,Math.min(100,(v-lo)*100/(hi-lo))):0)+"%");
+        value.textContent=valid?num(v,unit):"—";
+      };
+    }
+    const num=(v,unit="")=>v.toLocaleString(document.documentElement.lang,{maximumFractionDigits:unit==="%"?0:unit?1:2})+unit;
+    const input=bar(width,"ncIn","ncInHelp"),output=bar(width,"ncOut","ncOutHelp");
+    const screen=add(width,"div","nc-screen");
+    const scope=mono.querySelector(".mono-scope");
+    if(scope) screen.append(scope);
+    add(screen,"small","","ncMissing");
+    add(screen,"span","","ncScope");
+    const controls=add(mono,"div","nc-controls");
+    const rows={};
+    function field(parent,id,key){
+      const p=find(id.split(".")[0])?.params.find(x=>x.id===id);
+      let row=grid.querySelector('.prow[data-id="'+id+'"]');
+      if(!p) {
+        const blank=missing(parent,key);
+        blank.dataset.unavailable=id;
+        blank.setAttribute("aria-disabled","true");
+        return blank;
+      }
+      if(!row) row=buildParamRow(p);
+      row.classList.remove("hidden");
+      row.classList.add("nc-field");
+      languages.bind(row.querySelector(".plab"),key,languages.t(key));
+      parent.append(row);
+      rows[id]=row;
+      return row;
+    }
+    const st=find("stereo");
+    const manual=field(controls,"stereo.width_pct","ncWidth");
+    // Stereo+ combines a confirmed route and the independent width slot.
+    const select=mode.querySelector("select");
+    const plain=mode.querySelector('button[value="0"]') || add(mode,"button","nc-basic");
+    plain.textContent="Stereo";
+    const plus=document.createElement("button");
+    plus.className="nc-plus";
+    plus.textContent="Stereo+";
+    plus.dataset.aeHint="ncPowerHelp";
+    plain.after(plus);
+    if(!select){
+      mode.querySelectorAll("small,span").forEach(el=>el.remove());
+      for(const name of ["Mono","Mono L","Mono R"]){
+        const off=add(mode,"button","");
+        off.textContent=name;
+        off.disabled=true;
+        off.title=languages.t("ncMissing");
+      }
+    }
+    const routeStereo=plain.onclick;
+    let next=null;
+    function selectStereo(want){
+      const live=lastState?.block_live?.by_name?.stereo;
+      if(next || !blockWritesAllowed(lastState)) return;
+      if(select && liveItemForId("mono.mode")?.value!==0){
+        if(select.disabled) return;
+        next={want,until:performance.now()+2500};
+        routeStereo();
+      }else if(live?.present && live.can_disable && !!live.enabled!==want){
+        call("set_block","stereo",Number(want));
+      }
+    }
+    plain.onclick=()=>selectStereo(false);
+    plus.onclick=()=>selectStereo(true);
+    function syncMode(item,live,state){
+      const online=blockWritesAllowed(state);
+      const routed=!select || item?.value===0;
+      const available=!!(st && live?.present && live.can_disable);
+      const busy=live && ["pending","readback","ambiguous"].includes(live.status);
+      if(next){
+        if(!online || performance.now()>next.until || item?.status==="rejected") next=null;
+        else if(routed && item.pending==null && !busy){
+          const {want}=next;
+          next=null;
+          if(available && !!live.enabled!==want) call("set_block","stereo",Number(want));
+        }
+      }
+      const locked=!online || busy || !!next || !!(select && (select.disabled || item?.value==null || item.pending!=null));
+      plain.disabled=!!locked || (!select&&!available) || (!!live?.enabled&&!available);
+      plus.disabled=!!locked || !available;
+      plus.title=languages.t(st?"ncPowerHelp":"ncMissing");
+      plain.setAttribute("aria-pressed",String(routed&&!live?.enabled));
+      plus.setAttribute("aria-pressed",String(routed&&!!live?.enabled));
+      if(next) for(const b of mode.querySelectorAll("button")) b.disabled=true;
+    }
+    field(controls,"stereo.auto_pct","ncAuto");
+    const bass=field(mono,"stereo.bass_mono","ncBass");
+    bass.classList.add("nc-bass");
+    const summary=add(mono,"div","nc-summary");
+    const corr=bar(summary,"monoCorr","monoCorrHelp"),loss=bar(summary,"monoLoss","monoLossHelp");
+    if(!find("mono")?.params.some(p=>p.id==="mono.polarity")) missing(mono,"ncPolarity").classList.add("nc-bass","nc-no-polarity");
+    const body=add(punch,"div","nc-punch");
+    const hit=add(body,"div","nc-hit");
+    hit.dataset.aeHint="ncHitHelp";
+    add(hit,"span","","ncHit");
+    const hitValue=add(hit,"b","");
+    const column=add(hit,"div","nc-column");
+    const lit=add(column,"i","");
+    const hitMissing=add(hit,"small","","ncMissing");
+    const auto=bar(body,"ncAuto","ncAutoHelp");
+    field(body,"bass_punch.strength","ncStrength");
+    const hits=field(body,"bass_punch.hits","ncHits");
+    hits.classList.add("nc-hits");
+    for(const id of ["auto","auto_s"]) field(body,"bass_punch."+id,id==="auto"?"ncAuto":"ncTime").classList.add("nc-extra");
+    const hitSelect=hits.querySelector("select");
+    const choices=add(hits,"div","nc-choices");
+    if(hitSelect) hitSelect.hidden=true;
+    for(const [i,key] of ["ncLow","ncAll"].entries()){
+      const btn=add(choices,"button","");
+      add(btn,"span","",key);
+      btn.disabled=true;
+      btn.onclick=()=>{
+        if(!hitSelect || hitSelect.disabled || btn.disabled) return;
+        armParamGesture(hitSelect);
+        hitSelect.selectedIndex=i;
+        hitSelect.dispatchEvent(new Event("change",{bubbles:true}));
+        disarmParamGesture(hitSelect,hitSelect._paramGestureToken);
+      };
+      const wave=add(btn,"canvas","nc-wave");
+      wave.width=240; wave.height=76;
+      const ctx=wave.getContext("2d");
+      ctx.strokeStyle="#b9c9c4";ctx.lineWidth=2;
+      for(let k=0;k<(i?3:1);k++){
+        ctx.beginPath();
+        for(let x=0;x<240;x++)
+          ctx.lineTo(x,(i?13+k*25:38)+(i?9:30)*Math.sin(x*(k+1)*Math.PI/60));
+        ctx.stroke();
+      }
+    }
+    const delay=rows["bass_punch.auto_s"]?.querySelector("input");
+    if(delay){
+      for(const dir of [-1,1]){
+        const btn=add(delay.parentNode,"button","nc-step");
+        btn.textContent=dir<0?"−":"+";
+        if(dir<0) delay.before(btn);
+        btn.onclick=()=>{
+          if(delay.disabled) return;
+          const val=quantizeParamValue(+delay.value+dir*Number(delay.step),+delay.min,+delay.max,+delay.step);
+          sendParam("bass_punch.auto_s",val,delay);
+        };
+      }
+    }
+    add(body,"div","nc-extra nc-warning","bass_punch.strength");
+    add(mono,"div","nc-caption","ncOutHelp");
+    const strength=rows["bass_punch.strength"]?.querySelector("input");
+    if(strength) strength.setAttribute("aria-orientation","vertical");
+    const labels=()=>{
+      const item=liveItemForId("bass_punch.hits");
+      [...choices.children].forEach((btn,i)=>{
+        btn.disabled=!hitSelect || hitSelect.disabled || !hitSelect.options[i] || item?.value==null || item.pending!=null;
+        btn.setAttribute("aria-pressed",String(item?.value===i));
+      });
+      if(delay) for(const b of delay.parentNode.querySelectorAll("button")) b.disabled=delay.disabled;
+    };
+    grid.syncCards=()=>{
+      labels();
+      const state=lastState, live=state?.block_live?.by_name;
+      const byId=state?.param_live?.by_id;
+      const modeItem=byId?.["mono.mode"];
+      const unavailable=!!modeItem && (modeItem.value!==0 || modeItem.pending!=null);
+      const on=!!live?.stereo?.enabled;
+      syncMode(modeItem,live?.stereo,state);
+      width.classList.toggle("nc-dim",unavailable||!st);
+      controls.dataset.reason=unavailable?languages.t("ncMonoOnly"):"";
+      width.classList.toggle("nc-manual",!byId?.["stereo.auto_pct"]?.value);
+      width.dataset.reason=unavailable?languages.t("ncMonoOnly"):"";
+      for(const row of [manual,rows["stereo.auto_pct"],bass]){
+        if(!row) continue;
+        row.inert=unavailable||!on;
+        row.classList.toggle("nc-locked",unavailable||!on);
+      }
+    };
+    grid.paintCards=w=>{
+      const db=document.documentElement.lang==="ru"?" дБ":" dB";
+      const values=w?.cards,active=authoritativeBypassOn(lastState)!==1;
+      const live=lastState?.block_live?.by_name;
+      const absent=(id)=>!find(id.split(".")[0]) || lastState?.meter_list?.card_missing?.includes(id);
+      const a=active?values?.["stereo.in_db"]:null;
+      const g=active&&live?.stereo?.enabled?values?.["stereo.gain_db"]:null;
+      change.textContent=Number.isFinite(g)?(g>0?"+":"")+num(g,db):"—";
+      input(a,-40,10,absent("stereo.in_db"),db);
+      output(Number.isFinite(a)&&Number.isFinite(g)?a+g:null,-40,10,absent("stereo.in_db")||absent("stereo.gain_db"),db);
+      corr(w?.mono?.["mono.corr"],-1,1,absent("mono.corr"),"");
+      loss(w?.mono?.["mono.loss_db"],0,-12,absent("mono.loss_db"),db);
+      const enabled=active&&live?.bass_punch?.enabled;
+      const h=enabled?values?.["bass_punch.hit_db"]:null;
+      hitValue.textContent=Number.isFinite(h)?num(h,db):"—";
+      lit.style.height=(Number.isFinite(h)?Math.min(100,Math.max(0,h/12*100)):0)+"%";
+      hitMissing.hidden=!absent("bass_punch.hit_db");
+      auto(enabled?values?.["bass_punch.auto_pct"]:null,0,100,absent("bass_punch.auto_pct"),"%");
+    };
+    grid.paintCards(null);
+    grid.syncCards();
+  }
+
   function studioDashboard() {
     studioFeedback();
     const grid = els.strips;
@@ -3776,13 +4011,18 @@
       button.className = "sg-open";
       languages.bind(button, "open", "Параметры ›");
       header.appendChild(button);
+      if(card.classList.contains("absent") && card.dataset.strip==="bass_punch"){
+        button.disabled=true;
+        button.title=languages.t("ncMissing");
+        continue;
+      }
       studioQuick(card);
       card.onclick = e => {
         if (active) {
           if (e.target === button) closeEditor();
           return;
         }
-        if (e.target.closest(".sg-quick,[data-strip=adaptive_eq] .plab") || card._compressing) return;
+        if (e.target.closest(".nc-controls,.nc-punch .nc-field,.sg-quick,[data-strip=adaptive_eq] .plab") || card._compressing) return;
         if (e.target !== button && e.target.closest("input,select,button,.pchip,.tog,.gear,label")) return;
         fitEditor();
         active = card;
@@ -4036,6 +4276,7 @@
     els.strips.innerHTML = "";
     for (let i = 0; i < model.columns.length; i++) {
       const col = model.columns[i];
+      if (col.slot_name==="stereo") continue;
       const neutralKey = neutralStripKey(col.slot_name);
       const neutralStrip = findNeutralStrip(neutralKey);
       if (col.slot_name === "out" && neutralStrip) {
@@ -4053,6 +4294,7 @@
     }
     modelEpoch = model.epoch;
     setStripsColumns(true);
+    setupNewCards(model);
     studioDashboard();
 
     let note = document.getElementById("modelNote");

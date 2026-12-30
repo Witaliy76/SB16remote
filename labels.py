@@ -33,6 +33,13 @@ PARAM_LABELS: Dict[str, Entry] = {
     "adaptive_eq.max_cut_db": ("Предел среза", "дБ"),
     **{f"adaptive_eq.target_{i}_db": (f"Цель полосы {i}", "дБ") for i in range(1, 6)},
     "adaptive_eq.protect_db": ("Порог защиты", "дБ"),
+    "stereo.width_pct": ("Ширина", "%"),
+    "stereo.auto_pct": ("Автоматика", "%"),
+    "stereo.bass_mono": ("Моно-бас", ""),
+    "bass_punch.strength": ("Сила", "%"),
+    "bass_punch.hits": ("Удары", ""),
+    "bass_punch.auto": ("Автоматика", ""),
+    "bass_punch.auto_s": ("Реакция", "с"),
     "mono.mode": ("Режим", ""),
     "mono.polarity": ("Полярность", ""),
     # ---- tone (dfe.eq) ------------------------------------------------------
@@ -183,6 +190,8 @@ PARAM_LABELS: Dict[str, Entry] = {
 #: Column titles in chain order (D-106). Keys are slot names from DSP_DESC.
 SLOT_TITLES: Dict[str, str] = {
     "adaptive_eq": "Адаптивный EQ",
+    "stereo": "Стерео",
+    "bass_punch": "Ударный бас",
     "mono": "Моно",
     "tone": "Тон / EQ",
     "agc2": "AGC2",
@@ -193,7 +202,7 @@ SLOT_TITLES: Dict[str, str] = {
 
 #: The chain the pult knows how to order (D-106). A slot outside this list is
 #: still shown, as a generic column after these, in the model's own order.
-CHAIN_ORDER: Tuple[str, ...] = ("mono", "adaptive_eq", "tone", "agc2", "multiband", "limiter", "out")
+CHAIN_ORDER: Tuple[str, ...] = ("mono", "adaptive_eq", "tone", "agc2", "multiband", "bass_punch", "stereo", "limiter", "out")
 
 
 def label_for(full_id: str) -> Optional[str]:

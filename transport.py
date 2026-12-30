@@ -2306,6 +2306,9 @@ class PultTransport:
             "count": len(records),
             "meters_fp": int(meters_fp),
             "missing": missing,
+            "card_missing": self._meter_book.missing_from(
+                [m.meter_id for m in meters_registry.CARD_METERS] + list(meters_registry.MONO_IDS)
+            ),
         })
         self._meter_list_phase_done()
         # §18: the mask tail needs the numbers, so the subscription is re-sent now.

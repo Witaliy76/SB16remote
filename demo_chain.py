@@ -61,6 +61,18 @@ def _db(key, lo, hi, default, step=.1, advanced=True):
     return D(key, 0, 0, lo, hi, default, step, "dB", "Adaptive EQ", advanced, 50., ())
 
 
+STEREO = ("stereo", "dfe.stereo", (
+    D("width_pct", 0, 0, 0, 200, 100, 1, "%", "Stereo", False, 50),
+    D("auto_pct", 0, 0, 0, 100, 100, 1, "%", "Stereo", False, 50),
+    D("bass_mono", 2, 0, 0, 1, 0, 1, "", "Stereo", True, 0),
+))
+BASS_PUNCH = ("bass_punch", "dfe.bass_punch", (
+    D("strength", 0, 0, 0, 100, 50, 1, "%", "Punch", False, 50),
+    D("hits", 3, 0, 0, 1, 0, 1, "", "Punch", False, 0, ("Low only", "All hits")),
+    D("auto", 2, 0, 0, 1, 1, 1, "", "Punch", True, 0),
+    D("auto_s", 0, 0, .5, 5, 2, .1, "s", "Punch", True, 0),
+))
+
 ADAPTIVE_EQ = ("adaptive_eq", "dfe.adaptive_eq", (
     _db("color_db", -3., 3., -1.5, advanced=False),
     D("amount", 0, 0, 0., 100., 70., 1., "%", "Adaptive EQ", False, 50., ()),

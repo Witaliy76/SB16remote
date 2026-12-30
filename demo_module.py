@@ -119,6 +119,8 @@ def _build_meter_records(slot_names):
         published_meters = meters_registry.ADAPTIVE_METERS + published_meters
     if "mono" in slots:
         published_meters = MONO_METERS + published_meters
+    if "stereo" in slots:
+        published_meters = meters_registry.CARD_METERS + published_meters
     records = []
     for index, published in enumerate(published_meters):
         slot = slots.get(published.meter_id.split(".", 1)[0], 0)
@@ -201,6 +203,7 @@ class FakeModule:
         demo_admin: bool = False,
         mono: bool = True,
         adaptive_eq: bool = False,
+        new_cards: bool = False,
     ) -> None:
         # True = firmware 0.2.0 (with Mono), False = 0.1.1, the public release.
         self.mono = bool(mono)
@@ -214,6 +217,12 @@ class FakeModule:
             self._chain = ((demo_chain.MONO,) if self.mono else ()) + (
                 demo_chain.ADAPTIVE_EQ,) + demo_chain.CHAIN_NO_MONO
             self.adaptive = demo_signal.AdaptiveDemo(self._clock())
+        if adaptive_eq and self.mono and not new_cards:
+            self._fw_version = "0.4.0"
+        self.new_cards = new_cards
+        if new_cards:
+            i = demo_chain.slot_names(self._chain).index("limiter")
+            self._chain = self._chain[:i] + (demo_chain.BASS_PUNCH, demo_chain.STEREO) + self._chain[i:]
         self.volume_on_subscribe = volume_on_subscribe
         # 0 = today's firmware (no v0.1 at all), 1 = v0.1 CAPS/DESC/STATE (§3.2).
         self.model_version = 1 if int(model_version) >= 1 else 0
@@ -491,6 +500,19 @@ class FakeModule:
         values["out.lufs_s"] = level(-17.0, 1.0)
         values["out.lufs_station"] = level(-16.0, 0.5)
         values["out.station_valid"] = 0.0 if silence else 1.0
+
+        if self.new_cards and not silence and not self._bypass_on:
+            # Synthetic display signal only, not a DSP algorithm.
+            t = self._clock()
+            params = {p.param_id: self._values[p.index] for p in self._params}
+            width = -9 + 4 * math.sin(t * .6)
+            values["stereo.in_db"] = width
+            gain = 20 * math.log10(max(.01, params["stereo.width_pct"] / 100))
+            gain += (-6 - width) * params["stereo.auto_pct"] / 100
+            values["stereo.gain_db"] = max(-20, min(6.1, gain))
+            auto = 74 + 22 * math.sin(t / params["bass_punch.auto_s"]) if params["bass_punch.auto"] else 100
+            values["bass_punch.auto_pct"] = auto
+            values["bass_punch.hit_db"] = 12 * params["bass_punch.strength"] * auto / 10000 * abs(math.sin(t * (6 if params["bass_punch.hits"] else 3)))
 
         if self.adaptive is not None:
             enabled = self._slot_flags[int(self.mono)] & proto_v1.SLOT_FLAG_ENABLED

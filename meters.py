@@ -129,6 +129,14 @@ ADAPTIVE_METERS = tuple(
 )
 BY_ID.update((m.meter_id, m) for m in ADAPTIVE_METERS)
 
+CARD_METERS = (
+    PublishedMeter("stereo.in_db", 1, "dB", -40., 10., "Input width"),
+    PublishedMeter("stereo.gain_db", 3, "dB", -20., 6.1, "Width change"),
+    PublishedMeter("bass_punch.hit_db", 3, "dB", 0., 12., "Hit"),
+    PublishedMeter("bass_punch.auto_pct", 3, "%", 0., 100., "Auto"),
+)
+BY_ID.update((m.meter_id, m) for m in CARD_METERS)
+
 MONO_IDS = ("mono.corr", "mono.loss_db", "mono.flipped")
 
 

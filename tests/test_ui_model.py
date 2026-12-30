@@ -68,7 +68,7 @@ class TestLabelCoverage(unittest.TestCase):
         adaptive = (demo_chain.MONO, demo_chain.ADAPTIVE_EQ) + demo_chain.CHAIN_NO_MONO
         return {
             p.param_id
-            for chain in (demo_chain.CHAIN, adaptive)
+            for chain in (demo_chain.CHAIN, adaptive, adaptive + (demo_chain.STEREO, demo_chain.BASS_PUNCH))
             for p in demo_chain.build_params(chain)
         }
 
@@ -83,7 +83,7 @@ class TestLabelCoverage(unittest.TestCase):
             f"{len(missing)} parameters have no label: {missing}",
         )
         self.assertEqual(len(demo_chain.build_params()), 136)
-        self.assertEqual(len(ids) - len(missing), 147)
+        self.assertEqual(len(ids) - len(missing), 154)
 
     def test_no_label_points_at_a_parameter_that_does_not_exist(self):
         ids = self._demo_ids()
