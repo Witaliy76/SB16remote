@@ -1,4 +1,5 @@
 {
+  "kneeHint": "Sets how gradually compression starts near the threshold. At 0 dB it starts abruptly. Higher values soften the transition.",
   "name": "English",
   "auto": "Automatic",
   "brand": "SB16 Remote",
