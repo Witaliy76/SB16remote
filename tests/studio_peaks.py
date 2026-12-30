@@ -45,6 +45,8 @@ def run(page, directory, scenario):
                     if detail:
                         page.locator('.peaks .sg-open').click()
                     page.wait_for_timeout(200)
+                    assert "pk." not in page.locator(".peaks").inner_text().lower()
+                    assert not page.locator('.peaks [title^="pk."]').count()
                     page.screenshot(path=str(shots/f"{name}-{w}-{detail}.png"))
                     overflow=page.evaluate("""()=>[...document.querySelectorAll('.peaks,.pk,.pk>div,.pk .prow,.pk button')].filter(e=>e.offsetHeight&&(e.scrollWidth-e.clientWidth>2||e.scrollHeight-e.clientHeight>2)).map(e=>[e.className,e.scrollWidth-e.clientWidth,e.scrollHeight-e.clientHeight])""")
                     assert not overflow,(name,w,detail,overflow)

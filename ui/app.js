@@ -3782,8 +3782,11 @@
     let transaction=null, failed=false, mode=0, frame=null, lastClip=null, clipUntil=0;
     let language=null;
     function localize(){
-      if(language===document.documentElement.lang) return;
-      language=document.documentElement.lang;
+      // The first state may arrive before the dictionary for the initial language.
+      const current=document.documentElement.lang;
+      if(language===current && header.textContent===t("title")) return;
+      if(t("title")==="pk.title") return;
+      language=current;
       header.textContent=t("title");
       before.textContent=t("before");
       always.textContent=t("always");
