@@ -5923,6 +5923,8 @@
     const val = Number(el.value);
     const t = max === min ? 0 : (val - min) / (max - min);
     const half = 12;
+    // Not laid out yet (zero or tiny track): every press would count as the thumb.
+    if ((vertical ? rect.height : rect.width) <= 2 * half) return false;
     if (vertical) {
       // writing-mode:vertical-lr + direction:rtl → max at top.
       const y = rect.top + (1 - t) * rect.height;

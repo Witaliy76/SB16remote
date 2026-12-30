@@ -1290,14 +1290,10 @@ class FakeModule:
         self._queue_frame(proto_v1.MSG_EQ_CURVE, payload)
 
     def _handle_volume_cmd(self, f: codec.Frame) -> None:
-        """§17: empty payload reads; SET_VOLUME layout stays on codec.MSG_DSP_SET_VOLUME."""
-        if not f.payload:
-            if f.flags & codec.FLAG_WANT_ACK:
-                self._queue_ack(f.seq, codec.ACK_OK)
-            self._queue_volume()
-            return
+        """§17: empty payload reads. A write has the same code, see MSG_DSP_SET_VOLUME below."""
         if f.flags & codec.FLAG_WANT_ACK:
-            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            self._queue_ack(f.seq, codec.ACK_OK)
+        self._queue_volume()
 
     def _queue_preset_applied(self, preset_id: bytes, skipped: int = 0) -> None:
         payload = bytes([proto_v1.EVT_PRESET_APPLIED])
@@ -1513,7 +1509,7 @@ class FakeModule:
             self._handle_volume_owner(f)
         elif self.v1_handshake and f.type == proto_v1.MSG_BYPASS:
             self._handle_bypass(f)
-        elif self.v1_handshake and f.type == proto_v1.MSG_VOLUME:
+        elif self.v1_handshake and f.type == proto_v1.MSG_VOLUME and not f.payload:
             self._handle_volume_cmd(f)
         elif self.v1_handshake and f.type == proto_v1.MSG_GET_EQ_CURVE:
             self._handle_get_eq_curve(f)

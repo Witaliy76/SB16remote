@@ -83,6 +83,22 @@ class TestVolumeUiEvents(unittest.TestCase):
                     ser._pult_spy = True  # type: ignore
                 writes.clear()
 
+                # The page renders the fader with zero height first: wait for the layout.
+                for _ in range(100):
+                    if (w.evaluate_js(
+                        "document.getElementById('volFader').getBoundingClientRect().height"
+                    ) or 0) > 60:
+                        break
+                    time.sleep(0.05)
+                results["checks"]["no_hit_without_layout"] = not w.evaluate_js(
+                    """
+                    window.__pult_slider_hit_thumb({min:'-6000', max:'0', value:'-4000',
+                      getBoundingClientRect:function(){
+                        return {left:0, right:0, top:0, bottom:0, width:0, height:0};
+                      }}, 0, 4, true)
+                    """
+                )
+
                 w.evaluate_js("document.getElementById('volFader').value='-4000';")
                 time.sleep(0.05)
 
@@ -234,6 +250,7 @@ class TestVolumeUiEvents(unittest.TestCase):
                     results["checks"].get(k)
                     for k in (
                         "unlock",
+                        "no_hit_without_layout",
                         "track_no_tx",
                         "track_values_unchanged",
                         "track_no_focus",

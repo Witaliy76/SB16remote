@@ -1,6 +1,7 @@
 # SB16remote
 
 ## Unreleased
+- Volume and balance faders ignore presses until the page is laid out. The demo module accepts volume changes in the v1 mode.
 - Adaptive EQ rounds numeric inputs to the parameter step. Enter or leaving the field applies a valid value once. Escape cancels.
 - Hide native spinners and draw a separate five-minute median marker for each band.
 - Explain Multiband Knee in Russian and English.
