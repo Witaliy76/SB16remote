@@ -72,8 +72,44 @@ def run(page,b,out):
             assert page.locator('.sg-dot.moving').count()
             page.mouse.up()
             page.wait_for_timeout(300)
+            if w==806:
+                for key in ('hpf','tilt','lpf'):
+                    panel=page.locator(f'.sg-editor [data-filter="{key}"]')
+                    panel.scroll_into_view_if_needed()
+                    assert panel.evaluate("""e=>{
+                      const r=e.getBoundingClientRect();
+                      return [r.top+5,r.bottom-5].every(y=>e.contains(document.elementFromPoint(r.left+r.width/2,y)));
+                    }"""),key
+                shot('filters')
             page.click('.sg-editor .sg-open')
             print(lang,w)
+    page.click('.strip:has(.eq-plot) .sg-open')
+    page.select_option('.spec-mode','32')
+    page.click('.spectrum-tools input')
+    page.click('.spectrum-tools button')
+    page.wait_for_timeout(500)
+    assert b.get_ui_settings()['spectrum']==dict(mode='32',on=False,peaks=False)
+    page.reload()
+    page.evaluate("window.pywebview={api:window};window.dispatchEvent(new Event('pywebviewready'));true")
+    page.wait_for_selector('.spectrum-tools',timeout=20000)
+    page.wait_for_timeout(500)
+    assert page.input_value('.spec-mode')=='32'
+    assert not page.is_checked('.spectrum-tools input')
+    assert page.get_attribute('.spectrum-tools button','aria-pressed')=='false'
+    page.click('.strip:has(.eq-plot) .sg-open')
+    assert page.evaluate("""() => {
+      const plot=document.querySelector('.eq-plot');
+      const card=plot.closest('section');
+      const state={demo:false,link_status:'online'};
+      const visible=q=>!!card.querySelector(q).getClientRects().length;
+      window.eqSpectrum.deviceSource={subscribe(){return ()=>{}}};
+      window.eqSpectrum(card,plot,state);
+      const supported=visible('.spec-mode') && visible('.spectrum-tools label')
+        && !visible('.spec-scene') && !card.querySelector('.spectrum-tools button').disabled;
+      delete window.eqSpectrum.deviceSource;
+      window.eqSpectrum(card,plot,state);
+      return supported && !visible('.spec-mode') && card.querySelector('.spectrum-tools button').disabled;
+    }""")
     assert not errors,errors
 
 if __name__=="__main__":

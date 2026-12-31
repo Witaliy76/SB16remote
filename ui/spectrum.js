@@ -1,6 +1,35 @@
 // D-202. Synthetic display only. Never subscribe to device data.
 (() => {
-  let current;
+  let current, save;
+  // A device adapter can supply the same local subscription when supported.
+  // No transport or hardware capability is assumed by this preview.
+  const demoSource = {
+    subscribe(receive) {
+      let count=0;
+      function emit(){
+        if (++count % 53 === 0) return;
+        const values=new Float32Array(64);
+        const t=performance.now()/1000;
+        const kick=Math.exp(-9*(t%.49)), snare=Math.exp(-10*((t+.49)%.98));
+        for(let i=0;i<64;i++){
+          const x=i/64, bass=Math.exp(-90*(x-.16)**2);
+          const j=i<21?i/4:i;
+          const db=-37-19*x+9*Math.sin(j*1.7+t*4)+5*Math.sin(j*3.4-t*7)
+            +bass*(14+20*kick)+snare*17*x+Math.random()*(i<21?2:10);
+          values[i]=Math.round(Math.min(0,db)*2)/2;
+        }
+        receive(values);
+      }
+      emit();
+      const id=setInterval(emit,50);
+      return ()=>clearInterval(id);
+    }
+  };
+
+  function pairDb(a,b) {
+    return 10*Math.log10(10**(a/10)+10**(b/10));
+  }
+
   const prefs = {on:true, peaks:true, mode:'64', scene:'music'};
   window.eqSpectrum = (section, plot, state) => {
     if (!section.closest('.studio')) return;
@@ -11,6 +40,11 @@
     current.update(state);
   };
 
+  window.eqSpectrum.settings=(stored,write)=>{
+    save=write;
+    if(stored) Object.assign(prefs,stored);
+    current?.restore();
+  };
   function mount(section,plot) {
     const bar = document.createElement('div');
     bar.className = 'spectrum-tools';
@@ -35,15 +69,18 @@
     note.className = 'spec-note';
     plot.append(note);
     const levels = new Float32Array(64), held = new Float32Array(64);
-    let demo, online, lang, visible=false, timer, start=0, end=1, key;
+    let source, unsubscribe, last, due, received, demo, online, lang, visible=false, timer, start=0, end=1, key;
+    const target=new Float32Array(64);
     const silence = document.getElementById('demoSilence');
     function update(st) {
       const language = document.documentElement.lang;
       const lo = st.eq_curve?.f_min_hz || 20, hi = st.eq_curve?.f_max_hz || 20000;
       start = Math.log(20/lo)/Math.log(hi/lo);
       end = Math.log(20000/lo)/Math.log(hi/lo);
+      const adapter=st.demo?demoSource:window.eqSpectrum.deviceSource;
       const next = [language,st.demo,st.link_status,section.inert,silence?.checked].join();
-      if (key===next) return;
+      if (key===next && source===adapter) return;
+      source=adapter;
       key=next;
       lang=language.startsWith('en');
       demo=!!st.demo;
@@ -61,45 +98,74 @@
       mode.value=prefs.mode;
       refresh();
     }
-    toggle.onclick=()=>{prefs.on=!prefs.on; refresh()};
-    mode.onchange=()=>{prefs.mode=mode.value; refresh()};
+    function restore(){
+      peaks.checked=prefs.peaks;
+      mode.value=prefs.mode;
+      refresh();
+    }
+    function persist(){
+      const {on,mode,peaks}=prefs;
+      save?.({on,mode,peaks});
+      refresh();
+    }
+    toggle.onclick=()=>{prefs.on=!prefs.on; persist()};
+    mode.onchange=()=>{prefs.mode=mode.value; persist()};
     scene.onchange=()=>{prefs.scene=scene.value; refresh()};
-    peaks.onchange=()=>{prefs.peaks=peaks.checked; refresh()};
+    peaks.onchange=()=>{prefs.peaks=peaks.checked; persist()};
     function refresh() {
-      clearInterval(timer);
+      cancelAnimationFrame(timer);
+      unsubscribe?.();
+      unsubscribe=null;
       ctx.clearRect(0,0,canvas.width,canvas.height);
-      const missing=!demo || prefs.scene==='old';
+      const missing=!source || (demo && prefs.scene==='old');
       const on=prefs.on && !missing;
       toggle.disabled=missing;
       toggle.setAttribute('aria-pressed',String(on));
       bar.classList.toggle('hardware',!demo);
-      const quiet=silence?.checked || prefs.scene==='quiet';
+      const quiet=demo && (silence?.checked || prefs.scene==='quiet');
       note.textContent=missing?(lang?'Not in this firmware':'Нет в этой прошивке'):
-        !on?'':!online || prefs.scene==='none'?(lang?'No data':'Нет данных'):
+        !on?'':!online || (demo && prefs.scene==='none')?(lang?'No data':'Нет данных'):
         quiet?(lang?'Silence':'Тишина'):'';
       graph.classList.toggle('with-spec',on);
       if (!on || note.textContent || !visible || document.hidden || section.inert) {
         levels.fill(0); held.fill(0);
         return;
       }
-      frame();
-      timer=setInterval(frame,40);
+      levels.fill(0); held.fill(0); target.fill(0);
+      due=last=received=performance.now();
+      unsubscribe=source.subscribe(values=>{
+        if(values?.length!==64 || !values.every(Number.isFinite)) return;
+        received=performance.now();
+        const fold=prefs.mode==='32';
+        for(let i=0;i<(fold?32:64);i++){
+          const db=fold?pairDb(values[i*2],values[i*2+1]):values[i];
+          target[i]=Math.max(0,Math.min(1,1+db/72));
+        }
+      });
+      timer=requestAnimationFrame(frame);
     }
-    function frame() {
+    function frame(now) {
       if (!plot.isConnected) return destroy();
+      timer=requestAnimationFrame(frame);
+      // Keep high-refresh displays from repainting this background at 120+ Hz.
+      if(now+0.5<due) return;
+      due=Math.max(due+1000/60,now);
+      const dt=Math.max(0,now-last)/1000;
+      last=now;
       const w=canvas.width,h=canvas.height;
       if (!w || !h) return;
-      const t=performance.now()/1000;
-      const kick=Math.exp(-9*(t%.49)), snare=Math.exp(-10*((t+.49)%.98));
-      for(let i=0;i<64;i++){
-        const x=i/64, bass=Math.exp(-90*(x-.16)**2);
-        const j=i<21?i/4:i;
-        const db=-37-19*x+9*Math.sin(j*1.7+t*4)+5*Math.sin(j*3.4-t*7)
-          +bass*(14+20*kick)+snare*17*x+Math.random()*(i<21?2:10);
-        levels[i]=Math.min(1,Math.max(levels[i]-.023,(72+db)/72));
-        held[i]=Math.max(levels[i],held[i]-.007);
-      }
       ctx.clearRect(0,0,w,h);
+      if(now-received>500){
+        note.textContent=lang?'No data':'Нет данных';
+        levels.fill(0); held.fill(0);
+        return;
+      }
+      if(note.textContent) note.textContent='';
+      const attack=1-Math.exp(-dt/.022);
+      for(let i=0;i<64;i++){
+        levels[i]=Math.max(levels[i]-dt*40/72,levels[i]+(target[i]-levels[i])*attack);
+        held[i]=Math.max(levels[i],held[i]-dt*13/72);
+      }
       const gradient=ctx.createLinearGradient(0,h,0,0);
       ['#02865c','#28df72','#a9ee41','#ffda46','#ff5544'].forEach((c,i)=>
         gradient.addColorStop([0,.5,.75,.9,1][i],c));
@@ -109,7 +175,7 @@
       ctx.globalAlpha=fill ? .38 : .6;
       if(fill){ctx.beginPath();ctx.moveTo(x0,h)}
       for(let i=0;i<n;i++){
-        const v=n===32?Math.max(levels[i*2],levels[i*2+1]):levels[i];
+        const v=levels[i];
         const x=x0+i*dx,y=h*(1-v);
         if(fill) ctx.lineTo(x+dx/2,y);
         else ctx.fillRect(Math.round(x),Math.round(y),Math.max(1,Math.round(dx*.78)),h);
@@ -118,7 +184,7 @@
       else for(let y=h-4;y>0;y-=4) ctx.clearRect(0,y,w,1);
       ctx.globalAlpha=.88;
       if(prefs.peaks) for(let i=0;i<n;i++){
-        const peak=n===32?Math.max(held[i*2],held[i*2+1]):held[i];
+        const peak=held[i];
         ctx.fillRect(Math.round(x0+i*dx),Math.max(0,Math.round(h*(1-peak))-2),Math.max(1,Math.round(dx*.78)),2);
       }
     }
@@ -137,11 +203,13 @@
     life.observe(section.parentNode,{childList:true});
     document.addEventListener('visibilitychange',refresh);
     function destroy(){
-      clearInterval(timer);
+      cancelAnimationFrame(timer);
+      unsubscribe?.();
+      unsubscribe=null;
       document.removeEventListener('visibilitychange',refresh);
       life.disconnect(); observer.disconnect(); resize.disconnect();
       bar.remove(); scale.remove(); canvas.remove(); note.remove();
     }
-    return {update,plot,bar,destroy};
+    return {restore,update,plot,bar,destroy};
   }
 })();
