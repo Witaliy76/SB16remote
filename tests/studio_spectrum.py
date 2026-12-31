@@ -36,6 +36,8 @@ def run(page,b,out):
             page.select_option('.spec-mode','64')
             for scene in ('quiet','none','old'):
                 page.select_option('.spec-scene',scene)
+                if scene=='none':
+                    page.wait_for_function("document.querySelector('.spec-note').textContent.length>0")
                 assert page.inner_text('.spec-note')
                 shot(scene)
             page.select_option('.spec-scene','music')

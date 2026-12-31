@@ -110,7 +110,13 @@
     }
     toggle.onclick=()=>{prefs.on=!prefs.on; persist()};
     mode.onchange=()=>{prefs.mode=mode.value; persist()};
-    scene.onchange=()=>{prefs.scene=scene.value; refresh()};
+    scene.onchange=()=>{
+      const previous=prefs.scene;
+      prefs.scene=scene.value;
+      // Dropping packets must preserve the running envelopes.
+      if ([previous,prefs.scene].every(v=>v==='music' || v==='none')) return;
+      refresh();
+    };
     peaks.onchange=()=>{prefs.peaks=peaks.checked; persist()};
     function refresh() {
       cancelAnimationFrame(timer);
@@ -124,7 +130,7 @@
       bar.classList.toggle('hardware',!demo);
       const quiet=demo && (silence?.checked || prefs.scene==='quiet');
       note.textContent=missing?(lang?'Not in this firmware':'Нет в этой прошивке'):
-        !on?'':!online || (demo && prefs.scene==='none')?(lang?'No data':'Нет данных'):
+        !on?'':!online?(lang?'No data':'Нет данных'):
         quiet?(lang?'Silence':'Тишина'):'';
       graph.classList.toggle('with-spec',on);
       if (!on || note.textContent || !visible || document.hidden || section.inert) {
@@ -134,8 +140,10 @@
       levels.fill(0); held.fill(0); target.fill(0);
       due=last=received=performance.now();
       unsubscribe=source.subscribe(values=>{
+        if(demo && prefs.scene==='none') return;
         if(values?.length!==64 || !values.every(Number.isFinite)) return;
         received=performance.now();
+        if(note.textContent) note.textContent='';
         const fold=prefs.mode==='32';
         for(let i=0;i<(fold?32:64);i++){
           const db=fold?pairDb(values[i*2],values[i*2+1]):values[i];
@@ -155,12 +163,9 @@
       const w=canvas.width,h=canvas.height;
       if (!w || !h) return;
       ctx.clearRect(0,0,w,h);
-      if(now-received>500){
-        note.textContent=lang?'No data':'Нет данных';
-        levels.fill(0); held.fill(0);
-        return;
-      }
-      if(note.textContent) note.textContent='';
+      const gap=now-received;
+      if(gap>150) target.fill(0);
+      if(gap>=2000 && !note.textContent) note.textContent=lang?'No data':'Нет данных';
       const attack=1-Math.exp(-dt/.022);
       for(let i=0;i<64;i++){
         levels[i]=Math.max(levels[i]-dt*40/72,levels[i]+(target[i]-levels[i])*attack);
