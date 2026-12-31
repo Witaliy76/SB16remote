@@ -464,6 +464,40 @@ class TestPresetApplyAuthorization(unittest.TestCase):
         self.assertTrue(b.t.request_device_preset_read(dm.DEMO_PRESET_A_ID))
         b.stop()
 
+    def test_implicit_write_and_explicit_admin(self):
+        from types import SimpleNamespace
+        for implicit, write, role, expected in (
+            (True, True, 0, True), (True, False, 0, False),
+            (False, True, proto_v1.ROLE_CONTROLLER, False),
+            (False, True, proto_v1.ROLE_ADMIN, True)):
+            link = dict(implicit_session=implicit, can_write=write, role=role)
+            self.assertEqual(PultBridge._device_preset_apply_allowed_unlocked(
+                dict(link=link))[0], expected)
+            t = bench_v1_demo(dm.FakeModule(model_version=1, v1_handshake=True)).t
+            t._link = SimpleNamespace(**link)
+            t._can_write, t._granted_role = write, role
+            t._preset_storage_advertised = lambda: True
+            self.assertEqual(t.request_device_preset_apply(dm.DEMO_PRESET_A_ID), expected)
+
+    def test_blocks_after_apply_and_external_resync(self):
+        from unittest.mock import Mock
+        import model_session as ms
+        for reason in ("apply", "external", "acquiring"):
+            t = bench_v1_demo(dm.FakeModule(model_version=1, v1_handshake=True)).t
+            t._safe_cb = Mock()
+            t._model_ready = True
+            t._model = Mock(phase=ms.READY)
+            t._model.note_resync.return_value = reason == "acquiring"
+            t._start_block_desc_read = Mock()
+            t._schedule_device_state_reads = Mock()
+            if reason == "apply":
+                t._refresh_after_preset_apply(1)
+            else:
+                t._on_state_resync(1)
+            t._start_block_desc_read.assert_not_called()
+            t._on_model_ready(object())
+            t._start_block_desc_read.assert_called_once_with()
+
     def test_r3_admin_apply_lifecycle(self):
         mod = dm.FakeModule(model_version=1, v1_handshake=True)
         before = param_value(mod, PARAM_LS_GAIN)
@@ -489,6 +523,7 @@ class TestPresetApplyAuthorization(unittest.TestCase):
         b.stop()
         self.assertEqual(after, DEMO_A_LS_GAIN)
         self.assertEqual(len(apply_frames), 1)
+        self.assertEqual(apply_frames[0].payload, dm.DEMO_PRESET_A_ID)
         self.assertTrue(any(e.get("kind") == "applied" for e in events))
 
     def test_r4_can_write_not_admin(self):

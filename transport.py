@@ -256,6 +256,7 @@ class PultTransport:
         # SUBSCRIBE / SET_VOLUME wait for the model read as well. Both flags drop
         # on open, close and BOOTED, so a new epoch always starts from PING.
         self._link_ready = False
+        self._refresh_preset_blocks = False
         self._model_ready = False
         self._can_write = True
         self._granted_role = proto_v1.ROLE_CONTROLLER
@@ -469,8 +470,8 @@ class PultTransport:
         with self._lock:
             if self._preset_job is not None:
                 return False
-            # §2.2 / §26: PRESET_APPLY requires granted Admin, not write alone.
-            if self._granted_role < proto_v1.ROLE_ADMIN:
+            if not self._can_write or (not getattr(self._link, "implicit_session", False)
+                                       and self._granted_role < proto_v1.ROLE_ADMIN):
                 return False
             if not self._preset_storage_advertised():
                 return False
@@ -1137,8 +1138,6 @@ class PultTransport:
             self._param_queue.clear()
         if self._model is not None and self._model.phase in (ms.READY, ms.V0):
             self._refresh_after_preset_apply(now)
-            if self._block_desc_advertised():
-                self._start_block_desc_read()
 
     def _on_state_resync(self, now: float) -> None:
         """A resync means the per-parameter stream is no longer complete."""
@@ -1157,6 +1156,8 @@ class PultTransport:
             applying = self._preset_job == "apply"
         # Preset apply already re-reads when both of its events have arrived.
         # A pass that was still reading has already been restarted above.
+        if acquiring:
+            self._refresh_preset_blocks = True
         if applying or acquiring:
             return
         if self._model is not None and self._model.phase in (ms.READY, ms.V0):
@@ -1932,6 +1933,7 @@ class PultTransport:
 
     def _reset_readiness(self) -> None:
         self._link_ready = False
+        self._refresh_preset_blocks = False
         self._model_ready = False
         self._can_write = True
         self._granted_role = proto_v1.ROLE_CONTROLLER
@@ -2054,6 +2056,10 @@ class PultTransport:
             if self._write_recovery_need_blocks:
                 self._start_block_desc_read()
             self._maybe_finish_write_recovery()
+        if self._refresh_preset_blocks:
+            self._refresh_preset_blocks = False
+            if self._model_ready and not self._write_recovery_need_blocks:
+                self._start_block_desc_read()
         self._safe_cb("on_model", model)
         if self._conn_enabled:
             self._set_model_ready()
@@ -2415,6 +2421,7 @@ class PultTransport:
 
     def _refresh_after_preset_apply(self, now: float) -> None:
         if self._model is not None and self._model.phase in (ms.READY, ms.V0):
+            self._refresh_preset_blocks = True
             self._model.reset(now, "preset applied")
             self._model.start(now)
         self._device_state_armed = False
@@ -2525,10 +2532,7 @@ class PultTransport:
                 if self._preset_attempts >= PRESET_OP_RETRIES:
                     self._fail_preset_job("preset apply unanswered")
                     return
-            revision = None
-            if self._conn is not None and self._conn.link is not None:
-                revision = getattr(self._conn.link.info, "state_revision", None)
-            payload = proto_v1.encode_preset_apply(self._preset_apply_id, revision)
+            payload = proto_v1.encode_preset_apply(self._preset_apply_id)
             msg_type = proto_v1.MSG_PRESET_APPLY
             self._preset_read_seq = self._send_frame(msg_type, payload, want_ack)
             self._preset_deadline = now + PRESET_OP_TIMEOUT_S

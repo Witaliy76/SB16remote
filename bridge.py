@@ -315,10 +315,10 @@ class PultBridge:
 
     @staticmethod
     def _device_preset_apply_allowed_unlocked(state: dict) -> tuple:
-        """§2.2: PRESET_APPLY needs granted Admin, not Controller write rights."""
         link = state.get("link") or {}
-        role = int(link.get("role") or 0)
-        if role < proto_v1.ROLE_ADMIN:
+        if not link.get("can_write"):
+            return False, "Нет права записи"
+        if not link.get("implicit_session") and int(link.get("role") or 0) < proto_v1.ROLE_ADMIN:
             return False, "недостаточно прав (нужен Admin)"
         return True, ""
 
