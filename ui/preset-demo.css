@@ -1,0 +1,41 @@
+.preset-demo .topbar .presets,.preset-demo #devicePresetsPanel{display:none!important}
+.pr-row,#prTools{display:flex;align-items:center;gap:4px;flex:none}
+.pr-row{position:relative}
+.pr-row button,.pr button,#prTools select,#prTools button{font:inherit;font-weight:550;font-size:13px;border:1px solid #637974;background:linear-gradient(#2c3b38,#15201f);border-radius:5px;color:#effaf7;padding:5px 9px;cursor:pointer}
+.pr-row .pr-name{width:142px;overflow:hidden;text-overflow:ellipsis;white-space:pre;text-align:left;background:#101b18;color:#71f8e9}
+.pr-row span:not(:empty){position:absolute;left:8px;bottom:1px;color:#b5ffbd;font:11px/12px "Segoe UI";white-space:nowrap;pointer-events:none}
+.pr-row .pr-name.noted{padding-top:0;padding-bottom:12px;line-height:15px;height:29px;font-size:12px}
+#prTools button[hidden]{display:none}
+.pr.menu{max-height:calc(100vh - 74px)}
+.pr-row button.selected,.pr button.selected,.pr button.primary{background:#084624;border-color:#64dc8a;color:#c5ffd5;box-shadow:inset 0 0 7px #20ac453d}
+.pr button:disabled,.pr-row button:disabled{opacity:.44;cursor:default}
+.pr button:hover:enabled,.pr-row button:hover:enabled{border-color:#5cecd2}
+#prTools select{width:136px;background:#132522;padding:2px}
+dialog.pr{box-sizing:border-box;width:min(424px,94vw);max-height:95vh;background:#17201e;color:#eef6f4;border:1px solid #628578;border-radius:10px;padding:0;box-shadow:0 12px 60px #000b;font:15px "Segoe UI",sans-serif}
+.pr::backdrop{background:#0209079c}
+.pr header,.pr footer,.pr .item,.pr .choices{display:flex;align-items:center;gap:6px}
+.pr header{padding:10px 16px;justify-content:space-between;font-size:17px;background:linear-gradient(#126630,#002b13);border-bottom:1px solid #539563}
+.pr header .cross{font-size:20px;line-height:20px;padding:1px 6px;background:transparent;border:none}
+.pr section{padding:14px 18px 17px}
+.pr small,.pr label{display:block;color:#a6c4b8;font-size:13px;margin:12px 0 6px}
+.pr section>:first-child{margin-top:0}
+.pr label span{float:right;font-variant-numeric:tabular-nums}
+.pr input{display:block;box-sizing:border-box;margin-top:5px;background:#091411;color:#80fff4;border:1px solid #638478;padding:8px;width:100%;font-size:16px;border-radius:5px}
+.pr button{padding:8px 11px;font-size:14px}
+.pr .choices button,.pr .item button:first-child{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr .choices button{padding:8px 4px}
+.pr .item button:first-child{text-align:left}
+.pr .item{margin-bottom:4px}
+.pr .wide{width:100%;margin-top:7px}
+.pr .danger{color:#ffb48c}
+.pr p{line-height:1.45;overflow-wrap:anywhere}
+.pr.editor p{margin:8px 0;color:#d4dfd9;font-size:14px}
+.pr footer{justify-content:flex-end;margin-top:16px;border-top:1px solid #385347;padding-top:12px}
+.pr.menu{width:316px}
+.pr.menu button{padding:6px 10px}
+.pr.writing{text-align:center}
+.pr.writing header{justify-content:center;letter-spacing:1px}
+.pr .pulse{background:#67f799;height:3px;width:64px;margin:20px auto 4px;box-shadow:0 0 10px #45ff82;animation:prpulse 1s infinite alternate}
+@keyframes prpulse{to{opacity:.22}}
+@media(max-width:1250px){.preset-demo .topbar{flex-wrap:wrap;gap:4px}.pr-row .pr-name{width:122px}.pr-row button{padding:4px 6px}}
+@media(max-height:530px){.pr.menu section{padding:7px 12px}.pr.menu small{margin:4px 0}.pr.menu button{padding:4px 8px}}

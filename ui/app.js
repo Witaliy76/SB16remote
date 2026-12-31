@@ -2651,6 +2651,7 @@
     }
     fillPorts(st);
     setConnection(st);
+    window.presetDemo.update(st);
     applyLoadBadge(st);
     applyBypassUi(st);
     applyEqCurve(st);
