@@ -27,10 +27,10 @@ def main():
             bridge = bridges[0]
             assert wait_can_write(bridge, 12)
             for _ in range(100):
-                if js("document.querySelector('#language').options.length>=3 && !!document.querySelector('[data-strip=limiter] .sg-open')"):
+                if js("document.querySelector('#language').options.length>=3 && !!document.querySelector('.strip-lim.peaks .sg-open')"):
                     break
                 time.sleep(.1)
-            js("document.querySelector('[data-strip=limiter] .sg-open').click()")
+            js("document.querySelector('.strip-lim.peaks .sg-open').click()")
             js("window.editor=document.querySelector('.sg-editor');true")
             for code, label in [('en','Close ×'), ('ru','Закрыть ×')]:
                 js(f"document.querySelector('#language').value='{code}';document.querySelector('#language').dispatchEvent(new Event('change'));true")
@@ -49,7 +49,7 @@ def main():
                     .map(row => [row.dataset.id, row.title])""")
                 assert tips, "Missing protected parameter warning"
                 hover_tip = js("""(()=>{
-                    const el = editor.querySelector('.prow .plab');
+                    const el = editor.querySelector('.pk-limiter .prow[data-id=\"limiter.ceiling_db\"] .plab');
                     el.dispatchEvent(new MouseEvent('mouseover', {bubbles:true}));
                     return el.title;
                 })()""")
@@ -67,13 +67,13 @@ def main():
                     })()"""
                     print("remaining", js(check_text))
                     js("editor.querySelector('.sg-open').click()")
-                    for i in range(js("document.querySelectorAll('.sg-open').length")):
-                        js(f"document.querySelectorAll('.sg-open')[{i}].click()")
+                    for i in range(js("document.querySelectorAll('#strips>.strip:not(.absent) .sg-open:enabled').length")):
+                        js(f"document.querySelectorAll('#strips>.strip:not(.absent) .sg-open:enabled')[{i}].click()")
                         time.sleep(.4)
                         remaining = js("document.body.innerText.split('\\n').filter(x=>/[а-яё]/i.test(x) && x.trim()!=='Русский')")
                         assert not remaining, (i, remaining)
                         js("document.querySelector('.sg-editor .sg-open').click()")
-                    js("document.querySelector('[data-strip=limiter] .sg-open').click()")
+                    js("document.querySelector('.strip-lim.peaks .sg-open').click()")
                 print(code, js("Array.from(document.querySelectorAll('.topbar,#language')).map(e=>[e.clientWidth,e.scrollWidth])"))
             print("PASS language switch")
         except Exception as exc:

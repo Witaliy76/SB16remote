@@ -64,8 +64,13 @@ def run(page, directory, scenario):
             page.screenshot(path=str(shots/"diff.png"))
             choose(2)
             capture("density")
-            page.wait_for_function("parseFloat(document.querySelector('.pk-cut b').innerText.replace('−','-').replace(',','.')) < -12")
-            assert page.locator(".pk-cut i").evaluate("e=>e.style.getPropertyValue('--pct')")=="100%"
+            # Sample label and fill in the same animation frame.
+            sample=page.wait_for_function("""()=>{
+              const el=document.querySelector('.pk-cut');
+              const db=parseFloat(el.querySelector('b').innerText.replace('−','-').replace(',','.'));
+              return db < -12 && [db,el.querySelector('i').style.getPropertyValue('--pct')];
+            }""").json_value()
+            assert sample[0] < -12 and sample[1]=="100%",sample
             page.screenshot(path=str(shots/"saturated.png"))
             page.locator('.peaks .sg-open').click()
             page.locator('[data-id="clipper.ceiling_db"] input[type=range]').press('ArrowLeft')
@@ -104,6 +109,18 @@ def run(page, directory, scenario):
             assert "режим" in page.locator(".pk-status").get_attribute("title")
             choose(1)
             assert page.evaluate("sent")==[['clipper',0]]
+        elif scenario=="clip":
+            assert buttons.nth(1).is_disabled() and buttons.nth(2).is_enabled()
+            choose(2)
+            choose(0)
+            for _ in range(3):
+                b.demo_action("unplug")
+                page.wait_for_function("!document.querySelector('#connStatus.online')",timeout=12000)
+                b.demo_action("replug")
+                page.wait_for_selector(".pk .nc-mode button:nth-child(3):enabled",timeout=25000)
+                assert page.locator(".pk").count()==1
+                assert page.locator('.prow[data-id="limiter.ceiling_db"]').count()==1
+            assert page.evaluate("sent")==[['clipper',1],['clipper',0]]
         elif scenario=="pre":
             assert buttons.nth(2).is_disabled()
             choose(1)
@@ -124,7 +141,7 @@ if __name__=="__main__":
     with patch.object(serial,"Serial",side_effect=AssertionError("COM forbidden")), tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
         Path(os.environ.setdefault("LAYOUTS",d)).mkdir(parents=True,exist_ok=True)
         browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
-        for scenario in ("all","pre","both","none","old"):
+        for scenario in os.getenv("PEAK_CASES","clip,all,pre,both,none,old").split(","):
             print(scenario)
             page=browser.new_page(locale="ru-RU", viewport={"width":1280,"height":800})
             page.set_default_timeout(9000)

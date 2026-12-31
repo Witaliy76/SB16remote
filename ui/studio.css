@@ -713,7 +713,7 @@ html[lang=ru] #strips.studio .mb-meters:has(.gr-col:not(.neutral) .frequency)::a
 }
 /* Dashboard only. Detailed editors keep their own scales. */
 #strips.studio .strip:not(.sg-editor) :is(.mb-meters .gr-body .seg-bar,.bidir-bar,.lim-bar){
-  width:var(--studio-meter,28px);flex-basis:var(--studio-meter,28px)
+  min-width:0;width:var(--studio-meter,28px);flex-basis:var(--studio-meter,28px)
 }
 #strips.studio .strip:not(.sg-editor) .out-meters .bars{width:var(--studio-output,31px)}
 /* Seven blocks in signal order. Give the plot and six GR meters more room. */
@@ -1055,4 +1055,8 @@ html:lang(ru) #app #strips [data-strip=bass_punch]:not(.sg-editor) .nc-punch .nc
  #app #strips .sg-editor.strip-out .lufs-box{padding:2px;gap:1px;grid-template-columns:auto repeat(3,minmax(0,1fr))}
  #app #strips .sg-editor.strip-out .lufs-lab{grid-column:1;align-self:center;font-size:10px}
  #app #strips .sg-editor.strip-out .out-meters .meter-track{padding-block:4px}
+}
+
+@media(max-width:850px){
+  #strips.studio .strip:not(.sg-editor) .agc-body{gap:1px}
 }

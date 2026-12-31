@@ -1,16 +1,140 @@
-// Demo-only preset store. No module storage commands before visual approval.
 window.presetDemo = (() => {
   const $ = s => document.querySelector(s);
-  let en, state, row, modal, scene, slots, active, dirty, job, note, timer, key;
-  let mode = localStorage.getItem("demoWriteMode") || "now";
+  let en, state, row, modal, scene, slots, active, dirty, job, note='', timer, key;
+  let mode = "now";
   const t = (ru,eng) => en ? eng : ru;
   const factory = () => ({default:t("Обычный","Default"),flat:t("Чистый","Flat"),gentle:t("Мягкий","Gentle")});
   const name = id => factory()[id] || slots[id] || t("Без пресета","No preset");
   const user = id => Object.hasOwn(slots,id);
-  const supported = () => scene!=="legacy";
-  const immediate = () => scene!=="pauseOnly";
+  const supported = () => state.demo?scene!=="legacy":dp.available&&cap(15);
+  const immediate = () => state.demo?scene!=="pauseOnly":cap(24)&&cap(27);
+  // A read is scheduled on connection, a completed operation or a quiet edit interval.
+  const api=()=>window.pywebview.api;
+  const factoryIds=Object.fromEntries(["default","flat","gentle"].map(id=>[id,
+    Array.from(new TextEncoder().encode("dfepreset"+id),b=>b.toString(16).padStart(2,"0")).join("").padEnd(32,"0")]));
+  let dp={},ids={},readNeeded=true,edited=0,stamp,refresh,signature,awaiting,applying=false;
+  document.addEventListener("change",e=>{
+    if(!state?.demo && e.target.closest?.("#strips") && e.target.matches("input,select"))edited=Date.now();
+  });
+  const cap=bit=>!!(dp.features & (1<<bit));
+  function editWatch(st){
+    const params=Object.entries(st.param_live?.by_id||{}).filter(([id])=>!id.startsWith("out.night_"));
+    const blocks=Object.values(st.block_live?.by_name||{});
+    if(params.some(([,p])=>p.pending!=null)||blocks.some(b=>b.pending!=null))edited=Date.now();
+    const sig=JSON.stringify([params.map(([,p])=>p.value),blocks.map(b=>b.enabled),st.coordinator]);
+    if(signature&&sig!==signature)edited=Date.now();
+    signature=sig;
+  }
+  function denied(code){
+    return ({
+      NOT_FOUND:t("Место пустое","Slot is empty"),BAD_ARG:t("Модуль не принял имя или место","Invalid name or slot"),
+      UNAUTHORIZED:t("Нет права записи","No write permission"),CONFLICT:t("Звук изменился, повтори","Sound changed. Try again"),
+      TOO_LARGE:t("Пресет не помещается","Preset too large"),FAILED:t("Не выполнено","Operation failed"),
+      BUSY:t("Останови музыку или включи Mute и повтори","Stop playback or mute and try again")
+    })[code]||t("Нет подтверждения. Проверь список","No confirmation. Check the list");
+  }
+  function reject(code){
+    job=null;applying=false;readNeeded=true;note="";
+    message(t("Пресеты","Presets"),denied(code));paint();
+  }
+  function loadList(data){
+    const m=data.meta||{};
+    const entries=new Map(data.items.map(e=>[e.id,e.name]));
+    ids={...factoryIds};slots={};
+    for(const [i,s] of (m.slots||[]).entries()){
+      const id="user"+(i+1);
+      ids[id]=s.id;slots[id]=s.populated?entries.get(s.id)||"User "+(i+1):"";
+    }
+    active=Object.keys(ids).find(id=>ids[id]===m.active)||null;
+    dirty=m.dirty===1;
+    if(awaiting==="busy"){
+      awaiting=null;busy(m.pending_flags,m.last?.phase);
+    }else if(awaiting){
+      const token=awaiting;awaiting=null;
+      const match=m.last?.request_id===token;
+      const marker=Object.values(m.committed||{}).some(e=>e.request_id===token);
+      if(match&&m.last.phase===3)note=t("Сохранено","Saved");
+      else if(match&&m.last.phase===4)message(t("Не сохранено","Not saved"),t("Прежний пресет цел","Previous preset is intact"));
+      else if(match)note=m.last.phase===2?t("Ждёт паузы","Waiting for pause"):t("Идёт запись","Writing");
+      else if(marker)note=t("Запись найдена в списке","Write found in list");
+      else message(t("Пресеты","Presets"),t("Результат неизвестен, проверь список","Result unknown. Check the list"));
+    }
+  }
+  async function sendApply(id){
+    if(applying||!dp.can_apply||!ids[id])return;
+    applying=true;close();
+    try{
+      const answer=await api().apply_device_preset(ids[id]);
+      if(!answer?.ok)reject();
+    }catch{reject()}
+  }
+  function disconnect(){
+    readNeeded=true;stamp=null;applying=false;dp={};ids={};active=null;slots={};dirty=false;
+    if(job){awaiting=job.token;job=null;note="";
+      message(t("Связь потеряна","Connection lost"),t("Модуль сам вернёт звук","The device will restore audio automatically"))}
+    else if(modal?.open&&!awaiting)close();
+  }
+  async function receive(data){
+    if(!state||state.demo||!row)return;
+    if(!data.available){
+      if(!state.connected)disconnect();
+      else {dp=data;readNeeded=true;}
+      paint();return;
+    }
+    dp=data;
+    if(data.refresh!==refresh){refresh=data.refresh;readNeeded=true}
+    if(data.read_at&&stamp!==data.read_at){
+      stamp=data.read_at;loadList(data);
+    }
+    if(applying&&data.status==="idle"&&data.apply_synced){
+      applying=false;readNeeded=true;
+    }
+    if(job&&!job.accepted&&performance.now()-job.started>10000){
+      awaiting=job.token;job=null;readNeeded=true;close();
+    }
+    if(data.status==="error"&&(job||applying)){
+      if(job&&data.error==="timeout")awaiting=job.token;
+      reject(data.error);
+    }
+    if(job){
+      const ack=data.store_ack,ev=data.storage;
+      if(ack?.request_id===job.token){
+        if(ack.result){
+          if(ack.result===2&&!ack.legacy){
+            job=null;awaiting="busy";readNeeded=true;close();
+          }else reject(["OK","BAD_ARG","BUSY","UNSUPPORTED","FAILED","UNAUTHORIZED","CONFLICT","NOT_FOUND",,, "TOO_LARGE"][ack.result]);
+        }else if(ack.legacy){
+          job=null;readNeeded=true;close();
+        }else{
+          const phase=ev?.request_id===job.token?ev.phase:0;
+          if(!job.accepted){
+            job.accepted=true;job.started=performance.now();
+            showAccepted(job,phase===2);
+          }else if(phase===2&&!job.waiting&&job.now)showAccepted(job,true);
+          if(phase===3||phase===4)finish(job.token,phase===3?"SAVED":"FAILED");
+          else if(job.now&&performance.now()-job.started>10000){
+            awaiting=job.token;job=null;readNeeded=true;close();
+          }
+        }
+      }
+    }
+    paint();
+    if((!job||awaiting==="busy")&&!applying&&["idle","error"].includes(data.status)&&
+      (readNeeded||(edited&&Date.now()-edited>=1000&&!document.querySelector("input[type=range]:active")))){
+      readNeeded=false;edited=0;
+      try{if(!(await api().refresh_device_presets())?.ok)readNeeded=true}catch{readNeeded=true}
+    }
+  }
+  async function submit(w){
+    close();
+    const token=w.token;
+    try{
+      const reply=await api().store_preset(w.op,ids[w.id],token,w.value||"",!!w.now);
+      if(job?.token===token&&!reply?.ok)reject();
+    }catch{if(job?.token===token)reject()}
+  }
   const scenarios = {
-    normal:["Обычная запись","Success"], slow:["Долгая запись","Long write"],
+    longName:["Длинное имя","Long name"],normal:["Обычная запись","Success"], slow:["Долгая запись","Long write"],
     fail:["Ошибка","Failure"], lost:["Обрыв связи","Disconnect"], pause:["В паузе","Deferred"],
     wait:["После запуска","Startup delay"], busyWait:["Занято · пауза","Busy · pause"],
     busyRun:["Занято · запись","Busy · writing"], busyDone:["Уже свободен","Busy · cleared"],
@@ -22,10 +146,11 @@ window.presetDemo = (() => {
   function reset(next) {
     scene=next; job=null; note=""; clearTimeout(timer);
     slots={user1:t("Мой звук","My sound"),user2:t("Вечер","Evening"),user3:""};
+    if(scene==="longName")for(const id in slots)slots[id]="Клиппер выключен";
     if(scene==="full") slots.user3=t("Студия","Studio");
     if(scene==="empty") for(const id in slots) slots[id]="";
     active=!supported()||scene==="none"?null:["empty","full"].includes(scene)?"default":"user1";
-    dirty=scene==="dirty"; close(); paint();
+    dirty=scene==="dirty"||scene==="longName"; close(); paint();
   }
   function node(parent,tag,text,cls="") {
     const el=document.createElement(tag);el.className=cls;el.textContent=text;parent.append(el);return el;
@@ -60,34 +185,45 @@ window.presetDemo = (() => {
     if(retry)button(f,t("Повторить","Retry"),retry,"primary");
   }
   function apply(id) {
+    if(!state.demo)return sendApply(id);
     active=id;dirty=false;close();paint();
   }
   function choose(id) {
     if(!dirty)return apply(id);
     const body=open(t("Сохранить изменения?","Save changes?"));
     node(body,"p",name(active)+" → "+name(id));
+    if(immediate())node(body,"p",t("Звук ненадолго выключится","Audio will briefly mute"));
     const f=node(body,"footer","");
     button(f,t("Отмена","Cancel"),close);
     button(f,t("Не сохранять","Discard"),()=>apply(id));
     button(f,t("Сохранить","Save"),()=>user(active)?
-      start({op:"save",id:active,value:name(active),next:id,now:immediate()}):edit("save",null,id),"primary");
+      start({op:"save",id:active,value:name(active),next:id,now:immediate()}):edit("save",null,id),"primary",!state.demo&&!cap(24)?unsupported():"");
   }
   function menu() {
     const body=open(t("Пресеты","Presets"),"menu");
-    for(const [label,items] of [[t("Заводские","Factory"),factory()],[t("Мои","Mine"),slots]]) {
+    const builtins=state.demo?factory():Object.fromEntries((dp.items||[]).filter(e=>!user(Object.keys(ids).find(k=>ids[k]===e.id))).map(e=>{
+      const id=Object.keys(factoryIds).find(k=>factoryIds[k]===e.id)||e.id;
+      ids[id]=e.id;return [id,factory()[id]||e.name];
+    }));
+    for(const [label,items] of [[t("Заводские","Factory"),builtins],[t("Мои","Mine"),slots]]) {
       node(body,"small",label);
       for(const [id,value] of Object.entries(items)) {
         const r=node(body,"div","","item");
         button(r,(active===id?"✓  ":"")+(value||t("Пусто","Empty")),()=>choose(id),
           active===id?"selected":"",value?"":t("Пустое место","Empty slot")).dataset.slot=id;
+        if(value)r.firstChild.title=value;
+        if(!state.demo&&!dp.can_apply){
+          r.firstChild.disabled=true;
+          r.firstChild.title=t("Нет права записи","No write permission");
+        }
         if(user(id)&&value)button(r,"•••",()=>{
           const p=open(value);
-          button(p,t("Переименовать","Rename"),()=>edit("rename",id),"wide",scene==="old"?unsupported():"");
+          button(p,t("Переименовать","Rename"),()=>edit("rename",id),"wide",(scene==="old"||!state.demo&&!cap(26))?unsupported():"");
           button(p,t("Удалить","Delete"),()=>edit("delete",id),"wide danger");
-        },"more").title=t("Действия","Actions");
+        },"more",!state.demo&&!dp.can_apply?t("Нет права записи","No write permission"):"");
       }
     }
-    button(body,t("Вернуть как было","Revert changes"),()=>apply(active),"wide",dirty&&active?"":t("Нет изменений","No changes"));
+    button(body,t("Вернуть как было","Revert changes"),()=>apply(active),"wide",dirty&&active&&(state.demo||dp.can_apply)?"":t("Нет изменений","No changes"));
   }
   const unsupported=()=>t("Нет в этой прошивке","Unavailable in this firmware");
   const saveLabel=()=>t("Сохранить","Save");
@@ -96,7 +232,8 @@ window.presetDemo = (() => {
     const title=save?saveLabel():del?t("Удалить","Delete"):t("Переименовать","Rename");
     const body=open(title,"editor");
     if(save)id=user(active)?active:Object.keys(slots).find(k=>!slots[k]);
-    let input,valid=true,now=immediate()&&(next||mode==="now")&&(next||scene!=="pause");
+    const canNow=immediate()&&(!del||state.demo||cap(26));
+    let input,valid=true,now=canNow&&(next||mode==="now")&&(next||scene!=="pause");
     if(save) {
       node(body,"small",t("Место в модуле","Device slot"));
       const group=node(body,"div","","choices");
@@ -127,16 +264,17 @@ window.presetDemo = (() => {
     }
     node(body,"small",t("Когда записать","Write timing"));
     const group=node(body,"div","","choices");
-    const a=button(group,t("Сразу","Now"),()=>setMode(true),"",immediate()?"":unsupported());
+    const a=button(group,t("Сразу","Now"),()=>setMode(true),"",canNow?"":unsupported());
     const b=button(group,t("В паузе","On pause"),()=>setMode(false),"",next&&immediate()?t("Смена пресета","Preset change"):"");
     const hint=node(body,"p","");
     function setMode(v,remember=true){
       now=!!v;
-      if(remember){mode=now?"now":"pause";localStorage.setItem("demoWriteMode",mode)}
+      if(remember){mode=now?"now":"pause";api().set_ui_settings({preset_write_mode:mode}).catch(()=>{})}
       a.classList.toggle("selected",now);b.classList.toggle("selected",!now);
       hint.textContent=now?t("Звук ненадолго выключится","Audio will briefly mute"):
         t("Музыка не прервётся. Запишется при остановке или Mute","Music continues. Writes on stop or Mute");
     }
+    if(!canNow)node(group.parentNode,"small",t("Сразу — нет в этой прошивке","Now — unavailable in this firmware"));
     setMode(now,false);
     const ok=actions(body,title,()=>{
       const work={op,id,value:input?.value,next,now};
@@ -146,6 +284,7 @@ window.presetDemo = (() => {
         actions(confirm,t("Заменить","Replace"),()=>start(work));
       }else start(work);
     });
+    if(del)ok.classList.add("danger");
     if(input){input.oninput();input.focus()}
   }
   function busy(flags,phase){
@@ -154,24 +293,32 @@ window.presetDemo = (() => {
       t("Предыдущая запись ещё выполняется","Previous write is still in progress"));
   }
   function start(work){
+    if(!state.demo&&(job||dp.meta?.pending_flags&1)){awaiting="busy";readNeeded=true;close();return}
     if(job||scene.startsWith("busy"))return busy(scene==="busyDone"?0:1,job?.deferred||scene==="busyWait"?2:1);
     clearTimeout(timer);
-    const token=crypto.randomUUID();
-    job={...work,token,started:performance.now(),deferred:!work.now};
+    const token=crypto.randomUUID().replaceAll("-","");
+    job={...work,accepted:false,waiting:false,token,started:performance.now(),deferred:!work.now};
+    if(!state.demo){paint();return submit(job)}
+    showAccepted(job,scene==="wait");
+  }
+  function showAccepted(work,waiting){
+    work.waiting=waiting;
+    const token=work.token;
     if(!work.now){
       close();note=work.next?t("Запишется в паузе, потом выбери пресет снова","Writes on pause. Select the preset again afterwards"):t("Ждёт паузы","Waiting for pause");
-      job.next=null;paint();
-      if(work.next)message(t("Ждёт паузы","Waiting for pause"),note);
+      const hadNext=!!work.next;job.next=null;paint();
+      if(hadNext)message(t("Ждёт паузы","Waiting for pause"),note);
       return;
     }
-    const waiting=scene==="wait";
+
     const title=waiting?t("ОЖИДАНИЕ ЗАПИСИ","WAITING TO WRITE"):
       work.op==="delete"?t("УДАЛЯЮ","DELETING"):work.op==="rename"?t("ПЕРЕИМЕНОВЫВАЮ","RENAMING"):t("СОХРАНЯЮ","SAVING");
     const body=open(title,"writing");
     node(body,"p",waiting?t("Звук ненадолго выключится","Audio will briefly mute"):
-      scene==="muted"||state.volume?.mute?t("Не отключай питание","Keep the power on"):
+      scene==="muted"||state.volume_ui?.mute||state.volume?.mute||state.format?.rate_hz===0?t("Не отключай питание","Keep the power on"):
       t("Звук выключен на время записи","Audio is muted while writing"));
     node(body,"div","","pulse");
+    if(!state.demo)return;
     const outcome=({fail:"FAILED",lost:"lost",timeout:"timeout"})[scene]||"SAVED";
     setTimeout(()=>finish(token,outcome),({slow:4700,wait:3300,timeout:10000})[scene]||1050);
   }
@@ -182,44 +329,85 @@ window.presetDemo = (() => {
       setTimeout(()=>finish(token,result),600-(performance.now()-w.started));return;
     }
     job=null;note="";close();paint();
+    if(!state.demo)readNeeded=true;
     if(result==="lost")return message(t("Связь потеряна","Connection lost"),t("Модуль сам вернёт звук","The device will restore audio automatically"));
     if(result==="timeout")return message(t("Нет подтверждения","No confirmation"),t("Результат неизвестен, проверь список","Result unknown. Check the list"));
     if(result==="FAILED")return message(t("Не сохранено","Not saved"),t("Прежний пресет цел","Previous preset is intact"),()=>start(w));
+    if(!state.demo){
+      readNeeded=true;
+      if(w.now&&w.op==="save"&&(w.next||w.id!==active))sendApply(w.next||w.id);
+    }else{
     slots[w.id]=w.op==="delete"?"":w.value;
     if(w.op==="delete"&&active===w.id){active=null;dirty=false}
     if(w.now&&w.op==="save")apply(w.next||w.id);
+    }
     note=t("Сохранено","Saved");paint();
     clearTimeout(timer);timer=setTimeout(()=>{note="";paint()},2000);
   }
   function paint(){
-    const reason=!state.connected?t("Нет связи","Disconnected"):!supported()?t("Модуль не умеет сохранять","Device cannot save"):
-      state.link?.can_write===false?t("Нет права записи","No write permission"):"";
-    const label=name(active)+(dirty?" •":"");
-    key.textContent=label+"  ▾";key.title=label;key.disabled=!supported();
-    row.querySelector(".pr-save").disabled=!!reason;
+    const reason=!state.connected?t("Нет связи","Disconnected"):(!supported()||!state.demo&&(!cap(24)||!dp.meta?.slots))?t("Модуль не умеет сохранять","Device cannot save"):
+      state.link?.can_write===false||!state.demo&&!dp.can_apply?t("Нет права записи","No write permission"):"";
+    const label=name(active);key.classList.toggle("modified",dirty);
+    if(key.textContent!==label)key.textContent=label;key.title=label;key.disabled=!supported()||applying||!!job&&!job.deferred;
+    row.querySelector(".pr-save").disabled=!!reason||applying||!!job&&!job.deferred;
     row.querySelector(".pr-save").title=reason;
     const status=row.querySelector("span");
     status.textContent=note.length>20?t("Ждёт паузы","Waiting for pause"):note;
     status.title=note;
+    status.setAttribute("role","status");
     key.classList.toggle("noted",!!note);
     for(const b of row.querySelectorAll("[data-toggle]")){
       const item=state.param_live?.by_id?.[b.dataset.toggle];
-      b.disabled=!state.connected||item?.value==null||item.pending!=null;
+      b.disabled=!state.connected||state.link?.can_write===false||item?.value==null||item.pending!=null;
       b.classList.toggle("selected",!!item?.value);
     }
+    if(!state.demo)return;
     $("#prScenario").disabled=!!job;
     $("#prPause").hidden=!job?.deferred;
   }
+  function compact(st,en){
+    for(const id of ["language","portSelect"]){
+      const sel=$("#"+id);
+      if(!sel)continue;
+      if(!sel.parentNode.classList.contains("pr-select")){
+        const wrap=document.createElement("span");
+        wrap.className="pr-select "+id;
+        sel.before(wrap);wrap.append(sel);
+      }
+      const opt=sel.selectedOptions[0]?.textContent||"";
+      sel.title=opt;
+      sel.parentNode.dataset.text=id==="language"?(en?"EN":"RU"):
+        opt.match(/COM\d+/i)?.[0]||(en?"Auto":"Авто");
+    }
+    const model=$("#modelNote span")?.textContent||"";
+    $("#studioAbout").title=en?"About":"О программе";
+    const conn=$("#connStatus");
+    conn.dataset.text=st.connected?(en?"Online":"Связь"):(en?"Offline":"Нет связи");
+    conn.title=[$("#connLabel").textContent,st.firmware||st.model?.fw_version,model].filter(Boolean).join(" · ");
+    const field=$("#aboutFirmware");
+    if(field){
+      if(!$("#prModel"))node(field.parentElement,"div","","").id="prModel";
+      $("#prModel").textContent=model;
+    }
+  }
   function update(st){
-    if(!st.demo){if(row){row.remove();modal.remove();$("#prTools").remove();row=null;job=null;document.body.classList.remove("preset-demo")}return}
+    compact(st,document.documentElement.lang.startsWith("en")||$("#language")?.value==="en");
+    if(state&&!!state.demo!==!!st.demo){
+      row?.replaceChildren();modal?.remove();$("#prTools")?.remove();
+      scene=row=modal=active=job=null;slots={};dp={};readNeeded=true;
+    }
+    if(!st.demo){
+      scene="device";slots??={};
+      editWatch(st);
+      if(!st.connected&&state?.connected)disconnect();
+    }
     state=st;
     const english=document.documentElement.lang.startsWith("en")||$("#language")?.value==="en";
     if(!row||english!==en&&!job){
       en=english;
       document.body.classList.add("preset-demo");
       if(!row){
-        row=document.createElement("div");row.className="pr-row";
-        $(".topbar .presets").after(row);
+        row=$(".pr-row");
         modal=node(document.body,"dialog","","pr");modal.oncancel=e=>{if(job&&!job.deferred)e.preventDefault()};
       }
       row.replaceChildren();
@@ -230,6 +418,7 @@ window.presetDemo = (() => {
         b.dataset.toggle=id;
       }
       node(row,"span","");
+      if(!st.demo){paint();return}
       $("#prTools")?.remove();
       const tools=node($("#demoPanel"),"div","");tools.id="prTools";
       const select=node(tools,"select","");select.id="prScenario";
@@ -243,5 +432,8 @@ window.presetDemo = (() => {
     }
     paint();
   }
-  return {update,finish,get request(){return job?.token}};
+  function settings(value){
+    if(["now","pause"].includes(value?.preset_write_mode))mode=value.preset_write_mode;
+  }
+  return {update,receive,settings,finish:(token,result)=>{if(state?.demo)finish(token,result)},get request(){return job?.token}};
 })();

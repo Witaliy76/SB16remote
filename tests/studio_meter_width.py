@@ -49,17 +49,18 @@ def run(page, directory, mono, adaptive):
                           const widths=s=>[...grid.querySelectorAll(s)].filter(e=>e.offsetHeight).map(e=>e.offsetWidth);
                           return {base:parseInt(grid.style.getPropertyValue('--studio-meter')),
                             agc:widths('.bidir-bar'), mb:widths('.gr-col:not(.neutral) .seg-bar'),
-                            lim:widths('.lim-bar'), output:widths('.out-meters .bars'),
-                            clipped:[...grid.querySelectorAll('.agc-body,.meter-track,.gr-body,.lim-meter')].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.clientWidth,e.scrollWidth,...Array.from(e.children,c=>[c.className,c.offsetWidth])])}
+                            lim:widths('.pk article .pk-limiter i'),
+                            peakWidth: Math.round(Math.min(49,document.querySelector('.pk article .pk-limiter').getBoundingClientRect().width*.7)), output:widths('.out-meters .bars'),
+                            clipped:[...grid.querySelectorAll('.agc-body,.meter-track,.gr-body,.pk article')].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.clientWidth,e.scrollWidth,...Array.from(e.children,c=>[c.className,c.offsetWidth])])}
                         }""")
                         base=data["base"]
                         print(ms,count,w,base,data["output"],data["clipped"])
                         assert data["agc"]==[base]*(4 if ms else 2),data
-                        assert data["mb"]==[base]*count and data["lim"]==[base],data
+                        assert data["mb"]==[base]*count and data["lim"]==[data["peakWidth"]] and data["peakWidth"]>0,data
                         assert data["output"]==[int(base*1.1+.5)]*2,data
                         assert not data["clipped"],data
                         if opened and adaptive:
-                            heights = page.evaluate("""() => ['.ae-meter','.lim-bar','.gr-body'].map(
+                            heights = page.evaluate("""() => ['.ae-meter','.pk article .pk-limiter i','.gr-body'].map(
                                 s=>document.querySelector(s).clientHeight)""")
                             assert min(heights)>=60,(w,h,heights)
                             clipped = page.evaluate("""()=>[...document.querySelectorAll(

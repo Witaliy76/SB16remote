@@ -225,9 +225,11 @@ class FakeModule:
         if new_cards:
             i = demo_chain.slot_names(self._chain).index("limiter")
             self._chain = self._chain[:i] + (demo_chain.BASS_PUNCH, demo_chain.STEREO) + self._chain[i:]
-        if peaks in ("all", "both", "pre"):
+        if peaks in ("all", "both", "pre", "clip"):
             i = demo_chain.slot_names(self._chain).index("limiter")
             extra = (demo_chain.PRELIMITER,) if peaks == "pre" else (demo_chain.PRELIMITER, demo_chain.CLIPPER)
+            if peaks == "clip":
+                extra = (demo_chain.CLIPPER,)
             self._chain = self._chain[:i] + extra + self._chain[i:]
         self.volume_on_subscribe = volume_on_subscribe
         # 0 = today's firmware (no v0.1 at all), 1 = v0.1 CAPS/DESC/STATE (§3.2).

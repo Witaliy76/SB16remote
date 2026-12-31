@@ -249,15 +249,15 @@ class PresetTransfer:
 
         if ack.result == proto_v1.AckResult.BUSY:
             if self._busy_left <= 0:
-                self._busy_left = BUSY_RETRIES
+                self._busy_left = 6 if self.phase == COMMIT else BUSY_RETRIES
             self._busy_left -= 1
             if self._busy_left <= 0:
-                self._fail("still BUSY after the wait budget")
+                self._fail("Останови музыку или включи Mute и повтори" if self.phase == COMMIT else "still BUSY after the wait budget")
                 return True
             self._waiting_seq = None
             self._pending_send = True
-            self._send_at = now + BUSY_WAIT_S
-            self._deadline = now + BUSY_WAIT_S + self._timeout
+            self._send_at = now + (1.0 if self.phase == COMMIT else BUSY_WAIT_S)
+            self._deadline = self._send_at + (5.0 if self.phase == COMMIT else self._timeout)
             return True
 
         # §26: TOO_LARGE, BAD_ARG, FAILED and NOT_FOUND all abort the transfer and
@@ -306,7 +306,7 @@ class PresetTransfer:
         sent = self._send(self._msg_type(), self._payload, True, seq)
         if sent is not None:
             self._waiting_seq = sent
-        self._deadline = now + self._timeout
+        self._deadline = now + (5.0 if self.phase == COMMIT else self._timeout)
         if sent is None:
             self._deadline = now
 

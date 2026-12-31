@@ -27,10 +27,10 @@ def demo(**kw):
         return fetch(epoch)
     bridge.get_model=delayed
     write=bridge.set_param
-    def guarded(param_id,value):
+    def guarded(param_id,value,compression=None):
         if reject.is_set() and param_id=='multiband.thr_2_ofs_db':
             return dict(ok=False,reason="read_only")
-        return write(param_id,value)
+        return write(param_id,value,compression)
     bridge.set_param=guarded
     return bridge
 
@@ -67,7 +67,7 @@ def check():
             if js("!!document.querySelector('.sg-open')"): break
             time.sleep(.1)
         time.sleep(.7)
-        js("window.qid=id=>document.querySelector('.sg-quick [data-id='+JSON.stringify(id)+'] input');true")
+        js("window.qid=id=>document.querySelector(':is(.sg-quick,.pk) [data-id='+JSON.stringify(id)+'] input');true")
         print('threshold',js("Array.from(document.querySelectorAll('.mb-offset'),r=>[r.dataset.min,r.dataset.max,r.dataset.step,r.querySelector('input')?.value])"))
         shot("Dashboard")
         bounds=js("Array.from(document.querySelectorAll('#strips>section'),e=>[e.dataset.strip,e.scrollHeight-e.clientHeight,e.scrollWidth-e.clientWidth])")
@@ -111,6 +111,10 @@ def check():
             assert wait_param_live(b,threshold(i),before[i-1]-1,tol=.01),(i,value(i),js("document.querySelector('.sg-compression').innerText"))
         assert [value(5),value(6)]==before[4:]
         print('PASS Compression')
+        for _ in range(100):
+            if js("!document.querySelector('#sgComp').disabled"): break
+            time.sleep(.05)
+        else: raise AssertionError('compression not ready')
         reject.set()
         previous=[value(i) for i in range(1,7)]
         js("""(()=>{
@@ -130,7 +134,7 @@ def check():
         b.demo_action('replug')
         assert wait_can_write(b,12)
         time.sleep(1)
-        assert js("document.querySelectorAll('.sg-quick').length")==4
+        assert js("document.querySelectorAll('.sg-quick').length")==3
         print('PASS reconnect')
 
     except Exception:

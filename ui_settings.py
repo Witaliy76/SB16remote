@@ -17,6 +17,7 @@ SETTINGS_FILE = "ui_settings.json"
 
 DEFAULTS: Dict[str, Any] = {
     "language": "auto",
+    "preset_write_mode": "now",
     "stereo_restore": None,
     "demo_stereo_restore": None,
     "log_drawer_open": False,
@@ -51,6 +52,8 @@ def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
         raw = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             return out
+        if raw.get("preset_write_mode") in ("now","pause"):
+            out["preset_write_mode"] = raw["preset_write_mode"]
         for key in ("stereo_restore", "demo_stereo_restore"):
             if raw.get(key) in ("mono", "stereo", "both"):
                 out[key] = raw[key]
@@ -91,6 +94,8 @@ def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         merged = load_settings(p)
+        if data.get("preset_write_mode") in ("now","pause"):
+            merged["preset_write_mode"] = data["preset_write_mode"]
         for key in ("stereo_restore", "demo_stereo_restore"):
             if data.get(key) in ("mono", "stereo", "both"):
                 merged[key] = data[key]

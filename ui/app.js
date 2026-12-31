@@ -33,7 +33,7 @@
     no_model: "нет модели",
   };
   const METERS_MS = 40; // ~25 Hz
-  const DEVICE_PRESETS_MS = 1000;
+  const DEVICE_PRESETS_MS = 200;
   const LOG_DOM_KEEP = 2000;
   const LOG_H_MIN = 100;
   const LOG_MAIN_RESERVE = 360; // strips + volume usable at ~700px window
@@ -106,17 +106,6 @@
     consoleModalOk: document.getElementById("consoleModalOk"),
     consoleModalCancel: document.getElementById("consoleModalCancel"),
     strips: document.getElementById("strips"),
-    devicePresetsPanel: document.getElementById("devicePresetsPanel"),
-    devicePresetsGate: document.getElementById("devicePresetsGate"),
-    btnDevicePresetRefresh: document.getElementById("btnDevicePresetRefresh"),
-    devicePresetSelect: document.getElementById("devicePresetSelect"),
-    btnDevicePresetApply: document.getElementById("btnDevicePresetApply"),
-    devicePresetPreview: document.getElementById("devicePresetPreview"),
-    devicePresetStatus: document.getElementById("devicePresetStatus"),
-    presetApplyModal: document.getElementById("presetApplyModal"),
-    presetApplyModalText: document.getElementById("presetApplyModalText"),
-    presetApplyModalOk: document.getElementById("presetApplyModalOk"),
-    presetApplyModalCancel: document.getElementById("presetApplyModalCancel"),
   };
 
   let lastState = null;
@@ -1959,6 +1948,7 @@
   async function loadUiSettings() {
     try {
       const s = await call("get_ui_settings");
+      window.presetDemo?.settings(s);
       stereoPrefs=s||{};
       languages.init(call, s?.language).catch(console.warn);
       if (s && typeof s.log_drawer_height_px === "number") {
@@ -2651,7 +2641,7 @@
     }
     fillPorts(st);
     setConnection(st);
-    window.presetDemo.update(st);
+    window.presetDemo?.update(st);
     applyLoadBadge(st);
     applyBypassUi(st);
     applyEqCurve(st);
@@ -2787,7 +2777,8 @@
     if (!node || !node.querySelectorAll) return;
     node.inert = false;
     node.onclick = null;
-    node.classList.remove("sg-editor");
+    node.classList.remove("sg-editor","peaks");
+    node.querySelectorAll(".pk").forEach(panel=>panel.remove());
     restoreOutputPlaceholders(node);
     node._quick?.(true);
     delete node._quick;
@@ -3812,7 +3803,7 @@
       sync(lastState);
     }
     function stop(tx){
-      if(transaction===tx){transaction=null;failed=true;}
+      if(transaction===tx){transaction=null;failed=tx;}
     }
     function advance(state,blocks){
       const tx=transaction;
@@ -3846,6 +3837,8 @@
       advance(state,blocks);
       const active=[1,2].filter(i=>blocks[i]?.present&&blocks[i].enabled);
       mode=active.length===2?-1:active[0]||0;
+      if(failed&&(keyOf(state)!==failed.key||(mode===failed.target&&
+        [1,2].every(i=>!columns[i]||(blocks[i]?.present&&!busy(blocks[i])&&!blocks[i].error)))))failed=false;
       const available=i=>!!(columns[i]&&blocks[i]?.present);
       localize();
       buttons.forEach((b,i)=>{
@@ -4228,20 +4221,6 @@
     const grid = els.strips;
     grid.classList.add("studio");
     watchMeterWidths(grid);
-    const presets = els.devicePresetsPanel;
-    if (presets && presets.querySelector("header") && !presets.querySelector(".sg-presets")) {
-      const toggle = document.createElement("button");
-      toggle.className = "sg-presets";
-      toggle.type = "button";
-      toggle.textContent = localText("Показать");
-      toggle.setAttribute("aria-expanded", "false");
-      toggle.onclick = () => {
-        const open = presets.classList.toggle("sg-expanded");
-        toggle.setAttribute("aria-expanded",String(open));
-        toggle.textContent = open ? localText("Свернуть") : localText("Показать");
-      };
-      presets.querySelector("header").appendChild(toggle);
-    }
     function fitEditor() {
       const box = grid.getBoundingClientRect();
       grid.style.setProperty("--sg-top", (box.top+5)+"px");
@@ -5791,82 +5770,11 @@
     setTimeout(pollDevicePresets, DEVICE_PRESETS_MS);
   }
 
-  function presetStatusText(dp) {
-    if (!dp) return "";
-    if (dp.status === "list") return localText("Загрузка списка…");
-    if (dp.status === "preview") return localText("Чтение пресета…");
-    if (dp.status === "applying") {
-      if (dp.apply_ack && !dp.apply_synced) return localText("ACK получен, ожидание синхронизации…");
-      return localText("Применение…");
-    }
-    if (dp.status === "error" && localText(dp.error)) return String(localText(dp.error));
-    if (dp.last_applied_id) return localText("Применён: ") + dp.last_applied_id;
-    return "";
-  }
-
-  function formatPresetPreview(dp) {
-    const p = dp && dp.preview;
-    if (!p || !p.summary) return localText("Просмотр: выберите пресет");
-  try {
-    return JSON.stringify(p.summary, null, 2);
-  } catch (e) {
-    return localText("Просмотр недоступен");
-  }
-  }
-
-  function applyDevicePresets(dp) {
-    if (!els.devicePresetsPanel) return;
-    const avail = !!(dp && dp.available);
-    els.devicePresetsPanel.classList.toggle("is-active", avail);
-    els.devicePresetsPanel.classList.toggle("disabled-block", !avail);
-    if (els.devicePresetsGate) {
-      els.devicePresetsGate.textContent = avail
-        ? (dp.items && dp.items.length ? dp.items.length + localText(" пресет(ов)") : localText("список пуст"))
-        : (dp && localText(dp.gate_reason)) || localText("недоступно");
-    }
-    const busy = dp && ["list", "preview", "applying"].indexOf(dp.status) >= 0;
-    if (els.btnDevicePresetRefresh) {
-      els.btnDevicePresetRefresh.disabled = !avail || busy;
-    }
-    if (els.devicePresetSelect) {
-      const prev = els.devicePresetSelect.value;
-      els.devicePresetSelect.disabled = !avail || busy;
-      const items = (dp && dp.items) || [];
-      let html = '<option value="">—</option>';
-      for (let i = 0; i < items.length; i++) {
-        const it = items[i];
-        const id = it.id || "";
-        const name = it.name || id.slice(0, 8);
-        html += '<option value="' + id + '">' + name + "</option>";
-      }
-      els.devicePresetSelect.innerHTML = html;
-      if (prev && items.some(function (x) { return x.id === prev; })) {
-        els.devicePresetSelect.value = prev;
-      } else if (dp && dp.selected_id) {
-        els.devicePresetSelect.value = dp.selected_id;
-      }
-    }
-    const canApply = !!(dp && dp.can_apply);
-    if (els.btnDevicePresetApply) {
-      const sel = els.devicePresetSelect && els.devicePresetSelect.value;
-      els.btnDevicePresetApply.disabled = !avail || !canApply || busy || !sel;
-      const deny = (dp && dp.apply_denied_reason) || localText("нужен Admin");
-      els.btnDevicePresetApply.title =
-        avail && !canApply ? deny : localText("Применить выбранный пресет на устройстве");
-    }
-    if (els.devicePresetPreview) {
-      els.devicePresetPreview.textContent = formatPresetPreview(dp);
-    }
-    if (els.devicePresetStatus) {
-      els.devicePresetStatus.textContent = presetStatusText(dp);
-    }
-  }
-
   async function pollDevicePresets() {
     if (stopping) return;
     try {
       const dp = await call("get_device_presets");
-      if (dp) applyDevicePresets(dp);
+      if (dp) await window.presetDemo?.receive(dp);
     } catch (e) { /* survive */ }
     scheduleDevicePresets();
   }
@@ -6384,64 +6292,6 @@
     });
   }
   bindDemo();
-
-  function bindDevicePresets() {
-    if (els.btnDevicePresetRefresh) {
-      els.btnDevicePresetRefresh.addEventListener("click", async function () {
-        try { await call("refresh_device_presets"); } catch (e) { /* ignore */ }
-        try {
-          const dp = await call("get_device_presets");
-          if (dp) applyDevicePresets(dp);
-        } catch (e2) { /* ignore */ }
-      });
-    }
-    if (els.devicePresetSelect) {
-      els.devicePresetSelect.addEventListener("change", async function () {
-        const id = els.devicePresetSelect.value;
-        if (!id) return;
-        try { await call("read_device_preset", id); } catch (e) { /* ignore */ }
-      });
-    }
-  let presetApplyId = "";
-    function closePresetModal(ok) {
-      if (els.presetApplyModal) els.presetApplyModal.classList.add("hidden");
-      const id = presetApplyId;
-      presetApplyId = "";
-      if (ok && id) {
-        call("apply_device_preset", id).then(function () {
-          return call("get_device_presets");
-        }).then(function (dp) {
-          if (dp) applyDevicePresets(dp);
-        }).catch(function () { /* ignore */ });
-      }
-    }
-    if (els.btnDevicePresetApply) {
-      els.btnDevicePresetApply.addEventListener("click", function () {
-        const id = els.devicePresetSelect && els.devicePresetSelect.value;
-        if (!id) return;
-        presetApplyId = id;
-        const opt = els.devicePresetSelect.selectedOptions[0];
-        const label = opt ? opt.textContent : id;
-        if (els.presetApplyModalText) {
-          els.presetApplyModalText.textContent =
-            localText("Применить пресет «") + label + localText("» на устройстве?");
-        }
-        if (els.presetApplyModal) els.presetApplyModal.classList.remove("hidden");
-      });
-    }
-    if (els.presetApplyModalOk) {
-      els.presetApplyModalOk.addEventListener("click", function () { closePresetModal(true); });
-    }
-    if (els.presetApplyModalCancel) {
-      els.presetApplyModalCancel.addEventListener("click", function () { closePresetModal(false); });
-    }
-    if (els.presetApplyModal) {
-      els.presetApplyModal.addEventListener("click", function (ev) {
-        if (ev.target === els.presetApplyModal) closePresetModal(false);
-      });
-    }
-  }
-  bindDevicePresets();
 
   window.addEventListener("pywebviewready", function () {
     // Start polling immediately; settings load must not delay log/meters.

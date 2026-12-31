@@ -37,6 +37,35 @@ def run(page,b,out):
         for width,height in ((1424,860),(1058,641),(806,493)):
             print(lang,width)
             page.set_viewport_size(dict(width=width,height=height))
+            scenario("longName")
+            for toggle in page.locator(".pr-row [data-toggle]").all():
+                if "selected" not in toggle.get_attribute("class") and toggle.is_enabled():
+                    toggle.click()
+                    page.wait_for_timeout(450)
+            for hidden in [False,True]:
+                page.evaluate("h=>document.querySelector('#demoBadge').style.display=h?'none':''",hidden)
+                bar=page.locator(".topbar")
+                page.evaluate("""()=>{const f=document.querySelector('#fmtBadge');f.textContent='192.0 kHz · 32 bit';
+                    if(!f._test){f._test=new MutationObserver(()=>{if(f.textContent!=='192.0 kHz · 32 bit')f.textContent='192.0 kHz · 32 bit'});f._test.observe(f,{childList:true})}}""")
+                assert bar.evaluate("b=>b.scrollWidth<=b.clientWidth && b.clientHeight<50")
+                assert page.locator(".pr-row [data-toggle].selected").count()==2
+                print(bar.evaluate("b=>[b.scrollWidth,b.clientWidth,b.clientHeight,document.querySelectorAll('.pr-row .selected').length]"))
+                bar.screenshot(path=out/f"{lang}-{width}-bar{int(hidden)}.png")
+            page.evaluate("document.querySelector('#demoBadge').style.display=''")
+            if width==806:
+                click(".pr-name")
+                shot("longlist")
+                close()
+                click(".pr-save")
+                assert page.locator(".pr .choices").first.locator("button[title='Клиппер выключен']").count()==3
+                shot("longsave")
+                close()
+                scenario("lost")
+                write()
+                page.wait_for_selector(".pr.notice")
+                shot("lost")
+                close()
+            if os.getenv("HEADER_ONLY"): continue
             scenario("dirty")
             shot("top")
             assert page.locator(".pr-save").text_content()==("Save" if lang=="en" else "Сохранить")
@@ -64,13 +93,17 @@ def run(page,b,out):
             close()
             for id in ("wait","busyWait","busyRun","busyDone","pause"):
                 scenario(id)
+                top=page.locator("#strips").bounding_box()["y"]
                 write()
+                if id=="pause":
+                    assert page.locator("#strips").bounding_box()["y"]==top
                 shot(id)
                 if id=="wait":
                     page.wait_for_selector(".pr.writing",state="hidden")
                 elif id=="pause":
                     click("#prPause")
                 else: close()
+        if os.getenv("HEADER_ONLY"): continue
         for id in ("empty","full","none","pauseOnly","legacy","old","normal"):
             scenario(id)
             if id=="legacy":

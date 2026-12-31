@@ -58,7 +58,13 @@ def _run_webview_checks() -> dict:
                 raise AssertionError("drawer did not open")
 
             # ---- nothing is opened on startup; selector defaults to "Выкл" ----
-            time.sleep(0.6)
+            # The script is exported before the first asynchronous port list.
+            for _ in range(100):
+                if js("!!document.querySelector('#consoleSelect option[value=auto]')"):
+                    break
+                time.sleep(.1)
+            else:
+                raise AssertionError("console port selector was not populated")
             st = js("window.__pultConsole.getState()")
             results["startup"] = {
                 "choice": js("window.__pultConsole.getChoice()"),
@@ -85,6 +91,8 @@ def _run_webview_checks() -> dict:
                 "modal": js("window.__pultConsole.isModalOpen()"),
                 "state": st["console"]["state"] if st else None,
             }
+            if results["after_select"]["choice"] != "auto":
+                raise AssertionError(f"auto not selected: {results['after_select']}")
             if results["after_select"]["modal"]:
                 raise AssertionError("modal opened just from selecting")
             if st and st["console"]["state"] not in ("off", "stopped"):

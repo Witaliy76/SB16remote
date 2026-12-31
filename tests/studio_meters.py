@@ -41,7 +41,9 @@ def check():
             if js("!!document.querySelector('.eq-f-sel')"): break
             time.sleep(.1)
         time.sleep(1)
-        assert js("document.querySelectorAll('#strips>section').length") == len(b.get_model(-1)["columns"])
+        slots={c["slot_name"] for c in b.get_model(-1)["columns"]}
+        expected=(slots-{"stereo","prelimiter","clipper"})|{"mono","bass_punch"}
+        assert sorted(js("Array.from(document.querySelectorAll('#strips>section'),e=>e.dataset.strip)"))==sorted(expected)
         assert js("""Array.from(document.querySelectorAll('#strips>section')).every(card =>
             !card.querySelector('.strip-h').innerText.includes('управление') &&
             card.querySelector('.sg-open').textContent === 'Параметры ›')"""), "ambiguous dashboard header"
@@ -50,15 +52,15 @@ def check():
         time.sleep(.4)
         metrics=js("""(()=>{
             const card=document.querySelector('.sg-editor');
-            const rows=Array.from(card.querySelectorAll('.prow'));
+            const rows=Array.from(card.querySelectorAll('.pk-limiter .pk-fields .prow'));
             const ceiling=card.querySelector('[data-id="limiter.ceiling_db"] input');
-            return [rows.map(r=>[r.dataset.id,r.offsetHeight]),ceiling.offsetHeight,
+            return [rows.map(r=>[r.dataset.id,r.offsetHeight]),ceiling.offsetWidth,
                 card.scrollHeight-card.clientHeight,card.scrollWidth-card.clientWidth,
                 card.querySelector('.block-toggle').disabled,ceiling.min,ceiling.max,ceiling.value]
         })()""")
         print('Limiter',metrics)
         assert len(metrics[0])==4 and all(h>0 for _,h in metrics[0])
-        assert metrics[1]>150 and metrics[2:5]==[0,0,True],metrics
+        assert metrics[1]>=150 and metrics[2:5]==[0,0,True],metrics
         js("""(()=>{
             const input=document.querySelector('.sg-editor [data-id="limiter.ceiling_db"] input');
             input.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
@@ -118,10 +120,10 @@ def check():
               all('.gr-col:not(.neutral) .m-read').every(x=>x.scrollWidth<=x.clientWidth+1)]);
           }
           const levels=[val(bars[0],'up'),val(bars[0],'down'),val(bars[1],'up'),val(bars[1],'down'),
-            val(document.querySelector('.seg-bar:not(.lim-bar)'),'fill'),val(limBar,'fill'),sgPeakL.textContent,sgPeakR.textContent];
+            val(document.querySelector('.seg-bar:not(.lim-bar)'),'fill'),val(document.querySelector('.pk article .pk-limiter i'),'pct'),sgPeakL.textContent,sgPeakR.textContent];
           const bounds=all('#strips>section').map(c=>[c.dataset.strip,c.scrollHeight-c.clientHeight,c.scrollWidth-c.clientWidth]);
           ui.applyMeters(null);
-          return {levels,sizes,bounds,empty:[val(bars[0],'up'),val(bars[1],'down'),val(limBar,'fill'),sgPeakL.textContent,sgPeakR.textContent]};
+          return {levels,sizes,bounds,empty:[val(bars[0],'up'),val(bars[1],'down'),val(document.querySelector('.pk article .pk-limiter i'),'pct'),sgPeakL.textContent,sgPeakR.textContent]};
         })()""")
         print(results)
         assert results["levels"]==["25%","0%","0%","25%","50%","50%","0.0","-6.0"]

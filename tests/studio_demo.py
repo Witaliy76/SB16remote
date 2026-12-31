@@ -41,7 +41,9 @@ def check():
             if js("!!document.querySelector('.eq-f-sel')"): break
             time.sleep(.1)
         time.sleep(1)
-        assert js("document.querySelectorAll('#strips>section').length") == len(b.get_model(-1)["columns"])
+        slots={c["slot_name"] for c in b.get_model(-1)["columns"]}
+        expected=(slots-{"stereo","prelimiter","clipper"})|{"mono","bass_punch"}
+        assert sorted(js("Array.from(document.querySelectorAll('#strips>section'),e=>e.dataset.strip)"))==sorted(expected)
         opened = js("!!document.querySelector('.sg-open')")
         if opened:
             pass
@@ -157,7 +159,7 @@ def check():
         b.demo_action("replug")
         assert wait_can_write(b,12)
         time.sleep(1)
-        assert js("[document.querySelectorAll('.sg-open').length,document.querySelectorAll('.eq-f-col').length,document.querySelectorAll('.sg-space').length]") == [6,8,0]
+        assert js("[document.querySelectorAll('.sg-open').length,document.querySelectorAll('.eq-f-col').length,document.querySelectorAll('.sg-space').length]") == [len(expected),8,0]
         print('PASS reconnect')
     except Exception:
         errors.append(traceback.format_exc())

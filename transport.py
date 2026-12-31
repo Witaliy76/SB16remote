@@ -25,6 +25,7 @@ import param_write
 import meters as meters_registry
 import model_session as ms
 import presets as device_presets
+import preset_rc5 as rc5
 import proto_v1
 
 log = logging.getLogger(__name__)
@@ -453,6 +454,7 @@ class PultTransport:
                 return False
             if not self._preset_storage_advertised():
                 return False
+            self._preset_metadata = {}
             self._preset_job = "list"
             return True
 
@@ -464,6 +466,19 @@ class PultTransport:
                 return False
             self._preset_job = "read"
             self._preset_apply_id = bytes(preset_id)
+            return True
+
+    def request_preset_store(self, op, pid, token, name, now):
+        with self._lock:
+            if (self._preset_job is not None or not self._preset_storage_advertised()
+                    or not self._can_write or (not getattr(self._link, "implicit_session", False)
+                    and self._granted_role < proto_v1.ROLE_ADMIN)):
+                return False
+            self._store_frame = rc5.command(self._dsp_caps.feature_bits, op, pid, token, name, now)
+            self._store_token = token.hex()
+            self._store_retry = 0
+            self._store_after = 0
+            self._preset_job = "store"
             return True
 
     def request_device_preset_apply(self, preset_id: bytes) -> bool:
@@ -2401,6 +2416,7 @@ class PultTransport:
         self._safe_cb("on_device_presets", {
             "kind": "list",
             "items": items,
+            "meta": getattr(self, "_preset_metadata", {}),
             "max_presets": merged.max_presets,
             "max_size": merged.max_size,
         })
@@ -2476,6 +2492,15 @@ class PultTransport:
         if not self._preset_op_ready():
             return
 
+        if job == "store":
+            if self._preset_deadline:
+                if now >= self._preset_deadline:
+                    self._fail_preset_job("timeout")
+                return
+            if now >= self._store_after:
+                self._preset_read_seq = self._send_frame(*self._store_frame, codec.FLAG_WANT_ACK)
+                self._preset_deadline = now + 5.0
+            return
         if job == "apply" and self._preset_apply_ack:
             return
 
@@ -3011,11 +3036,25 @@ class PultTransport:
         elif f.type == proto_v1.MSG_METER_DESC:
             self._meter_reader.on_frame(f)
         elif f.type == proto_v1.MSG_PRESET_LIST:
+            if self._preset_job == "list" and f.payload[:2] == bytes(2):
+                try:
+                    self._preset_metadata = rc5.metadata(f.payload)
+                except ValueError:
+                    self._fail_preset_job("invalid preset metadata")
+                    return
             self._preset_list_reader.on_frame(f)
         elif f.type == proto_v1.MSG_PRESET_DATA:
             if self._preset_content_reader is not None:
                 self._preset_content_reader.on_frame(f)
         elif f.type == codec.MSG_EVENT:
+            if f.payload[:1] == b"K":
+                try:
+                    report = rc5.event(f.payload)
+                except ValueError:
+                    return
+                if report["operation"] != 2:
+                    self._safe_cb("on_device_presets", {"kind": "storage", **report})
+                return
             ev = self._unpack_event_dict(f.payload)
             if ev:
                 now = self._clock()
@@ -3193,9 +3232,23 @@ class PultTransport:
 
         if self._preset_read_seq is not None and for_seq == self._preset_read_seq:
             self._preset_read_seq = None
+            if result == proto_v1.AckResult.CONFLICT and self._preset_job in ("apply", "store"):
+                self._refresh_after_preset_apply(self._clock())
+            if self._preset_job == "store":
+                legacy = self._store_frame[0] == 0x57
+                if legacy and result == codec.ACK_BUSY and self._store_retry < 5:
+                    self._store_retry += 1
+                    self._store_after = self._clock() + 1
+                    self._preset_deadline = 0
+                    return
+                token = self._store_token
+                self._clear_preset_job()
+                self._safe_cb("on_device_presets", dict(kind="store_ack", result=result,
+                                                       request_id=token, legacy=legacy))
+                return
             if result != codec.ACK_OK:
                 self._fail_preset_job(
-                    codec.ACK_NAMES.get(result, f"ack {result}")
+                    proto_v1.AckResult(result).name if result in proto_v1.AckResult._value2member_map_ else str(result)
                 )
                 return
             if self._preset_job == "apply":

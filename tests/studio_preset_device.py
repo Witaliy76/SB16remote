@@ -1,0 +1,72 @@
+"""Exercise the hardware UI path with a scripted pywebview API, without a port."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(channel="msedge")
+    page=browser.new_page(viewport={"width":806,"height":493})
+    page.set_default_timeout(3000)
+    errors=[]
+    page.on("pageerror",lambda e: errors.append(e))
+    js=page.evaluate
+    click=page.click
+    page.goto((Path(__file__).resolve().parents[1]/"ui/index.html").as_uri())
+    js("""()=>{
+        window.calls=[];
+        window.pywebview={api:{
+          store_preset:async(...args)=>{calls.push(args);return {ok:true}},
+          apply_device_preset:async id=>{calls.push(["apply",id]);return {ok:true}},
+          refresh_device_presets:async()=>({ok:true})
+        }};
+        const pid='aa'.repeat(16);
+        window.state={demo:false,connected:true,link:{can_write:true}};
+        window.dp={available:true,can_apply:true,features:0xfffffff,status:'idle',read_at:1,
+          meta:{active:pid,dirty:1,slots:[{id:pid,populated:true},{id:'bb'.repeat(16)},{id:'cc'.repeat(16)}]},
+          items:[{id:pid,name:'Мой звук'},{id:'646665707265736574666c6174000000',name:'flat'}]};
+        window.recv=async part=>presetDemo.receive(Object.assign(dp,part));
+        presetDemo.update(state);
+        return recv({});
+    }""")
+    click(".pr-name")
+    click('[data-slot=flat]')
+    click(".pr .primary")
+    assert js("calls.length")==1
+    assert not page.is_visible(".pr.writing")
+    js("recv({store_ack:{request_id:calls[0][2],result:0}})")
+    assert page.is_visible(".pr.writing")
+    js("recv({storage:{request_id:'other',phase:3}})")
+    page.wait_for_timeout(650)
+    assert page.is_visible(".pr.writing") and js("calls.length")==1
+    js("recv({storage:{request_id:calls[0][2],phase:4}})")
+    assert page.is_visible(".pr.notice") and js("calls.length")==1
+    click(".pr .primary")
+    assert js("calls[0][2]!==calls[1][2]")
+    js("recv({store_ack:{request_id:calls[1][2],result:0},storage:{request_id:calls[1][2],phase:2}})")
+    assert "ОЖИДАНИЕ" in page.inner_text(".pr")
+    js("recv({storage:{request_id:calls[1][2],phase:3}})")
+    page.wait_for_timeout(750)
+    assert js("calls.length===3&&calls[2][0]==='apply'")
+    js("recv({apply_synced:true,read_at:2})")
+    def write():
+        click(".pr-save")
+        click(".pr .primary")
+        click(".pr .primary")
+    for flag,phase,part in [(1,2,"ждёт паузы"),(1,1,"ещё выполняется"),(0,0,"был занят")]:
+        write()
+        n=js("calls.length")
+        js("recv({store_ack:{request_id:calls.at(-1)[2],result:2}})")
+        js(f"Object.assign(dp.meta,{{pending_flags:{flag},last:{{phase:{phase}}}}});recv({{read_at:dp.read_at+1}})")
+        assert part in page.inner_text(".pr"),page.inner_text(".pr")
+        assert js("calls.length")==n
+        page.keyboard.press("Escape")
+        js("dp.meta.pending_flags=0")
+    write()
+    n=js("calls.length")
+    js("recv({store_ack:{request_id:calls.at(-1)[2],result:0}})")
+    js("presetDemo.update({...state,connected:false})")
+    assert "Связь потеряна" in page.inner_text(".pr")
+    js("presetDemo.update(state);dp.meta.last={request_id:calls.at(-1)[2],phase:3};recv({read_at:20})")
+    assert js("calls.length")==n and "Сохранено" in page.inner_text(".pr-row")
+    assert not errors,errors
+    print("PASS ordered save/apply, retry, WAIT_SAFE, BUSY x3, recovery")
+    browser.close()

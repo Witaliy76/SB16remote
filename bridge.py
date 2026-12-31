@@ -19,6 +19,7 @@ import console_reader as cr
 import labels
 import meters as meters_registry
 import presets as device_presets
+import preset_rc5 as rc5
 import proto_v1
 import load_poll as lp
 import param_write
@@ -328,6 +329,7 @@ class PultBridge:
             dp = dict(st.get("device_presets") or self._fresh_device_presets())
         ok, reason = self._device_presets_gate_unlocked(st)
         can_apply, apply_reason = self._device_preset_apply_allowed_unlocked(st)
+        dp["features"] = int((st.get("model") or {}).get("feature_bits") or 0)
         dp["available"] = ok
         dp["gate_reason"] = reason if not ok else ""
         dp["can_apply"] = ok and can_apply
@@ -379,6 +381,31 @@ class PultBridge:
             return {"ok": False, "error": "не удалось начать чтение пресета"}
         return {"ok": True, "id": device_presets.preset_id_hex(pid)}
 
+    def store_preset(self, op, slot_id, request_id, name, immediate):
+        """One command. ACK and durable completion are separate observations."""
+        with self._lock:
+            dp = self._state.get("device_presets") or {}
+            slots = dp.get("meta", {}).get("slots", [])
+            if (not self._device_presets_gate_unlocked()[0]
+                    or not self._device_preset_apply_allowed_unlocked(self._state)[0]
+                    or dp.get("status") not in ("idle", "error")
+                    or not any(s["id"] == slot_id and (op == "save" or s["populated"]) for s in slots)):
+                return {"ok": False}
+            t = self._transport
+            if not t or op not in ("save", "rename", "delete"):
+                return {"ok": False}
+            dp.update(status="store", storage=None, store_ack=None, error=None,
+                      request_id=request_id, target=slot_id, operation={"save":1,"rename":3,"delete":4}[op])
+        try:
+            ok = t.request_preset_store(op, bytes.fromhex(slot_id), bytes.fromhex(request_id),
+                                        name, bool(immediate))
+        except (ValueError, TypeError, AttributeError):
+            ok = False
+        if not ok:
+            with self._lock:
+                dp["status"] = "idle"
+        return {"ok": ok}
+
     def apply_device_preset(self, preset_id: Any) -> dict:
         try:
             pid = device_presets.preset_id_from_hex(str(preset_id or ""))
@@ -417,7 +444,21 @@ class PultBridge:
                 fresh["selected_id"] = dp.get("selected_id") or ""
                 self._state["device_presets"] = fresh
                 return
+            if kind == "storage":
+                if msg["phase"] in (3, 4):
+                    dp["refresh"] = self._clock()
+                if (msg["request_id"] == dp.get("request_id") and msg["preset_id"] == dp.get("target")
+                        and msg["operation"] == dp.get("operation")):
+                    if (dp.get("storage") or {}).get("phase") not in (3, 4):
+                        dp["storage"] = msg
+                return
+            if kind == "store_ack":
+                if msg["request_id"] == dp.get("request_id"):
+                    dp.update(status="idle", store_ack=msg)
+                return
             if kind == "list":
+                dp["meta"] = msg.get("meta", {})
+                dp["read_at"] = self._clock()
                 dp["status"] = "idle"
                 dp["items"] = list(msg.get("items") or [])
                 dp["max_presets"] = int(msg.get("max_presets") or 0)
@@ -2368,6 +2409,8 @@ class PultBridge:
         need_discard = False
         with self._lock:
             self._note_frame()
+            if ev.get("code") == 0x4A:
+                self._state.setdefault("device_presets", {})["refresh"] = self._clock()
             if ev.get("code") == 0x41 or ev.get("name") == "FORMAT_CHANGED":
                 self._state["format"] = {
                     "rate_hz": ev.get("rate_hz"),

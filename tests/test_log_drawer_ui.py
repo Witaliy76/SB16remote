@@ -323,7 +323,8 @@ def _run_webview_checks() -> dict:
         width=960,
         height=720,
     )
-    bridge.start()
+    # Only the deterministic lines supplied above may enter this drawer.
+    # Starting the synthetic audio transport injects asynchronous logs.
     webview.start(on_start, gui="edgechromium")
     bridge.close()
     return results

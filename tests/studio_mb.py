@@ -41,7 +41,9 @@ def check():
             if js("!!document.querySelector('.eq-f-sel')"): break
             time.sleep(.1)
         time.sleep(1)
-        assert js("document.querySelectorAll('#strips>section').length") == len(b.get_model(-1)["columns"])
+        slots={c["slot_name"] for c in b.get_model(-1)["columns"]}
+        expected=(slots-{"stereo","prelimiter","clipper"})|{"mono","bass_punch"}
+        assert sorted(js("Array.from(document.querySelectorAll('#strips>section'),e=>e.dataset.strip)"))==sorted(expected)
         js("document.querySelector('[data-strip=multiband] .sg-open').click()")
         time.sleep(.5)
 
