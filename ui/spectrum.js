@@ -1,0 +1,147 @@
+// D-202. Synthetic display only. Never subscribe to device data.
+(() => {
+  let current;
+  const prefs = {on:true, peaks:true, mode:'64', scene:'music'};
+  window.eqSpectrum = (section, plot, state) => {
+    if (!section.closest('.studio')) return;
+    if (current?.plot !== plot || !current?.bar.isConnected) {
+      current?.destroy();
+      current = mount(section,plot);
+    }
+    current.update(state);
+  };
+
+  function mount(section,plot) {
+    const bar = document.createElement('div');
+    bar.className = 'spectrum-tools';
+    bar.innerHTML = '<button type="button"></button><select class="spec-mode"></select>'+
+      '<label><input type="checkbox"><span></span></label><select class="spec-scene"></select>';
+    bar.onclick = e => e.stopPropagation();
+    const header = section.querySelector('.strip-h');
+    header.insertBefore(bar,header.querySelector('.sg-open'));
+    const [toggle,mode,label,scene] = bar.children;
+    const peaks = label.firstChild;
+    peaks.checked = prefs.peaks;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'spec-layer';
+    plot.prepend(canvas);
+    const ctx = canvas.getContext('2d');
+    const scale = document.createElement('div');
+    scale.className = 'spec-scale';
+    scale.innerHTML = '<span>0</span><span>−36</span><span>−72</span><span>dBFS</span>';
+    const graph = plot.closest('.eq-curve');
+    graph.append(scale);
+    const note = document.createElement('span');
+    note.className = 'spec-note';
+    plot.append(note);
+    const levels = new Float32Array(64), held = new Float32Array(64);
+    let demo, online, lang, visible=false, timer, start=0, end=1, key;
+    const silence = document.getElementById('demoSilence');
+    function update(st) {
+      const language = document.documentElement.lang;
+      const lo = st.eq_curve?.f_min_hz || 20, hi = st.eq_curve?.f_max_hz || 20000;
+      start = Math.log(20/lo)/Math.log(hi/lo);
+      end = Math.log(20000/lo)/Math.log(hi/lo);
+      const next = [language,st.demo,st.link_status,section.inert,silence?.checked].join();
+      if (key===next) return;
+      key=next;
+      lang=language.startsWith('en');
+      demo=!!st.demo;
+      online=st.link_status==='online';
+      toggle.textContent=lang?'Spectrum':'Спектр';
+      toggle.title=lang?'Demo signal in dBFS, EQ gain in dB':'Демосигнал в dBFS, усиление EQ в дБ';
+      label.lastChild.textContent=lang?'Peaks':'Пики';
+      label.title=lang?'Show peak markers':'Показывать метки пиков';
+      mode.title=lang?'Spectrum style':'Вид спектра';
+      scene.title=lang?'Demo signal':'Демосигнал';
+      mode.replaceChildren(new Option('64','64'),new Option('32','32'),new Option(lang?'Fill':'Заливка','fill'));
+      scene.replaceChildren(...['music','quiet','none','old'].map((v,i)=>new Option(
+        (lang?['Music','Silence','No data','Old firmware']:['Музыка','Тишина','Нет данных','Старая прошивка'])[i],v)));
+      scene.value=prefs.scene;
+      mode.value=prefs.mode;
+      refresh();
+    }
+    toggle.onclick=()=>{prefs.on=!prefs.on; refresh()};
+    mode.onchange=()=>{prefs.mode=mode.value; refresh()};
+    scene.onchange=()=>{prefs.scene=scene.value; refresh()};
+    peaks.onchange=()=>{prefs.peaks=peaks.checked; refresh()};
+    function refresh() {
+      clearInterval(timer);
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      const missing=!demo || prefs.scene==='old';
+      const on=prefs.on && !missing;
+      toggle.disabled=missing;
+      toggle.setAttribute('aria-pressed',String(on));
+      bar.classList.toggle('hardware',!demo);
+      const quiet=silence?.checked || prefs.scene==='quiet';
+      note.textContent=missing?(lang?'Not in this firmware':'Нет в этой прошивке'):
+        !on?'':!online || prefs.scene==='none'?(lang?'No data':'Нет данных'):
+        quiet?(lang?'Silence':'Тишина'):'';
+      graph.classList.toggle('with-spec',on);
+      if (!on || note.textContent || !visible || document.hidden || section.inert) {
+        levels.fill(0); held.fill(0);
+        return;
+      }
+      frame();
+      timer=setInterval(frame,40);
+    }
+    function frame() {
+      if (!plot.isConnected) return destroy();
+      const w=canvas.width,h=canvas.height;
+      if (!w || !h) return;
+      const t=performance.now()/1000;
+      const kick=Math.exp(-9*(t%.49)), snare=Math.exp(-10*((t+.49)%.98));
+      for(let i=0;i<64;i++){
+        const x=i/64, bass=Math.exp(-90*(x-.16)**2);
+        const j=i<21?i/4:i;
+        const db=-37-19*x+9*Math.sin(j*1.7+t*4)+5*Math.sin(j*3.4-t*7)
+          +bass*(14+20*kick)+snare*17*x+Math.random()*(i<21?2:10);
+        levels[i]=Math.min(1,Math.max(levels[i]-.023,(72+db)/72));
+        held[i]=Math.max(levels[i],held[i]-.007);
+      }
+      ctx.clearRect(0,0,w,h);
+      const gradient=ctx.createLinearGradient(0,h,0,0);
+      ['#02865c','#28df72','#a9ee41','#ffda46','#ff5544'].forEach((c,i)=>
+        gradient.addColorStop([0,.5,.75,.9,1][i],c));
+      ctx.fillStyle=gradient;
+      const fill=prefs.mode==='fill', n=prefs.mode==='32'?32:64;
+      const dx=w*(end-start)/n, x0=w*start;
+      ctx.globalAlpha=fill ? .38 : .6;
+      if(fill){ctx.beginPath();ctx.moveTo(x0,h)}
+      for(let i=0;i<n;i++){
+        const v=n===32?Math.max(levels[i*2],levels[i*2+1]):levels[i];
+        const x=x0+i*dx,y=h*(1-v);
+        if(fill) ctx.lineTo(x+dx/2,y);
+        else ctx.fillRect(Math.round(x),Math.round(y),Math.max(1,Math.round(dx*.78)),h);
+      }
+      if(fill){ctx.lineTo(w*end,h);ctx.fill()}
+      else for(let y=h-4;y>0;y-=4) ctx.clearRect(0,y,w,1);
+      ctx.globalAlpha=.88;
+      if(prefs.peaks) for(let i=0;i<n;i++){
+        const peak=n===32?Math.max(held[i*2],held[i*2+1]):held[i];
+        ctx.fillRect(Math.round(x0+i*dx),Math.max(0,Math.round(h*(1-peak))-2),Math.max(1,Math.round(dx*.78)),2);
+      }
+    }
+    const resize=new ResizeObserver(()=>{
+      canvas.width=plot.clientWidth; canvas.height=plot.clientHeight;
+      graph.classList.toggle('spec-small',canvas.width<400);
+    });
+    resize.observe(plot);
+    const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;refresh()});
+    observer.observe(plot);
+    const life=new MutationObserver(()=>{
+      if (!plot.isConnected) destroy();
+      else refresh();
+    });
+    life.observe(section,{attributes:true,attributeFilter:['inert']});
+    life.observe(section.parentNode,{childList:true});
+    document.addEventListener('visibilitychange',refresh);
+    function destroy(){
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange',refresh);
+      life.disconnect(); observer.disconnect(); resize.disconnect();
+      bar.remove(); scale.remove(); canvas.remove(); note.remove();
+    }
+    return {update,plot,bar,destroy};
+  }
+})();
