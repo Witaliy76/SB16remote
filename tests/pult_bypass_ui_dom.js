@@ -220,6 +220,7 @@ function getElementById(id) {
 }
 
 const document = {
+  documentElement: { lang: "ru" },
   body: body,
   activeElement: null,
   getElementById: getElementById,
