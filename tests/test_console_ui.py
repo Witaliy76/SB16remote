@@ -271,16 +271,29 @@ def _run_webview_checks() -> dict:
             time.sleep(0.2)
 
             # ---- "Отключить" closes it and stops the reader ----
+            reader = bridge._console
+            reader_thread = reader._thread
             js("document.getElementById('consoleDisconnect').click()")
-            time.sleep(0.5)
-            st = js("window.__pultConsole.getState()")
+            # The reader itself must stop at once; the page follows with its next poll.
+            reader_thread.join(timeout=2.0)
+            if reader_thread.is_alive() or bridge._console is not None:
+                raise AssertionError("disconnect did not stop the console reader")
+            lines_at_stop = reader.lines_emitted
+            for _ in range(50):
+                st = js("window.__pultConsole.getState()")
+                if st and st["console"]["state"] != "open":
+                    break
+                time.sleep(0.1)
+            time.sleep(1.2)  # the demo source prints once a second
+            if reader.lines_emitted != lines_at_stop:
+                raise AssertionError("console lines after disconnect")
             results["disconnected"] = {
                 "state": st["console"]["state"] if st else None,
                 "modal": js("window.__pultConsole.isModalOpen()"),
                 "connect_visible": js("window.__pultConsole.isConnectVisible()"),
             }
             if st and st["console"]["state"] == "open":
-                raise AssertionError("disconnect did not stop the console")
+                raise AssertionError("the page still shows the console open 5 s after disconnect")
             if results["disconnected"]["modal"]:
                 raise AssertionError("disconnect must not show the modal")
 

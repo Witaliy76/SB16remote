@@ -144,7 +144,7 @@ class TestModelColumnsUi(unittest.TestCase):
           const all = new Set();
           for (const button of buttons) {
             button.click();
-            const ids = Array.from(document.querySelectorAll('#strips > section .prow'), r => r.dataset.id);
+            const ids = Array.from(document.querySelectorAll('#strips > section .prow:not(.pk-empty)'), r => r.dataset.id);
             if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw Error('duplicate or missing ID');
             ids.forEach(id => all.add(id));
           }
