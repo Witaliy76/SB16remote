@@ -66,6 +66,11 @@ def run(page,b,out):
         page.evaluate("s=>feed(false,s)",status)
         assert page.get_attribute("#lineOpen","data-line")==status
         assert page.locator("#lineRepair,#lineCheck").count()==0
+    for repair,found,shown,idle in ((False,0,"—",1),(False,3,"3",1),(True,0,"0",0)):
+        page.evaluate("""([repair,found])=>linePanel.update({demo:false,
+          i2s:{status:"ok",repair,found,fixed:found,late:0}})""",[repair,found])
+        assert page.locator("#linePanel section > .lineRow b").first.text_content()==shown
+        assert page.locator("#lineIdle").count()==idle
     assert not errors,errors
 
 

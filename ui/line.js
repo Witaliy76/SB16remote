@@ -50,9 +50,14 @@
     if(d.last_bad) row(body,t("Последний сбой тактов","Last clock fault"),d.last_bad);
     if(d.status==="unknown") add(body,"small",t("Нужны свежие строки line и fps из консоли.","Waiting for fresh line and fps console readings."));
     add(body,"h4",t("Щелчки","Clicks"));
-    row(body,t("Найдено","Detected"),d.found);
-    row(body,t("Исправлено","Repaired"),d.fixed);
-    row(body,t("Поздно","Too late"),d.late);
+    /* The module looks for clicks only while repair is on. Zero while it is
+     * off means "not searched", not "no clicks". */
+    const idle=d.repair===false, seen=v=>idle&&!d.found?null:v;
+    row(body,t("Найдено","Detected"),seen(d.found));
+    row(body,t("Исправлено","Repaired"),seen(d.fixed));
+    row(body,t("Поздно","Too late"),seen(d.late));
+    if(idle) add(body,"small",t("Поиск идёт только при включённом исправлении.",
+      "Clicks are searched only while repair is on.")).id="lineIdle";
     const details=add(body,"details");
     details.open=!!expanded;
     add(details,"summary",t("Подробности","Details")).id="lineMore";
@@ -75,7 +80,7 @@
       toggle.setAttribute("aria-checked",String(enabled));
       toggle.title=t("Задержка около 50 мс. После перезапуска выключено.",
         "Adds about 50 ms of latency. Off after restart.");
-      toggle.onclick=()=>{enabled=!enabled;render();};
+      toggle.onclick=()=>{enabled=!enabled;sample.repair=enabled;demoAt=performance.now();render();};
       add(body,"small",toggle.title);
       const test=add(body,"button",t("Проверить провода","Check wiring"));
       test.id="lineCheck";
@@ -107,13 +112,13 @@
       const now=performance.now(), music=!document.querySelector("#demoSilence")?.checked;
       if(now-demoAt>=10000){
         demoAt=now;
-        if(music && !noClock){
+        if(enabled && music && !noClock){
           found++;
-          if(enabled) fixed++;
+          fixed++;
           flash=now+1500;
         }
       }
-      sample={status:noClock?"missing":now<flash?"click":"ok",found,fixed,late:2,skipped:found-fixed-2,
+      sample={status:noClock?"missing":now<flash?"click":"ok",repair:enabled,found,fixed,late:2,skipped:found-fixed-2,
         lost_steps:0,clk_good:220+found,clk_bad:0,clk_skip:1,clk_last:0,
         fps:noClock?0:(st.format?.rate_hz||48000),music:music&&!noClock};
     } else if(demo) {
