@@ -181,7 +181,7 @@ class TestMinimumSizeShotMatchesMeasurements(unittest.TestCase):
                     const g = grid.getBoundingClientRect();
                     return b.bottom <= g.bottom + 1 && b.top >= g.top && grid.scrollWidth <= grid.clientWidth + 1;
                 })()"""))
-                ev("document.querySelector('[data-strip=out] .sg-open').click()")
+                ev("(document.querySelector('[data-strip=out] .sg-open').click(), true)")
                 time.sleep(0.3)
                 res["editor"] = ev(RECTS)
             except Exception as exc:
