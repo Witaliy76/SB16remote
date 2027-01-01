@@ -72,6 +72,8 @@ def simulate(page, model, live, transport):
         stopped()
         live._window_minimized=False
         mode["offline"]=True
+        # The simulated state reaches the UI asynchronously via get_state.
+        page.wait_for_function("document.querySelector('.spec-note').textContent.length>0")
         stopped()
         mode["offline"]=False
         before=count()
