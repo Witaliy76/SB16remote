@@ -6,7 +6,15 @@
 
 SB16remote controls the [SB16 audio processor](https://github.com/Witaliy76/SB16). Connect the module over USB, play a familiar track on your I²S source and adjust the sound as you listen. The module handles audio processing.
 
-[Download the Windows x64 ZIP](https://github.com/Witaliy76/SB16remote/releases/latest/download/SB16remote-Windows-x64.zip) · [Firmware and wiring guide in Russian](https://github.com/Witaliy76/SB16/blob/main/docs/FLASHING.md) · [English SB16 guide](https://github.com/Witaliy76/SB16/blob/main/README.en.md)
+The new features, including the spectrum and I²S panel, require **SB16 firmware 0.5.0**.
+
+> **Important. Updating from any version earlier than 0.5.0 erases the settings and presets on the module.** Write down your settings or take screenshots before flashing.
+
+[SB16 firmware](https://github.com/Witaliy76/SB16/releases/latest) · [Install in your browser](https://witaliy76.github.io/SB16/)
+
+Firmware archives no longer include the controller. [Download SB16remote for Windows x64 separately](https://github.com/Witaliy76/SB16remote/releases/latest/download/SB16remote-Windows-x64.zip).
+
+[Firmware and wiring guide in Russian](https://github.com/Witaliy76/SB16/blob/main/docs/FLASHING.md) · [English SB16 guide](https://github.com/Witaliy76/SB16/blob/main/README.en.md)
 
 **Language** · Use the menu next to About to select English, Русский or Automatic. The controller remembers your choice. You can switch languages while an editor is open.
 
@@ -22,8 +30,6 @@ These screenshots show **Demo** mode with simulated readings. When connected, th
 - **Peaks / Limiter.** The pre-limiter controls low and high peaks separately. Density mode uses a clipper to trim short peaks. The final limiter stays active in all three modes.
 - **Spectrum** shows signal levels by frequency behind the EQ curve. Open **I²S** to check clocks and wiring or switch click repair on or off.
 
-On hardware, the spectrum and I²S panel require **SB16 firmware 0.5.0**. This firmware is not yet publicly available. Other features depend on the firmware installed.
-
 ![I²S panel and simulated wiring results](docs/images/I2S-en.png)
 
 [Release checks and limitations](docs/RELEASE_2027.01.02.md#english)
@@ -33,7 +39,7 @@ On hardware, the spectrum and I²S panel require **SB16 firmware 0.5.0**. This f
 1. Extract the ZIP and run **SB16remote.exe**. Python is not required.
 2. Windows 10/11 requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, the controller offers to open Microsoft’s download page. The build is unsigned and may trigger a SmartScreen warning.
 3. Close the flasher and serial monitor. On dual-port boards, use the **USB** connector (native USB Serial/JTAG) with a data cable. Select the module’s port if automatic connection fails.
-4. Lower the amplifier volume, start playback and check the Output meters. Open **Параметры** (Settings) on a card. Wait for module confirmation after each change. Select **Закрыть** (Close) or press Esc to return to the dashboard.
+4. Lower the amplifier volume, start playback and check the Output meters. Open **Settings ›** on a card. Wait for module confirmation after each change. Select **Close ×** or press Esc to return to the dashboard.
 
 To try the controller without hardware, open PowerShell in the extracted folder.
 
@@ -82,7 +88,7 @@ Tame bass hits independently of vocals. **Eco** uses three bands, **Normal** fou
 ## Tips and diagnostics
 
 - Hover over a meter or control for a hint at the bottom of the window.
-- **Actions** shows recent parameter changes and module replies. **Logs** opens the event log.
+- **Edit history** shows recent parameter changes and module replies. **Logs** opens the event log.
 - **About** shows build and module information. Turn the amplifier down before comparing with Bypass if levels differ substantially.
 
 ## Running from source
