@@ -15,6 +15,7 @@ import serial
 from serial.tools import list_ports
 
 import codec
+import line_control
 import connection_session as conn
 import block_read
 import block_write
@@ -139,6 +140,7 @@ class PultTransport:
         requested_session_role: int = proto_v1.ROLE_CONTROLLER,
     ) -> None:
         self._cb = callbacks
+        self.line = line_control.LineControl()
         self._clock = clock or time.monotonic
         self._serial_factory = serial_factory or self._default_serial_factory
         self._find_port = find_port or find_esp32s3_port
@@ -675,6 +677,27 @@ class PultTransport:
             elif rate in (44100, 48000) and (total, count, size, len(payload)) == (64, 64, 128, 146):
                 self._finish_spectrum([x / 100 for x in struct.unpack_from("<64h", payload, 18)])
 
+    def line_available(self):
+        caps = self._dsp_caps
+        return bool(self._connected and self._link_ready and self._traffic_ready()
+                    and caps is not None and caps.has(line_control.CAP))
+
+    def line_view(self):
+        return self.line.snapshot(self._clock()) if self.line_available() else None
+
+    def line_ask(self, action, value=None):
+        return bool(self.line_available() and self._can_write
+                    and self._granted_role >= proto_v1.ROLE_CONTROLLER
+                    and self.line.ask(action, value))
+
+    def _tick_line(self, now):
+        if not self.line_available():
+            return
+        idle = (self._preset_job is None and not self._params.has_inflight
+                and self._outstanding_requests() + self._picture_count() < self._max_inflight())
+        self.line.tick(now, self._send_frame if idle else None,
+                       self._can_write and self._granted_role >= proto_v1.ROLE_CONTROLLER)
+
     def scope_available(self) -> bool:
         caps = self._dsp_caps
         return bool(self._connected and self._link_ready and self._traffic_ready()
@@ -868,7 +891,7 @@ class PultTransport:
 
         A retransmission is the same request, so it must not count itself.
         """
-        count = 0
+        count = int(self.line.flight is not None)
         model = self._model
         if model is not None and model.request_outstanding:
             count += 1
@@ -2201,6 +2224,7 @@ class PultTransport:
         return self._dsp_caps.has(proto_v1.FEAT_PRESET_STORAGE)
 
     def _reset_device_state(self) -> None:
+        self.line.reset()
         self._dsp_caps = None
         with self._scope_lock:
             self._finish_scope()
@@ -2914,6 +2938,7 @@ class PultTransport:
         self._tick_blocks(now)
         self._tick_write_recovery_bypass(now)
         self._tick_bypass(now)
+        self._tick_line(now)
         self._tick_scope(now)
         self._tick_spectrum(now)
         if now - self._last_stats_at >= 1.0:
@@ -3142,6 +3167,9 @@ class PultTransport:
             self._handle_ack(f)
             return
 
+        if (f.type == 0xCE and self.line_available()
+                and self.line.receive(f.seq, f.payload, self._clock())):
+            return
         if f.type == codec.MSG_PONG:
             self._report_pong(f)
         elif f.type == proto_v1.MSG_BYPASS_STATE:
@@ -3354,6 +3382,8 @@ class PultTransport:
         if ack is None:
             return
         for_seq, result = ack
+        if self.line.ack(for_seq, result):
+            return
 
         if self._param_read_seq is not None and for_seq == self._param_read_seq:
             if result != codec.ACK_OK:

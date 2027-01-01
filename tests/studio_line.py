@@ -71,6 +71,27 @@ def run(page,b,out):
           i2s:{status:"ok",repair,found,fixed:found,late:0}})""",[repair,found])
         assert page.locator("#linePanel section > .lineRow b").first.text_content()==shown
         assert page.locator("#lineIdle").count()==idle
+    page.evaluate("""()=>{
+      window.calls=[];
+      window.pywebview={api:{set_click_repair:async on=>{calls.push(on);return true;},
+                             check_i2s_wires:async()=>{calls.push("check");return false;}}};
+      window.real=extra=>linePanel.update({demo:false,i2s:Object.assign({control:true,status:"ok",
+        repair:false,working:false,delay:0,pending:null,error:"",wires:null,rate:44100,found:0,fixed:0,late:0},extra)});
+      real({});
+    }""")
+    page.click("#lineRepair")
+    assert page.is_disabled("#lineCheck")
+    assert page.evaluate("calls")==[True]
+    page.evaluate("real({repair:true,working:true,delay:52,wires:{BCLK:'OK',LRCK:'OK',DIN:'UNSURE'}})")
+    assert page.get_attribute("#lineRepair","aria-checked")=="true"
+    assert page.locator(".wire").all_text_contents()==["BCLK  OK","LRCK  OK","DIN  UNSURE"]
+    assert "52" in page.locator("#linePanel section").text_content()
+    page.screenshot(path=str(out/"real.png"))
+    page.click("#lineCheck")
+    page.evaluate("real({pending:2})")
+    assert page.is_disabled("#lineRepair") and page.locator("#lineError").count()==1
+    page.evaluate("linePanel.update({demo:false,i2s:{status:'unknown'}})")
+    assert page.locator("#lineRepair,#lineCheck").count()==0
     assert not errors,errors
 
 

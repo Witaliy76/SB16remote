@@ -5,7 +5,7 @@
   box.setAttribute("aria-labelledby","lineTitle");
   document.body.append(box);
   let sample={}, demo=false, enabled=false, checked=false, boot, ru, last;
-  let noClock=false, demoAt=0, found=18, fixed=16, flash=0;
+  let noClock=false, demoAt=0, found=18, fixed=16, flash=0, refused=false;
   const t=(a,b)=>ru?a:b;
   function add(parent,tag,text="",cls=""){
     const e=document.createElement(tag);
@@ -48,7 +48,9 @@
     const state=add(body,"div","","lineState");
     add(state,"i"); add(state,"strong",status);
     if(d.last_bad) row(body,t("Последний сбой тактов","Last clock fault"),d.last_bad);
-    if(d.status==="unknown") add(body,"small",t("Нужны свежие строки line и fps из консоли.","Waiting for fresh line and fps console readings."));
+    if(d.status==="unknown") add(body,"small",d.control?t("Модуль пока не ответил.","No answer from the module yet."):
+      t("Эта прошивка передаёт данные только через консоль: выберите порт консоли внизу, в журнале, и нажмите «Подключить».",
+        "This firmware reports only through the console: pick the console port in the log below and press Connect."));
     add(body,"h4",t("Щелчки","Clicks"));
     /* The module looks for clicks only while repair is on. Zero while it is
      * off means "not searched", not "no clicks". */
@@ -61,11 +63,36 @@
     const details=add(body,"details");
     details.open=!!expanded;
     add(details,"summary",t("Подробности","Details")).id="lineMore";
-    for(const key of ["fps","clk_good","clk_bad","clk_skip","clk_last","skipped","lost_steps"])
+    for(const key of [d.control?"rate":"fps","clk_good","clk_bad","clk_skip","clk_last","skipped","lost_steps"])
       row(details,key,d[key]);
     add(details,"small",hint);
     const repair=t("Исправление щелчков","Click repair");
-    if(!demo){
+    if(!demo && d.control){
+      const toggle=add(body,"button",repair);
+      toggle.id="lineRepair";
+      toggle.setAttribute("role","switch");
+      toggle.setAttribute("aria-checked",String(!!d.repair));
+      toggle.disabled=d.repair==null||d.pending!=null;
+      toggle.onclick=()=>ask("set_click_repair",!d.repair);
+      add(body,"small",d.repair&&!d.working?
+        t("На этой частоте исправление не работает, нужны 44,1 или 48 кГц.","Repair works at 44.1 and 48 kHz only."):
+        d.working?t("Звук задержан на ","Sound is delayed by ")+d.delay+t(" мс. После перезапуска выключено."," ms. Off after restart."):
+        t("Задержка около 50 мс. После перезапуска выключено.","Adds about 50 ms of latency. Off after restart."));
+      const test=add(body,"button",d.pending===2?t("Проверяю…","Checking…"):t("Проверить провода","Check wiring"));
+      test.id="lineCheck";
+      test.disabled=d.repair==null||d.pending!=null;
+      test.onclick=()=>ask("check_i2s_wires");
+      if(d.wires){
+        const results=add(body,"div","","lineRow");
+        for(const pin of ["BCLK","LRCK","DIN"]) add(results,"span",pin+"  "+d.wires[pin],"wire "+d.wires[pin]);
+        add(body,"small",t("DIN проверяется только при музыке.","DIN requires music for testing."));
+      }
+      const why=refused?"failed":d.error;
+      if(why) add(body,"small",({busy:t("Модуль занят, повторите.","The module is busy, try again."),
+        timeout:t("Модуль не ответил, повторите.","No answer from the module, try again."),
+        denied:t("Управляет другой пульт.","Another remote is in control.")}[why])||
+        t("Не получилось, повторите.","That did not work, try again.")).id="lineError";
+    } else if(!demo){
       row(body,repair,d.repair==null?"—":d.repair?t("Вкл","On"):t("Выкл","Off"));
     } else {
       const simulation=add(details,"label",t("Демо без тактов ","Simulate missing clocks "));
@@ -98,7 +125,15 @@
     box.scrollTop=scroll;
     if(focus) box.querySelector("#"+CSS.escape(focus))?.focus({preventScroll:true});
   }
-  button.onclick=()=>{box.showModal();render();box.querySelector("#lineClose").focus();};
+  async function ask(name,...args){
+    refused=false;
+    for(const e of box.querySelectorAll("#lineRepair,#lineCheck")) e.disabled=true;
+    let ok=false;
+    try{ok=await window.pywebview.api[name](...args);}catch(_){}
+    refused=!ok;
+    last=null;
+  }
+  button.onclick=()=>{refused=false;box.showModal();render();box.querySelector("#lineClose").focus();};
   window.linePanel={update(st){
     ru=document.documentElement.lang==="ru";
     if(demo!==!!st.demo || boot!==st.i2s_boot){

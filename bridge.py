@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
 import console_filter as cf
+import line_control
 from line_monitor import LineMonitor
 import console_reader as cr
 import labels
@@ -776,6 +777,15 @@ class PultBridge:
             frame = mod.signal.frame
             return frame[1] if frame and time.monotonic() - frame[0] < .5 else None
 
+    def set_click_repair(self, on):
+        transport = self._transport
+        return bool(not self.demo and transport and type(on) is bool
+                    and transport.line_ask(line_control.REPAIR, on))
+
+    def check_i2s_wires(self):
+        transport = self._transport
+        return bool(not self.demo and transport and transport.line_ask(line_control.CHECK))
+
     def get_state(self) -> dict:
         with self._lock:
             now = self._clock()
@@ -838,7 +848,8 @@ class PultBridge:
             if self.demo:
                 st["i2s_boot"] = self._i2s_boot
             else:
-                st["i2s"] = self._i2s.snapshot(
+                line = getattr(self._transport, "line_view", lambda: None)()
+                st["i2s"] = line if line is not None else self._i2s.snapshot(
                     now, self._console is not None and st["console"].get("state") == "open")
             # Full log list is fetched via get_logs(after_seq) — not on every poll.
             st.pop("logs", None)
