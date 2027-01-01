@@ -28,8 +28,8 @@
       fault:t("Сбой тактов линии","Clock fault"),missing:t("Нет тактов от источника","No source clock"),
       click:t("Обнаружены щелчки","Clicks detected")
     }[d.status];
-    const hint=t("По журналу нельзя определить обрыв DIN. Тишина не означает обрыв.",
-      "The log cannot detect a broken DIN wire. Silence does not mean a broken wire.");
+    const hint=t("По счётчикам обрыв DIN не виден. Тишина не означает обрыв.",
+      "Counters cannot detect a broken DIN wire. Silence alone proves nothing.");
     button.dataset.line=box.dataset.line=d.status;
     button.title=label+" · "+status+(d.last_bad?" · "+t("Последний сбой ","Last fault ")+d.last_bad:"")+"\n"+hint;
     button.setAttribute("aria-label",button.title);
@@ -55,11 +55,13 @@
     /* The module looks for clicks only while repair is on. Zero while it is
      * off means "not searched", not "no clicks". */
     const idle=d.repair===false, seen=v=>idle&&!d.found?null:v;
-    row(body,t("Найдено","Detected"),seen(d.found));
-    row(body,t("Исправлено","Repaired"),seen(d.fixed));
-    row(body,t("Поздно","Too late"),seen(d.late));
-    if(idle) add(body,"small",t("Поиск идёт только при включённом исправлении.",
-      "Clicks are searched only while repair is on.")).id="lineIdle";
+    const counts=add(body,"div","","lineRow lineCounts");
+    row(counts,t("Найдено","Detected"),seen(d.found));
+    row(counts,t("Исправлено","Repaired"),seen(d.fixed));
+    row(counts,t("Поздно","Too late"),seen(d.late));
+    if(idle) add(body,"small",d.found?
+      t("Поиск выключен. Показаны прежние результаты.","Detection off. Showing earlier counts."):
+      t("Щелчки не искали. Исправление выключено.","Clicks not checked. Repair is off.")).id="lineIdle";
     const details=add(body,"details");
     details.open=!!expanded;
     add(details,"summary",t("Подробности","Details")).id="lineMore";
@@ -67,61 +69,67 @@
       row(details,key,d[key]);
     add(details,"small",hint);
     const repair=t("Исправление щелчков","Click repair");
-    if(!demo && d.control){
-      const toggle=add(body,"button",repair);
-      toggle.id="lineRepair";
-      toggle.setAttribute("role","switch");
-      toggle.setAttribute("aria-checked",String(!!d.repair));
-      toggle.disabled=d.repair==null||d.pending!=null;
-      toggle.onclick=()=>ask("set_click_repair",!d.repair);
-      add(body,"small",d.repair&&!d.working?
-        t("На этой частоте исправление не работает, нужны 44,1 или 48 кГц.","Repair works at 44.1 and 48 kHz only."):
-        d.working?t("Звук задержан на ","Sound is delayed by ")+d.delay+t(" мс. После перезапуска выключено."," ms. Off after restart."):
-        t("Задержка около 50 мс. После перезапуска выключено.","Adds about 50 ms of latency. Off after restart."));
-      const test=add(body,"button",d.pending===2?t("Проверяю…","Checking…"):t("Проверить провода","Check wiring"));
-      test.id="lineCheck";
-      test.disabled=d.repair==null||d.pending!=null;
-      test.onclick=()=>ask("check_i2s_wires");
-      if(d.wires){
-        const results=add(body,"div","","lineRow");
-        for(const pin of ["BCLK","LRCK","DIN"]) add(results,"span",pin+"  "+d.wires[pin],"wire "+d.wires[pin]);
-        add(body,"small",t("DIN проверяется только при музыке.","DIN requires music for testing."));
-      }
-      const why=refused?"failed":d.error;
-      if(why) add(body,"small",({busy:t("Модуль занят, повторите.","The module is busy, try again."),
-        timeout:t("Модуль не ответил, повторите.","No answer from the module, try again."),
-        denied:t("Управляет другой пульт.","Another remote is in control.")}[why])||
-        t("Не получилось, повторите.","That did not work, try again.")).id="lineError";
-    } else if(!demo){
-      row(body,repair,d.repair==null?"—":d.repair?t("Вкл","On"):t("Выкл","Off"));
-    } else {
+    const on=t("Вкл","On"), off=t("Выкл","Off");
+    if(demo){
       const simulation=add(details,"label",t("Демо без тактов ","Simulate missing clocks "));
       const clock=add(simulation,"input");
       clock.type="checkbox";
       clock.id="lineSimMissing";
       clock.checked=noClock;
       clock.onchange=()=>{noClock=clock.checked;checked=false;last=null;};
+    }
+    if(demo || d.control){
+      const active=demo?enabled:d.repair;
       const toggle=add(body,"button",repair);
       toggle.id="lineRepair";
       toggle.setAttribute("role","switch");
-      toggle.setAttribute("aria-checked",String(enabled));
-      toggle.title=t("Задержка около 50 мс. После перезапуска выключено.",
-        "Adds about 50 ms of latency. Off after restart.");
-      toggle.onclick=()=>{enabled=!enabled;sample.repair=enabled;demoAt=performance.now();render();};
+      toggle.setAttribute("aria-checked",String(!!active));
+      add(toggle,"strong",active==null?"—":active?on:off);
+      toggle.disabled=d.repair==null||d.pending!=null;
+      toggle.onclick=()=>{
+        if(!demo) return ask("set_click_repair",!d.repair);
+        enabled=!enabled;
+        sample.repair=enabled;
+        demoAt=performance.now();
+        render();
+      };
+      const unavailable=active && d.working===false;
+      if(unavailable) add(body,"small",t("На этой частоте не работает. Нужны 44,1 или 48 кГц.",
+        "Inactive at this rate. Requires 44.1 or 48 kHz."),"lineWarning");
+      const delay=d.working && d.delay!=null?d.delay:t("около 50","about 50");
+      toggle.title=t("Задержка ","Delay ")+delay+t(" мс. После перезапуска выключено."," ms. Off after restart.");
       add(body,"small",toggle.title);
-      const test=add(body,"button",t("Проверить провода","Check wiring"));
+      const test=add(body,"button",d.pending===2?t("Проверяю…","Checking…"):t("Проверить провода","Check wiring"));
       test.id="lineCheck";
-      test.disabled=d.status==="unknown";
-      test.onclick=()=>{checked=true;render();};
-      if(checked){
+      test.title=t("Для проверки DIN включи музыку.","Play music to check DIN.");
+      test.disabled=toggle.disabled;
+      test.onclick=()=>{
+        if(!demo) return ask("check_i2s_wires");
+        checked=true;
+        render();
+      };
+      const clockResult=d.status==="missing"?"NO":"OK";
+      const wires=demo?(checked?{BCLK:clockResult,LRCK:clockResult,DIN:d.music?"OK":"UNSURE"}:null):d.wires;
+      if(wires && d.pending!==2){
         const results=add(body,"div","","lineRow");
         for(const pin of ["BCLK","LRCK","DIN"]){
-          const value=pin==="DIN"?(d.music?"OK":"UNSURE"):d.status==="missing"?"NO":"OK";
-          add(results,"span",pin+"  "+value,"wire "+value);
+          const value=wires[pin];
+          add(results,"span",pin+"  "+value,"wire "+value).title={
+            OK:t("Сигнал есть","Signal detected"),NO:t("Нет сигнала","No signal"),
+            UNSURE:t("Не удалось определить","Inconclusive")
+          }[value];
         }
-        add(body,"small",t("DIN проверяется только при музыке.","DIN requires music for testing."));
+        add(body,"small",test.title);
       }
+      const why=refused?"failed":d.error;
+      if(why) add(body,"small",({busy:t("Модуль занят, повторите.","The module is busy, try again."),
+        timeout:t("Модуль не ответил, повторите.","No answer from the module, try again."),
+        denied:t("Управляет другой пульт.","Another remote is in control.")}[why])||
+        t("Не получилось, повторите.","That did not work, try again.")).id="lineError";
+    } else {
+      row(body,repair,d.repair==null?"—":d.repair?on:off);
     }
+    body.append(details);
     box.scrollTop=scroll;
     if(focus) box.querySelector("#"+CSS.escape(focus))?.focus({preventScroll:true});
   }
@@ -137,7 +145,7 @@
   window.linePanel={update(st){
     ru=document.documentElement.lang==="ru";
     if(demo!==!!st.demo || boot!==st.i2s_boot){
-      noClock=enabled=checked=false;
+      noClock=enabled=checked=refused=false;
       boot=st.i2s_boot;
       demoAt=performance.now(); found=18; fixed=16; flash=0;
     }
