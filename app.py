@@ -14,6 +14,7 @@ if ROOT not in sys.path:
 
 from bridge import PultBridge  # noqa: E402
 from webview2_check import detect_webview2_runtime, missing_runtime_message, WEBVIEW2_DOWNLOAD_URL  # noqa: E402
+from window_close import CloseGate  # noqa: E402
 from window_geom import (  # noqa: E402
     PREFERRED_MIN_SIZE,
     PREFERRED_SIZE,
@@ -152,15 +153,8 @@ def main(argv=None) -> int:
     def on_start():
         bridge.start()
 
-    def on_closing():
-        # Stop transport on close so DSP_SUBSCRIBE(0,0) is always sent.
-        bridge.close()
-        return True
-
-    try:
-        window.events.closing += on_closing
-    except Exception:
-        pass
+    # Stop transport on close so DSP_SUBSCRIBE(0,0) is always sent.
+    window.events.closing += CloseGate(window, bridge.close).on_closing
 
     webview.start(on_start, gui="edgechromium")
     bridge.close()
