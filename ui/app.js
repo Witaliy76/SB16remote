@@ -1437,6 +1437,7 @@
     if (!section) return;
     const plot = section.querySelector(".eq-plot");
     if (!plot) return;
+    window.eqSpectrum?.(section,plot,st);
     const bypassOn = !!(st.bypass && Number(st.bypass.on) === 1);
     plot.dataset.eqMeaning = bypassOn ? "configured" : "effective";
     let cap = plot.querySelector("span.eq-caption");
@@ -1949,6 +1950,8 @@
     try {
       const s = await call("get_ui_settings");
       window.presetDemo?.settings(s);
+      window.eqSpectrum?.settings(s?.spectrum, spectrum =>
+        call("set_ui_settings",{spectrum}).catch(console.warn));
       stereoPrefs=s||{};
       languages.init(call, s?.language).catch(console.warn);
       if (s && typeof s.log_drawer_height_px === "number") {

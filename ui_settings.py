@@ -57,6 +57,10 @@ def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
         for key in ("stereo_restore", "demo_stereo_restore"):
             if raw.get(key) in ("mono", "stereo", "both"):
                 out[key] = raw[key]
+        spec = raw.get("spectrum")
+        if (isinstance(spec, dict) and spec.get("mode") in ("64", "32", "fill")
+                and all(isinstance(spec.get(k), bool) for k in ("on", "peaks"))):
+            out["spectrum"] = {k: spec[k] for k in ("mode", "on", "peaks")}
         if isinstance(raw.get("language"), str):
             out["language"] = raw["language"]
         if "log_drawer_open" in raw:
@@ -99,6 +103,10 @@ def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
         for key in ("stereo_restore", "demo_stereo_restore"):
             if data.get(key) in ("mono", "stereo", "both"):
                 merged[key] = data[key]
+        spec = data.get("spectrum")
+        if (isinstance(spec, dict) and spec.get("mode") in ("64", "32", "fill")
+                and all(isinstance(spec.get(k), bool) for k in ("on", "peaks"))):
+            merged["spectrum"] = {k: spec[k] for k in ("mode", "on", "peaks")}
         if isinstance(data.get("language"), str):
             merged["language"] = data["language"]
         if "log_drawer_open" in data:
