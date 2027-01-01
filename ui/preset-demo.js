@@ -353,13 +353,16 @@ window.presetDemo = (() => {
     const label=name(active);key.classList.toggle("modified",dirty);
     if(key.textContent!==label)key.textContent=label;key.title=label;key.disabled=!supported()||applying||!!job&&!job.deferred;
     row.querySelector(".pr-save").disabled=!!reason||applying||!!job&&!job.deferred;
-    row.querySelector(".pr-save").title=reason;
+    row.querySelector(".pr-save").title=reason||t("Выбери место и имя для сохранения текущих настроек на модуле.","Choose a slot and name to save the current settings on the device.");
     const status=row.querySelector("span");
     status.textContent=note.length>20?t("Ждёт паузы","Waiting for pause"):note;
     status.title=note;
     status.setAttribute("role","status");
     key.classList.toggle("noted",!!note);
     for(const b of row.querySelectorAll("[data-toggle]")){
+      b.title=b.dataset.toggle==="out.loud_on"
+        ? t("Тонкомпенсация поддерживает бас и верх при тихом прослушивании.","Loudness compensation restores bass and treble at low volume.")
+        : t("Ночной режим делает тихие фрагменты слышнее при убавленной громкости.","Night mode lifts quiet passages at lower listening volumes.");
       const item=state.param_live?.by_id?.[b.dataset.toggle];
       b.disabled=!state.connected||state.link?.can_write===false||item?.value==null||item.pending!=null;
       b.classList.toggle("selected",!!item?.value);

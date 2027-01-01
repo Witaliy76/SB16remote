@@ -2060,7 +2060,7 @@
       const bits = [];
       if (p.vid_pid) bits.push(p.vid_pid);
       if (p.bridge) bits.push(p.bridge);
-      if (p.description) bits.push(p.description);
+      if (p.description) bits.push(p.description==="Демо-консоль"?languages.t("demoConsoleHelp"):p.description);
       o.title = bits.join(" · ");
       sel.appendChild(o);
     });
@@ -2073,7 +2073,7 @@
   function updateConsoleUi(st) {
     const cons = st && st.console ? st.console : null;
     const focused = document.activeElement === els.consoleSelect;
-    const sig = consolePortsSignature(cons);
+    const sig = document.documentElement.lang+"|"+consolePortsSignature(cons);
     if (els.consoleSelect) {
       // Rebuild only when the real port list changed (keeps focus/selection).
       if (sig !== consoleSig || !els.consoleSelect.options.length) {
@@ -3072,7 +3072,7 @@
 
   /** Shown when the contract forbids a write (role, READ_ONLY, hidden, service). */
   const READ_ONLY_TIP = "Только чтение: эту настройку пульт не отправляет";
-  const WRITE_TIP = "Уходит в модуль; на экране остаётся ответ PARAM";
+  const WRITE_TIP = "После изменения пульт показывает значение, подтверждённое модулем.";
 
   function buildParamRow(p) {
     const row = document.createElement("div");
@@ -3578,6 +3578,13 @@
   }
 
   function studioParamHint(id) {
+    if(id==="mono.mode") return languages.t("monoModeHelp");
+    if(id==="mono.polarity") return languages.t("monoPolarityHelp");
+    if(/^multiband\.xover_\d+_ofs_oct$/.test(id)) return languages.t("multiband.xover");
+    if(/^(agc2|multiband|out)\./.test(id)){
+      const help=languages.t(id,"");
+      if(help && help!==id) return help;
+    }
     if (/^(prelimiter|clipper|limiter)\./.test(id)) {
       const hint=languages.t("pk.help."+id,"");
       if(hint && hint!=="pk.help."+id) return hint;
@@ -3621,6 +3628,16 @@
   }
 
   function studioHint(target) {
+    const spectrum=target.closest(".spectrum-tools");
+    if(spectrum){
+      const option=target.closest("button,select,label");
+      if(option?.title) return option.title;
+    }
+    if(target.closest(".sg-editor .sg-open")) return languages.t("closeEditor");
+    if(target.closest(".adv-toggle")) return languages.t("detailsHint");
+    if(target.closest(".eq-curve")) return languages.t(target.closest(".sg-editor")?"eq.curve":"eq.dashboard");
+    if(target.closest(".sg-slope")) return studioParamHint("tone.hpf_slope");
+    if(target.closest(".nc-no-polarity,[data-unavailable]")) return languages.t("ncMissing");
     const field=target.closest(".peaks .prow");
     if(field) return field.dataset.peakHint||field.title;
     const pk=target.closest(".peaks [title]");
@@ -3628,9 +3645,17 @@
     const width=target.closest(".nc-controls");
     if (width?.dataset.reason) return width.dataset.reason;
     const ae=target.closest("[data-ae-hint]");
-    if (ae) return languages.t(ae.dataset.aeHint);
+    if (ae) {
+      const help=languages.t(ae.dataset.aeHint);
+      if(!ae.matches(".prow")) ae.title=help;
+      return help;
+    }
     const mono = target.closest("[data-mono-hint]");
-    if (mono) return mono.title = languages.t(mono.dataset.monoHint);
+    if (mono) {
+      const help=languages.t(mono.dataset.monoHint);
+      if(!mono.matches(".prow")) mono.title=help;
+      return help;
+    }
     const id = target.closest("[data-param]")?.dataset.param || target.closest(".prow")?.dataset.id || "";
     const message = studioParamHint(id) || studioMeterHint(target);
     if (message) return message;
@@ -3656,6 +3681,10 @@
       const row = e.target.closest(".prow");
       if (row?.title && e.target.matches(".plab, input[type=range]")) e.target.title = row.title;
       hint.title = hint.textContent;
+      const local=e.target.closest(".sg-open,.adv-toggle,.sg-slope,#volFader,#balSlider");
+      if(local) local.title=hint.textContent;
+      const button=e.target.closest(".nc-step,.nc-choices button");
+      if(button) button.title=hint.textContent;
       const meter = e.target.closest(".agc-col,.mb-level,.gr-col,.lim-meter,#limReadout,#barsL,#barsR,#sgPeakL,#sgPeakR,#lufsM,#lufsS");
       if (meter && meter.title!==hint.textContent) meter.title = hint.textContent;
     });
@@ -3850,7 +3879,7 @@
           (i&&!blocks[i].can_disable)||active.some(a=>a!==i&&!blocks[a].can_disable));
         b.setAttribute("aria-pressed",String(mode===i));
         b.firstChild.textContent=t(names[i]); b.lastChild.textContent=t("short"+i);
-        b.title=missing?t("missing"):mode===-1?t("choose"):t(names[i]);
+        b.title=missing?t("missing"):mode===-1?t("choose"):t("mode."+names[i]);
       });
       const missing=[1,2].filter(i=>!available(i)).map(i=>t(names[i]));
       note.textContent=missing.length?missing.join(", ")+" · "+t("missing"):"";
@@ -3875,7 +3904,7 @@
         label.textContent=t(i===3&&innerWidth<920?"short0":key);
         const valid=Number.isFinite(data[i]), val=valid?-Math.abs(data[i]):null;
         const mid=["prelimiter.gr_low_db","prelimiter.gr_high_db","clipper.cut_db","limiter.gr_db"][i];
-        box.title=lastState?.meter_list?.card_missing?.includes(mid)?t("missing"):t("scale");
+        box.title=lastState?.meter_list?.card_missing?.includes(mid)?t("missing"):t("meter."+key)+" "+t("scale");
         box.classList.toggle("off",!valid);
         track.style.setProperty("--pct",(valid?Math.min(100,-val*100/12):0)+"%");
         number.textContent=fmt(val);
@@ -3892,7 +3921,8 @@
       const k=transaction?"wait":mode===-1?"both":diff?"prelimiter.diff":mismatch?"mismatch":mode===2?"now":mode===1?"active":"only";
       const text=t(k)+(k==="now"?" "+(boost>0?"+":"")+fmt(boost)+(document.documentElement.lang==="ru"?" дБ":" dB"):"");
       status.textContent=failed?t("fail")+" · "+text:text;
-      status.title=mode===-1?t("choose"):diff?t("help.prelimiter.diff"):text;
+      status.title=mode===-1?t("choose"):diff?t("help.prelimiter.diff"):
+        ["wait","mismatch","now"].includes(k)?t("help."+k):t("mode."+names[mode]);
       status.classList.toggle("warn",["both","prelimiter.diff","mismatch"].includes(k));
     }
     grid.syncPeaks=sync;

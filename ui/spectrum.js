@@ -115,11 +115,12 @@
       demo=!!st.demo;
       online=st.link_status==='online';
       toggle.textContent=lang?'Spectrum':'Спектр';
-      toggle.title=lang?'Signal in dBFS, EQ gain in dB':'Сигнал в dBFS, усиление EQ в дБ';
+      const tip=(key,ru,en)=>window.languages?.t(key,lang?en:ru) || (lang?en:ru);
+      toggle.title=tip('eq.spectrum','Спектр','Spectrum');
       label.lastChild.textContent=lang?'Peaks':'Пики';
-      label.title=lang?'Show peak markers':'Показывать метки пиков';
-      mode.title=lang?'Spectrum style':'Вид спектра';
-      scene.title=lang?'Demo signal':'Демосигнал';
+      label.title=tip('eq.spectrumPeaks','Пики','Peaks');
+      mode.title=tip('eq.spectrumMode','Вид спектра','Spectrum style');
+      scene.title=tip('eq.scene','Демосигнал','Demo signal');
       mode.replaceChildren(new Option('64','64'),new Option('32','32'),new Option(lang?'Fill':'Заливка','fill'));
       scene.replaceChildren(...['music','quiet','none','old'].map((v,i)=>new Option(
         (lang?['Music','Silence','No data','Old firmware']:['Музыка','Тишина','Нет данных','Старая прошивка'])[i],v)));
