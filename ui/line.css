@@ -1,0 +1,46 @@
+#lineOpen,#linePanel button{background:#1b2923;color:#ecf5f0;border:1px solid #53695c;border-radius:5px;padding:5px 9px;font:inherit;cursor:pointer}
+#lineOpen,.lineState{display:flex;align-items:center;gap:8px}
+#lineOpen{flex:none;font-weight:600;white-space:nowrap}
+#lineOpen i,#linePanel i{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;color:#86918e}
+:is(#lineOpen,#linePanel)[data-line=ok] i{color:#70ed8e;box-shadow:0 0 7px #44e8729c}
+:is(#lineOpen,#linePanel):is([data-line=missing],[data-line=fault]) i{color:#ff594e;box-shadow:0 0 8px #f43d39}
+:is(#lineOpen,#linePanel)[data-line=click] i{color:#ffce42;animation:lineFlash .75s ease-out 2}
+@keyframes lineFlash{from{box-shadow:0 0 12px 3px #ffcf38}to{box-shadow:none}}
+#linePanel{width:min(390px,94vw);max-height:94vh;overflow:auto;padding:0;color:#e5efeb;background:#151e1a;border:1px solid #567664;border-radius:10px;font:15px "Segoe UI",sans-serif;box-shadow:0 15px 50px #000b}
+#linePanel::backdrop{background:#020804af}
+#linePanel .lineRow{display:flex;align-items:center;gap:10px;justify-content:space-between}
+#linePanel header{background:linear-gradient(#12612e,#093b20);padding:7px 14px;font-size:18px}
+#lineTitle{flex:1}
+#linePanel section{padding:14px 18px}
+#linePanel section .lineRow{padding:5px 0}
+#linePanel b{color:#67e7e4;font-variant-numeric:tabular-nums}
+#linePanel small{color:#b9ccc2;display:block;margin:5px 0}
+#linePanel h4,#linePanel details{border-top:1px solid #415047;padding-top:8px;margin:9px 0 4px}
+#linePanel details{font-size:13px;border-bottom:1px solid #415047;padding-bottom:8px}
+#linePanel summary{cursor:pointer}
+#linePanel :is(#lineRepair,#lineCheck){width:100%;margin-top:7px}
+#linePanel #lineRepair{display:flex;gap:10px;background:transparent;border:0;padding-left:0}
+#lineRepair:before{content:"";width:36px;border-radius:16px;background:radial-gradient(circle at 27% 50%,white 6px,transparent 7px),#55615a}
+#lineRepair[aria-checked=true]:before{background:radial-gradient(circle at 73% 50%,white 6px,transparent 7px),#1bbb55}
+#linePanel .wire{font-size:13px;color:#84e992}
+#linePanel .NO{color:#ff7265}
+#linePanel .UNSURE{color:#ffd76b}
+@media(max-width:1200px){#app .topbar{gap:4px;padding-inline:5px}#app .topbar .tb-sep{display:none}#lineOpen{padding:4px 6px;gap:5px}}
+@media(prefers-reduced-motion:reduce){#lineOpen i,#linePanel i{animation:none!important}}
+#linePanel #lineRepair::before{display:block;flex:none;height:18px}
+@media(max-width:1130px){
+  #language{width:85px}
+  #app .port-block select{width:115px;min-width:0}
+  #app .topbar .fw{display:none}
+  #app .topbar .badge{padding-inline:4px}
+}
+/* Only the three inactive placeholders. The real preset panel stays available. */
+@media(max-width:1020px){
+  #app .topbar .presets.disabled-block:not(:has(button:enabled)){display:none}
+  #app .port-block select{width:136px}
+}
+/* Presets share this header; the smallest window has 25 px less than needed. */
+@media(max-width:850px){
+  #app .topbar .pr-row .pr-name{width:100px}
+  #app #lineOpen{padding:4px 4px;gap:3px}
+}
