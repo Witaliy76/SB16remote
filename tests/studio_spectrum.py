@@ -104,13 +104,13 @@ def run(page,b,out):
       const card=plot.closest('section');
       const state={demo:false,link_status:'online'};
       const visible=q=>!!card.querySelector(q).getClientRects().length;
-      window.eqSpectrum.deviceSource={subscribe(){return ()=>{}}};
+      state.spectrum_available=true;
       window.eqSpectrum(card,plot,state);
       const supported=visible('.spec-mode') && visible('.spectrum-tools label')
         && !visible('.spec-scene') && !card.querySelector('.spectrum-tools button').disabled;
-      delete window.eqSpectrum.deviceSource;
+      state.spectrum_available=false;
       window.eqSpectrum(card,plot,state);
-      return supported && !visible('.spec-mode') && card.querySelector('.spectrum-tools button').disabled;
+      return supported && !visible('.spectrum-tools button');
     }""")
     assert not errors,errors
 

@@ -1,4 +1,4 @@
-"""D-202: drive the real canvas with a controlled clock and source, without COM."""
+"""D-204: drive the real canvas with a controlled clock and source, without COM."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -14,8 +14,10 @@ def check(page, lang):
         performance.now=()=>time;
         window.requestAnimationFrame=fn=>{draw=fn;return 1};
         const card=document.querySelector('section'), plot=card.querySelector('.eq-plot');
-        eqSpectrum.deviceSource={subscribe(fn){receive=fn;return ()=>{}}};
-        const link=link_status=>eqSpectrum(card,plot,{demo:false,link_status});
+        const call=()=>new Promise(resolve=>{receive=resolve});
+        const later=window.setTimeout;
+        window.setTimeout=(fn,ms,...args)=>later(fn,ms===50?0:ms,...args);
+        const link=link_status=>eqSpectrum(card,plot,{demo:false,spectrum_available:true,link_status},call);
         link('online');
         const ctx=plot.querySelector('canvas').getContext('2d');
         const fill=ctx.fillRect.bind(ctx);
@@ -26,7 +28,11 @@ def check(page, lang):
           time=ms;rects=[];draw(time);
           return [rects[0],rects[64],note()];
         };
-        window.sound=()=>{receive(new Float32Array(64).fill(-6));return note()};
+        window.sound=async()=>{
+          while(!receive) await new Promise(resolve=>later(resolve,5));
+          receive(new Float32Array(64).fill(-6));receive=null;
+          await Promise.resolve();return note();
+        };
         window.disconnect=()=>{link('offline');return note()};
     }""")
     page.wait_for_function("ready()", polling=20)

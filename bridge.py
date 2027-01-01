@@ -123,6 +123,7 @@ class PultBridge:
         self.demo_new_cards = demo_new_cards
         self.demo_peaks = demo_peaks
         self._lock = threading.Lock()
+        self._window_minimized = False
         self._transport: Optional[tr.PultTransport] = None
         self._demo_module: Optional[FakeModule] = None
         # Last complete v0.1 model (model_session.Model); never sent to js_api.
@@ -742,6 +743,17 @@ class PultBridge:
 
     # ---- JS API -----------------------------------------------------------
 
+    def spectrum_frame(self):
+        transport = self._transport
+        if self.demo or self._window_minimized or transport is None:
+            return None
+
+        def visible():
+            return transport is self._transport and not self._window_minimized
+
+        data = transport.spectrum_frame(visible)
+        return data if visible() and transport.spectrum_available() else None
+
     def scope_pair(self):
         """No bridge lock across the wait for the dedicated serial thread."""
         transport = self._transport
@@ -771,6 +783,7 @@ class PultBridge:
             if self.demo and self.demo_mono and self._demo_module is not None:
                 st["demo_scope_caps"] = self._scope_caps
             elif not self.demo and self._transport is not None:
+                st["spectrum_available"] = self._transport.spectrum_available()
                 st["scope_pair_available"] = self._transport.scope_available()
             meters = st.get("meters")
             meters_at = float(st.get("meters_at") or 0.0)

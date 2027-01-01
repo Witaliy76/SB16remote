@@ -153,6 +153,8 @@ class PultTransport:
         self._ser: Optional[SerialLike] = None
         self._dec = codec.SlipDecoder()
         self._scope_lock = threading.Lock()
+        self._spectrum_ticket = None
+        self._spectrum_next = 0.
         self._scope_ticket = None
         self._scope_next = 0.
         self._seq = 0
@@ -591,6 +593,88 @@ class PultTransport:
         self._safe_cb("on_eq_curve", None)
         self._publish_eq_diag(self._eq_curve.diagnostics())
 
+    # DSP_for_ESP docs/SPECTRUM_PROTOCOL.md, D-204. No ACK or retry.
+    def spectrum_available(self):
+        caps = self._dsp_caps
+        return bool(self._connected and self._link_ready and self._traffic_ready()
+                    and caps is not None and caps.has(1 << 30))
+
+    def spectrum_frame(self, visible):
+        with self._scope_lock:
+            now = self._clock()
+            if (not self.spectrum_available() or self._spectrum_ticket
+                    or now < self._spectrum_next or not visible()):
+                return None
+            ticket = dict(ready=threading.Event(), created=now, seq=None,
+                          visible=visible, data=None)
+            self._spectrum_ticket = ticket
+        ticket["ready"].wait(.56)
+        return ticket["data"]
+
+    def _finish_spectrum(self, data=None):
+        ticket, self._spectrum_ticket = self._spectrum_ticket, None
+        if ticket:
+            ticket["data"] = data
+            ticket["ready"].set()
+
+    def _pictures_full(self, now):
+        # Both pictures share the two wire slots. Expire before scheduling
+        # anything, otherwise two lost replies could stall controls forever.
+        with self._scope_lock:
+            for t, finish in ((self._scope_ticket, self._finish_scope),
+                              (self._spectrum_ticket, self._finish_spectrum)):
+                if t and t["seq"] is not None and now >= t["deadline"]:
+                    finish()
+            return self._picture_count() >= min(2, self._max_inflight())
+
+    def _picture_count(self):
+        return sum(t is not None and t["seq"] is not None
+                   for t in (self._scope_ticket, self._spectrum_ticket))
+
+    def _tick_spectrum(self, now):
+        with self._scope_lock:
+            t = self._spectrum_ticket
+            if not t:
+                return
+            if not self.spectrum_available():
+                self._finish_spectrum()
+                return
+            if t["seq"] is not None:
+                if now >= t["deadline"]:
+                    self._finish_spectrum()
+                return
+            if (now - t["created"] >= .05 or not t["visible"]()
+                    or self._picture_count() >= min(2, self._max_inflight())
+                    or self._preset_job is not None or self._meter_read_wanted
+                    or self._write_recovery or self._pending_vol is not None
+                    or self._param_queue or self._block_queue or self._bypass_queue
+                    or self._params.pending or self._blocks.pending or self._bypass.pending
+                    or self._outstanding_requests()):
+                self._finish_spectrum()
+                return
+            seq = self._send_frame(0x58, bytes.fromhex("02 02 40 00"), 0)
+            if seq is None:
+                self._finish_spectrum()
+                return
+            t.update(seq=seq, deadline=now+.5)
+            self._spectrum_next = now+.05
+
+    def _accept_spectrum(self, frame):
+        with self._scope_lock:
+            t = self._spectrum_ticket
+            payload = frame.payload
+            if (not t or t["seq"] != frame.seq or not self.spectrum_available()
+                    or self._clock() >= t["deadline"] or len(payload) not in (18, 146)):
+                return
+            _, kind, channel, encoding, flags, rate, total, first, count, size = (
+                struct.unpack_from("<HBBBBIHHHH", payload))
+            if (kind, channel, encoding, flags, first) != (2, 2, 2, 1, 0):
+                return
+            if (rate, total, count, size, len(payload)) == (0, 0, 0, 0, 18):
+                self._finish_spectrum()
+            elif rate in (44100, 48000) and (total, count, size, len(payload)) == (64, 64, 128, 146):
+                self._finish_spectrum([x / 100 for x in struct.unpack_from("<64h", payload, 18)])
+
     def scope_available(self) -> bool:
         caps = self._dsp_caps
         return bool(self._connected and self._link_ready and self._traffic_ready()
@@ -627,6 +711,8 @@ class PultTransport:
                     self._finish_scope()
                 return
             if (now - ticket["created"] >= 1/15 or self._write_recovery
+                    or self._picture_count() >= min(2, self._max_inflight())
+                    or self._preset_job is not None
                     or self._pending_vol is not None or self._param_queue or self._block_queue
                     or self._bypass_queue or self._params.pending or self._blocks.pending
                     or self._bypass.pending or self._outstanding_requests()):
@@ -2118,6 +2204,8 @@ class PultTransport:
         self._dsp_caps = None
         with self._scope_lock:
             self._finish_scope()
+            self._finish_spectrum()
+            self._spectrum_next = 0.
             self._scope_next = 0.
         self._device_state_armed = False
         self._device_state_done = True
@@ -2804,6 +2892,8 @@ class PultTransport:
         if self._model is not None:
             self._model.tick(now)
         self._poll_model_ready()
+        if self._pictures_full(now):
+            return
 
         with self._lock:
             want_ping = self._ping_requested
@@ -2825,6 +2915,7 @@ class PultTransport:
         self._tick_write_recovery_bypass(now)
         self._tick_bypass(now)
         self._tick_scope(now)
+        self._tick_spectrum(now)
         if now - self._last_stats_at >= 1.0:
             self._last_stats_at = now
             self._safe_cb("on_stats", {
@@ -3117,6 +3208,7 @@ class PultTransport:
                 self._safe_cb("on_log", lg)
         elif f.type == 0xC7:
             self._accept_scope(f)
+            self._accept_spectrum(f)
         elif f.type == proto_v1.MSG_EQ_CURVE:
             gate_ok, reason = self._eq_curve_gate()
             slot = self._eq_request_slot()

@@ -1437,7 +1437,7 @@
     if (!section) return;
     const plot = section.querySelector(".eq-plot");
     if (!plot) return;
-    window.eqSpectrum?.(section,plot,st);
+    window.eqSpectrum?.(section,plot,st,call);
     const bypassOn = !!(st.bypass && Number(st.bypass.on) === 1);
     plot.dataset.eqMeaning = bypassOn ? "configured" : "effective";
     let cap = plot.querySelector("span.eq-caption");

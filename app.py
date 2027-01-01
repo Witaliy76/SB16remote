@@ -145,6 +145,10 @@ def main(argv=None) -> int:
         background_color="#121417",
     )
 
+    window.events.minimized += lambda: setattr(bridge, "_window_minimized", True)
+    window.events.restored += lambda: setattr(bridge, "_window_minimized", False)
+    window.events.maximized += lambda: setattr(bridge, "_window_minimized", False)
+
     def on_start():
         bridge.start()
 

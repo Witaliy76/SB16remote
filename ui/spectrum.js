@@ -1,8 +1,27 @@
-// D-202. Synthetic display only. Never subscribe to device data.
+// D-204. Only demo sessions use synthetic levels.
 (() => {
   let current, save;
-  // A device adapter can supply the same local subscription when supported.
-  // No transport or hardware capability is assumed by this preview.
+  function deviceSource(call) {
+    return {
+      subscribe(receive) {
+        let stopped=false, id;
+        async function poll(){
+          if(stopped || document.hidden) return;
+          const started=performance.now();
+          try {
+            const values=await call('spectrum_frame');
+            if(!stopped && values) receive(values);
+          } catch {
+            // A dropped request ages out like a missing frame.
+          } finally {
+            if(!stopped) id=setTimeout(poll,Math.max(0,50-(performance.now()-started)));
+          }
+        }
+        poll();
+        return ()=>{stopped=true; clearTimeout(id)};
+      }
+    };
+  }
   const demoSource = {
     subscribe(receive) {
       let count=0;
@@ -31,11 +50,11 @@
   }
 
   const prefs = {on:true, peaks:true, mode:'64', scene:'music'};
-  window.eqSpectrum = (section, plot, state) => {
+  window.eqSpectrum = (section, plot, state, call) => {
     if (!section.closest('.studio')) return;
     if (current?.plot !== plot || !current?.bar.isConnected) {
       current?.destroy();
-      current = mount(section,plot);
+      current = mount(section,plot,call);
     }
     current.update(state);
   };
@@ -45,7 +64,8 @@
     if(stored) Object.assign(prefs,stored);
     current?.restore();
   };
-  function mount(section,plot) {
+  function mount(section,plot,call) {
+    const hardware=deviceSource(call);
     const bar = document.createElement('div');
     bar.className = 'spectrum-tools';
     bar.innerHTML = '<button type="button"></button><select class="spec-mode"></select>'+
@@ -77,8 +97,9 @@
       const lo = st.eq_curve?.f_min_hz || 20, hi = st.eq_curve?.f_max_hz || 20000;
       start = Math.log(20/lo)/Math.log(hi/lo);
       end = Math.log(20000/lo)/Math.log(hi/lo);
-      const adapter=st.demo?demoSource:window.eqSpectrum.deviceSource;
-      const next = [language,st.demo,st.link_status,section.inert,silence?.checked].join();
+      const adapter=st.demo?demoSource:(st.spectrum_available?hardware:null);
+      bar.hidden=!adapter;
+      const next = [language,st.demo,st.link_status,st.session_id,section.inert,silence?.checked].join();
       if (key===next && source===adapter) return;
       source=adapter;
       key=next;
@@ -86,7 +107,7 @@
       demo=!!st.demo;
       online=st.link_status==='online';
       toggle.textContent=lang?'Spectrum':'Спектр';
-      toggle.title=lang?'Demo signal in dBFS, EQ gain in dB':'Демосигнал в dBFS, усиление EQ в дБ';
+      toggle.title=lang?'Signal in dBFS, EQ gain in dB':'Сигнал в dBFS, усиление EQ в дБ';
       label.lastChild.textContent=lang?'Peaks':'Пики';
       label.title=lang?'Show peak markers':'Показывать метки пиков';
       mode.title=lang?'Spectrum style':'Вид спектра';
@@ -118,7 +139,9 @@
       refresh();
     };
     peaks.onchange=()=>{prefs.peaks=peaks.checked; persist()};
+    let subscription=0;
     function refresh() {
+      ++subscription;
       cancelAnimationFrame(timer);
       unsubscribe?.();
       unsubscribe=null;
@@ -129,7 +152,7 @@
       toggle.setAttribute('aria-pressed',String(on));
       bar.classList.toggle('hardware',!demo);
       const quiet=demo && (silence?.checked || prefs.scene==='quiet');
-      note.textContent=missing?(lang?'Not in this firmware':'Нет в этой прошивке'):
+      note.textContent=!source?'':missing?(lang?'Not in this firmware':'Нет в этой прошивке'):
         !on?'':!online?(lang?'No data':'Нет данных'):
         quiet?(lang?'Silence':'Тишина'):'';
       graph.classList.toggle('with-spec',on);
@@ -139,8 +162,10 @@
       }
       levels.fill(0); held.fill(0); target.fill(0);
       due=last=received=performance.now();
+      const generation=subscription;
       unsubscribe=source.subscribe(values=>{
-        if(demo && prefs.scene==='none') return;
+        if(generation!==subscription) return;
+        if(!online || (demo && prefs.scene==='none')) return;
         if(values?.length!==64 || !values.every(Number.isFinite)) return;
         received=performance.now();
         if(note.textContent) note.textContent='';
@@ -208,6 +233,7 @@
     life.observe(section.parentNode,{childList:true});
     document.addEventListener('visibilitychange',refresh);
     function destroy(){
+      ++subscription;
       cancelAnimationFrame(timer);
       unsubscribe?.();
       unsubscribe=null;
