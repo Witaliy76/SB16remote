@@ -1,0 +1,44 @@
+#calOpen[hidden]{display:none!important}
+#calOpen{flex:none;color:#b5edbf;border:1px solid #406a50;background:#13291f;border-radius:4px;padding:3px 7px;cursor:pointer}
+#calBox{padding:0;width:min(670px,96vw);max-height:94vh;background:#171e1c;color:#edf4ee;border:1px solid #486054;border-radius:10px;font:15px "Segoe UI",sans-serif;box-shadow:0 12px 70px #000b}
+#calBox::backdrop{background:#010504bf}
+#calBox .calRow,#calBox section,#calBox fieldset{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+#calBox section,#calBox fieldset{flex-direction:column;align-items:stretch;padding:16px}
+#calBox fieldset{border:1px solid #506459;border-radius:6px}
+#calBox header{padding:8px 16px;font-size:18px;background:linear-gradient(#12562f,#0a321c)}
+#calBox header strong{flex:1}
+#calBox button,#calBox input:not([type=checkbox]){background:#29312f;border-radius:6px;border:1px solid #576960;color:inherit;height:auto;padding:7px 12px;font:inherit;cursor:pointer}
+#calBox button:hover:enabled{border-color:#82f6c6}
+#calBox button:disabled:not(.sel){opacity:.42;cursor:default}
+#calBox .sel{background:#14582e;border-color:#56c784;color:#fff}
+#calBox .off,#calStatus{color:#ffbe72}
+#calBox .stop{background:#8c2e28}
+#calBox .current{color:#8bf399;border-bottom:2px solid #7cf995}
+#calBox .calTable{flex:1;min-width:220px}
+#calBox .calTable .calRow{border-bottom:1px solid #425049;padding:6px}
+#calBox b{color:#6be7e3}
+#calBox small{color:#c3d3cc}
+#calBox label{display:flex;align-items:center;gap:6px}
+#calBox input{accent-color:#58d585}
+#calBox input[type=number]{width:94px;padding:5px}
+#calBox .speakers{display:flex;gap:16px;padding:12px}
+#calBox .speaker{background:radial-gradient(circle at 50% 24%,#111 7%,#777 9%,transparent 10%),radial-gradient(circle at 50% 60%,#222 8%,#777 19%,#111 24%,transparent 25%),linear-gradient(120deg,#5b6362,#282f2e);border:1px solid #78847e;border-radius:6px;text-align:center;padding-top:88px;width:62px}
+@media(max-height:560px){#calBox section,#calBox fieldset{padding:9px;gap:7px}#calBox button{padding:5px 9px}}
+
+#calBox [role=switch]{display:flex;align-items:center;gap:12px}
+#calBox [role=switch] strong{margin-left:auto}
+#calBox [role=switch]::before{content:"";width:38px;height:20px;border-radius:20px;background:radial-gradient(circle at 28% 50%,#eee 7px,transparent 8px),#55615b}
+#calBox [aria-checked=true]::before{background:radial-gradient(circle at 72% 50%,#fff 7px,transparent 8px),#22ba61}
+#calBox section>.calRow:first-child>*{flex:1;text-align:center;overflow-wrap:anywhere}
+
+#calBox p{margin:0}
+#calBox .calRow:has(>.current){margin:0;padding:0;min-height:0}
+#calBox #calStart:disabled{opacity:.52}
+#calBox fieldset .calRow>*{flex:1}
+@media(max-height:560px){
+  #calBox section,#calBox fieldset{gap:5px;padding:7px}
+  #calBox header{padding:4px 10px}
+  #calBox button{padding:4px 9px}
+  #calBox #calGenerator{margin:0}
+  #calBox .current{margin:0;padding:0}
+}

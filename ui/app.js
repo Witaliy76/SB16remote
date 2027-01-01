@@ -2657,6 +2657,7 @@
     applyAuthoritativeBlocks(st);
     formatBadge(st.format);
     window.inputPanel?.update(st, call);
+    window.calPanel?.update(st, call);
     if (!st.port_open || st.link_status === "offline") {
       paramGesture = null;
       Object.keys(paramLocalById).forEach(function (k) { delete paramLocalById[k]; });

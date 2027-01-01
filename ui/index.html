@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="studio.css" />
   <link rel="stylesheet" href="preset-demo.css">
   <link rel="stylesheet" href="inputs.css">
+  <link rel="stylesheet" href="calibration.css">
 </head>
 <body>
   <div id="app">
@@ -311,6 +312,7 @@
           <span id="logTitle">Логи</span>
           <span id="logChevron">▴</span>
         </button>
+        <button hidden id="calOpen" type="button"></button>
         <button id="studioEvents" data-msg="actions" type="button">Действия</button>
       <div id="studioHint">Наведи указатель на регулятор, чтобы узнать, что изменится на слух.</div>
         <span class="log-preview" id="logPreview">—</span>
@@ -386,6 +388,7 @@
     </div>
   </dialog>
   <script src="i18n.js"></script>
+  <script src="calibration.js"></script>
   <script src="inputs.js"></script>
   <script src="preset-demo.js"></script>
   <script src="spectrum.js"></script>

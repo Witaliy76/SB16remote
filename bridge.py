@@ -21,6 +21,7 @@ import meters as meters_registry
 import presets as device_presets
 import preset_rc5 as rc5
 import proto_v1
+import calibration
 import input_panel
 import load_poll as lp
 import param_write
@@ -102,6 +103,7 @@ class PultBridge:
         demo_new_cards: bool = False,
         demo_peaks: Optional[str] = None,
         demo_inputs: bool = False,
+        demo_calibration: Optional[str] = None,
         clock: Optional[Callable[[], float]] = None,
         transport_factory: Optional[Callable[..., tr.PultTransport]] = None,
         settings_path: Optional[Union[str, Path]] = None,
@@ -124,6 +126,7 @@ class PultBridge:
         self.demo_adaptive_eq = bool(demo_adaptive_eq or demo_new_cards)
         self.demo_new_cards = demo_new_cards
         self.demo_peaks = demo_peaks
+        self._cal_sim = calibration.Simulator(demo_calibration) if demo and demo_calibration else None
         self._demo_inputs = input_panel.Demo() if demo and demo_inputs else None
         self._lock = threading.Lock()
         self._window_minimized = False
@@ -546,6 +549,9 @@ class PultBridge:
     def close(self) -> None:
         """Window closing: stop transport so DSP_SUBSCRIBE(0,0) is sent."""
         self.stop()
+        if self._cal_sim:
+            self._cal_sim.close()
+            self._cal_sim = None
 
     def _start_transport(self) -> None:
         if self._transport is not None:
@@ -776,6 +782,19 @@ class PultBridge:
             frame = mod.signal.frame
             return frame[1] if frame and time.monotonic() - frame[0] < .5 else None
 
+    def calibration_command(self, action, data=None):
+        t = self._transport
+        if self.demo:
+            channel = self._cal_sim
+        else:
+            channel = t.cal if t and t.calibration_available() else None
+        if channel is None:
+            return dict(code=3)
+        if action == 8 and data is not None:
+            # One webview round trip. A lost session still needs GET_STATE.
+            calibration.execute(channel, 7, data)
+        return calibration.execute(channel, action, data)
+
     def select_input(self, number):
         if self.get_state()["link_status"] != "online":
             return False
@@ -796,6 +815,8 @@ class PultBridge:
             elif not self.demo and self._transport is not None:
                 st["spectrum_available"] = self._transport.spectrum_available()
                 st["scope_pair_available"] = self._transport.scope_available()
+            st["calibration"] = bool(self._cal_sim or (not self.demo and
+                getattr(self._transport, "calibration_available", lambda: False)()))
             if self._demo_inputs:
                 st["inputs"] = self._demo_inputs.read(now)
             elif not self.demo and getattr(self._transport, "inputs_available", lambda: False)():
