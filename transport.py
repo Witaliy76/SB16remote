@@ -209,6 +209,12 @@ class PultTransport:
             self._on_preset_list_done
         )
         self._preset_content_reader: Optional[device_presets.PresetContentReader] = None
+        # Slots the list reports without data: one GET_PRESET tells a damaged
+        # slot (FAILED) from an empty one (NOT_FOUND). Kept until the link resets
+        # or the slot changes, so a list refresh does not ask again.
+        self._preset_slot_states: dict = {}
+        self._preset_probe_queue: list = []
+        self._preset_probe_event: dict = {}
         self._preset_job: Optional[str] = None
         self._preset_read_seq: Optional[int] = None
         self._preset_deadline = 0.0
@@ -2396,6 +2402,9 @@ class PultTransport:
 
     def _reset_preset_ops(self) -> None:
         self._clear_preset_job()
+        self._preset_slot_states = {}
+        self._preset_probe_queue = []
+        self._preset_probe_event = {}
         self._safe_cb("on_device_presets", {"kind": "invalidated"})
 
     def _preset_op_ready(self) -> bool:
@@ -2407,24 +2416,60 @@ class PultTransport:
 
     def _fail_preset_job(self, detail: str) -> None:
         kind = self._preset_job or "unknown"
+        if kind == "probe":
+            self._finish_preset_probe({"FAILED": "error", "NOT_FOUND": "empty"}.get(detail))
+            return
         self._clear_preset_job()
         self._safe_cb("on_device_presets", {"kind": "error", "op": kind, "detail": detail})
 
     def _finish_preset_list(self, merged: device_presets.PresetListPage) -> None:
         items = [device_presets.entry_to_dict(e) for e in merged.presets]
         self._clear_preset_job()
-        self._safe_cb("on_device_presets", {
+        meta = getattr(self, "_preset_metadata", {})
+        self._preset_probe_event = {
             "kind": "list",
             "items": items,
-            "meta": getattr(self, "_preset_metadata", {}),
+            "meta": meta,
             "max_presets": merged.max_presets,
             "max_size": merged.max_size,
-        })
+        }
+        for slot in meta.get("slots", []):
+            if slot["populated"]:
+                self._preset_slot_states.pop(slot["id"], None)
+        self._preset_probe_queue = [
+            slot["id"] for slot in meta.get("slots", [])
+            if not slot["populated"] and slot["id"] not in self._preset_slot_states
+        ]
+        self._next_preset_probe()
+
+    def _next_preset_probe(self) -> None:
+        """Ask for the next unexplained slot, or publish the finished list."""
+        if self._preset_probe_queue:
+            with self._lock:
+                self._preset_apply_id = bytes.fromhex(self._preset_probe_queue.pop(0))
+                self._preset_job = "probe"
+            return
+        event, self._preset_probe_event = self._preset_probe_event, {}
+        for slot in event["meta"].get("slots", []):
+            slot["state"] = "ok" if slot["populated"] else \
+                self._preset_slot_states.get(slot["id"], "unknown")
+        self._safe_cb("on_device_presets", event)
+
+    def _finish_preset_probe(self, state: Optional[str]) -> None:
+        """Store a definite answer; no answer stays unknown and is not cached."""
+        if state is not None and self._preset_apply_id is not None:
+            self._preset_slot_states[self._preset_apply_id.hex()] = state
+        self._clear_preset_job()
+        self._next_preset_probe()
 
     def _on_preset_list_done(self, merged: device_presets.PresetListPage) -> None:
         self._finish_preset_list(merged)
 
     def _on_preset_content_done(self, content, size: int) -> None:
+        if self._preset_job == "probe":
+            # Filled after the list was read; the next list will show it.
+            self._finish_preset_probe(None)
+            return
         pid = self._preset_apply_id
         summary = device_presets.summarize_content(content)
         self._clear_preset_job()
@@ -2526,7 +2571,7 @@ class PultTransport:
                 if payload is None:
                     return
             msg_type = proto_v1.MSG_GET_PRESET_LIST
-        elif job in ("read",):
+        elif job in ("read", "probe"):
             if self._preset_content_reader is None and self._preset_apply_id is not None:
                 self._preset_content_reader = device_presets.PresetContentReader(
                     self._preset_apply_id, self._on_preset_content_done
@@ -3052,6 +3097,8 @@ class PultTransport:
                     report = rc5.event(f.payload)
                 except ValueError:
                     return
+                if report["phase"] in (3, 4):
+                    self._preset_slot_states.pop(report["preset_id"], None)
                 if report["operation"] != 2:
                     self._safe_cb("on_device_presets", {"kind": "storage", **report})
                 return

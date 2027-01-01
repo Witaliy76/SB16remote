@@ -419,6 +419,9 @@ class PultBridge:
             if not ok_role:
                 return {"ok": False, "error": role_err}
             dp = self._state.setdefault("device_presets", self._fresh_device_presets())
+            slots = (dp.get("meta") or {}).get("slots", [])
+            if any(s["id"] == pid.hex() and s.get("state") == "error" for s in slots):
+                return {"ok": False, "error": "ошибка чтения пресета"}
             if dp.get("status") not in ("idle", "error"):
                 return {"ok": False, "error": "операция уже выполняется"}
             dp["status"] = "applying"

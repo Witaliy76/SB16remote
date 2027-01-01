@@ -26,7 +26,8 @@ dialog.pr{box-sizing:border-box;width:min(424px,94vw);max-height:95vh;background
 .pr .item button:first-child{text-align:left}
 .pr .item{margin-bottom:4px}
 .pr .wide{width:100%;margin-top:7px}
-.pr .danger{color:#ffb48c}
+.pr .danger,.pr .damaged{color:#ffb48c}
+.pr .damaged:disabled{opacity:.8}
 .pr p{line-height:1.45;overflow-wrap:anywhere}
 .pr.editor p{margin:8px 0;color:#d4dfd9;font-size:14px}
 .pr footer{justify-content:flex-end;margin-top:16px;border-top:1px solid #385347;padding-top:12px}

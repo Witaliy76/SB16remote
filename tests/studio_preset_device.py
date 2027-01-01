@@ -1,4 +1,5 @@
 """Exercise the hardware UI path with a scripted pywebview API, without a port."""
+import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -67,6 +68,24 @@ with sync_playwright() as pw:
     assert "Связь потеряна" in page.inner_text(".pr")
     js("presetDemo.update(state);dp.meta.last={request_id:calls.at(-1)[2],phase:3};recv({read_at:20})")
     assert js("calls.length")==n and "Сохранено" in page.inner_text(".pr-row")
+    js("""()=>{dp.meta.active=null;dp.meta.dirty=0;dp.meta.last=null;
+        dp.meta.slots[1].state="error";dp.meta.slots[2].state="empty";return recv({read_at:30})}""")
+    page.keyboard.press("Escape")
+    click(".pr-name")
+    assert page.inner_text("[data-slot=user2]")=="Ошибка чтения"
+    assert page.inner_text("[data-slot=user3]")=="Пусто"
+    assert page.is_disabled("[data-slot=user2]") and page.is_disabled("[data-slot=user3]")
+    assert page.locator(".item",has=page.locator("[data-slot=user2]")).locator(".more").count()==0
+    if len(sys.argv)>1:page.screenshot(path=sys.argv[1])
+    page.keyboard.press("Escape")
+    click(".pr-save")
+    assert "3 · Пусто" in page.inner_text(".pr .choices .selected")
+    page.click(".pr .choices button:nth-child(2)")
+    assert "2 · Ошибка чтения" in page.inner_text(".pr .choices .selected")
+    page.fill(".pr input","Новый")
+    n=js("calls.length")
+    click(".pr .primary")
+    assert js("calls.length")==n+1 and js("calls.at(-1)[0]")=="save" and js("calls.at(-1)[1]")=="bb"*16
     assert not errors,errors
-    print("PASS ordered save/apply, retry, WAIT_SAFE, BUSY x3, recovery")
+    print("PASS ordered save/apply, retry, WAIT_SAFE, BUSY x3, recovery, damaged slot")
     browser.close()

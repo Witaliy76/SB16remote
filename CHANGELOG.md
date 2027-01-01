@@ -1,6 +1,7 @@
 # SB16remote
 
 ## Unreleased
+- Show an unreadable device preset slot as a read error instead of an empty slot. It cannot be applied, renamed or deleted; saving a new preset there is allowed.
 - Select, save, rename and delete device presets in the header. The orange dot indicates unsaved changes. Immediate and deferred writes track the matching storage event independently of the command ACK.
 - Correct preset write permissions on implicit sessions, avoid stale revisions and refresh block switches after resync. Keep volume, balance, mute, bypass and night mode independent of the selected preset.
 - Compact RU/EN and port selectors, firmware and model details in connection help and About, and confirmed Loud/Night switches.

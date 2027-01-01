@@ -1,11 +1,13 @@
 window.presetDemo = (() => {
   const $ = s => document.querySelector(s);
-  let en, state, row, modal, scene, slots, active, dirty, job, note='', timer, key;
+  let en, state, row, modal, scene, slots, slotState={}, active, dirty, job, note='', timer, key;
   let mode = "now";
   const t = (ru,eng) => en ? eng : ru;
   const factory = () => ({default:t("Обычный","Default"),flat:t("Чистый","Flat"),gentle:t("Мягкий","Gentle")});
   const name = id => factory()[id] || slots[id] || t("Без пресета","No preset");
   const user = id => Object.hasOwn(slots,id);
+  const damaged = id => slotState[id]==="error";
+  const vacant = id => damaged(id)?t("Ошибка чтения","Read error"):slotState[id]==="unknown"?t("Нет данных","No data"):t("Пусто","Empty");
   const supported = () => state.demo?scene!=="legacy":dp.available&&cap(15);
   const immediate = () => state.demo?scene!=="pauseOnly":cap(24)&&cap(27);
   // A read is scheduled on connection, a completed operation or a quiet edit interval.
@@ -40,10 +42,10 @@ window.presetDemo = (() => {
   function loadList(data){
     const m=data.meta||{};
     const entries=new Map(data.items.map(e=>[e.id,e.name]));
-    ids={...factoryIds};slots={};
+    ids={...factoryIds};slots={};slotState={};
     for(const [i,s] of (m.slots||[]).entries()){
       const id="user"+(i+1);
-      ids[id]=s.id;slots[id]=s.populated?entries.get(s.id)||"User "+(i+1):"";
+      ids[id]=s.id;slots[id]=s.populated?entries.get(s.id)||"User "+(i+1):"";slotState[id]=s.state;
     }
     active=Object.keys(ids).find(id=>ids[id]===m.active)||null;
     dirty=m.dirty===1;
@@ -69,7 +71,7 @@ window.presetDemo = (() => {
     }catch{reject()}
   }
   function disconnect(){
-    readNeeded=true;stamp=null;applying=false;dp={};ids={};active=null;slots={};dirty=false;
+    readNeeded=true;stamp=null;applying=false;dp={};ids={};active=null;slots={};slotState={};dirty=false;
     if(job){awaiting=job.token;job=null;note="";
       message(t("Связь потеряна","Connection lost"),t("Модуль сам вернёт звук","The device will restore audio automatically"))}
     else if(modal?.open&&!awaiting)close();
@@ -196,7 +198,7 @@ window.presetDemo = (() => {
     const f=node(body,"footer","");
     button(f,t("Отмена","Cancel"),close);
     button(f,t("Не сохранять","Discard"),()=>apply(id));
-    button(f,t("Сохранить","Save"),()=>user(active)?
+    button(f,t("Сохранить","Save"),()=>user(active)&&slots[active]?
       start({op:"save",id:active,value:name(active),next:id,now:immediate()}):edit("save",null,id),"primary",!state.demo&&!cap(24)?unsupported():"");
   }
   function menu() {
@@ -209,8 +211,9 @@ window.presetDemo = (() => {
       node(body,"small",label);
       for(const [id,value] of Object.entries(items)) {
         const r=node(body,"div","","item");
-        button(r,(active===id?"✓  ":"")+(value||t("Пусто","Empty")),()=>choose(id),
-          active===id?"selected":"",value?"":t("Пустое место","Empty slot")).dataset.slot=id;
+        button(r,(active===id?"✓  ":"")+(value||vacant(id)),()=>choose(id),
+          (active===id?"selected":"")+(damaged(id)?" damaged":""),value?"":damaged(id)?t("Пресет не читается. Сюда можно записать новый","Preset is unreadable. You can save a new one here"):
+          slotState[id]==="unknown"?t("Модуль не ответил об этом месте","Device did not report this slot"):t("Пустое место","Empty slot")).dataset.slot=id;
         if(value)r.firstChild.title=value;
         if(!state.demo&&!dp.can_apply){
           r.firstChild.disabled=true;
@@ -223,7 +226,7 @@ window.presetDemo = (() => {
         },"more",!state.demo&&!dp.can_apply?t("Нет права записи","No write permission"):"");
       }
     }
-    button(body,t("Вернуть как было","Revert changes"),()=>apply(active),"wide",dirty&&active&&(state.demo||dp.can_apply)?"":t("Нет изменений","No changes"));
+    button(body,t("Вернуть как было","Revert changes"),()=>apply(active),"wide",dirty&&active&&!damaged(active)&&(state.demo||dp.can_apply)?"":t("Нет изменений","No changes"));
   }
   const unsupported=()=>t("Нет в этой прошивке","Unavailable in this firmware");
   const saveLabel=()=>t("Сохранить","Save");
@@ -231,17 +234,17 @@ window.presetDemo = (() => {
     const save=op==="save",del=op==="delete";
     const title=save?saveLabel():del?t("Удалить","Delete"):t("Переименовать","Rename");
     const body=open(title,"editor");
-    if(save)id=user(active)?active:Object.keys(slots).find(k=>!slots[k]);
+    if(save)id=user(active)?active:Object.keys(slots).find(k=>!slots[k]&&(!slotState[k]||slotState[k]==="empty"))||Object.keys(slots).find(k=>!slots[k]);
     const canNow=immediate()&&(!del||state.demo||cap(26));
     let input,valid=true,now=canNow&&(next||mode==="now")&&(next||scene!=="pause");
     if(save) {
       node(body,"small",t("Место в модуле","Device slot"));
       const group=node(body,"div","","choices");
       Object.entries(slots).forEach(([k,v],i)=>{
-        button(group,(i+1)+" · "+(v||t("Пусто","Empty")),e=>{
+        button(group,(i+1)+" · "+(v||vacant(k)),e=>{
           id=k;group.querySelectorAll("button").forEach(b=>b.classList.toggle("selected",b===e.currentTarget));
           input.value=v;input.oninput();input.focus();
-        },id===k?"selected":"").title=v;
+        },id===k?"selected":"").title=v||vacant(k);
       });
     }
     if(del)node(body,"p",t("Удалить «","Delete “")+name(id)+t("»?","”?"));
@@ -394,7 +397,7 @@ window.presetDemo = (() => {
     compact(st,document.documentElement.lang.startsWith("en")||$("#language")?.value==="en");
     if(state&&!!state.demo!==!!st.demo){
       row?.replaceChildren();modal?.remove();$("#prTools")?.remove();
-      scene=row=modal=active=job=null;slots={};dp={};readNeeded=true;
+      scene=row=modal=active=job=null;slots={};slotState={};dp={};readNeeded=true;
     }
     if(!st.demo){
       scene="device";slots??={};
