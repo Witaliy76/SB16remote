@@ -9,8 +9,8 @@
   const title = () => t("Входы","Inputs");
   const name = id => ["—",t("Радио","Radio"),t("АЦП","ADC"),"USB",t("Цифровой 2","Digital 2")][id]
     || view?.items?.find(i=>i.id===id)?.name || "#"+id;
-  const reason = n => t(["","Недоступен на этой схеме","Не поддержан этой прошивкой","Вход не открылся","Нет данных","Такты заняты другим источником","Питание пропало при запуске","Ошибка записи во флеш","Запись о выборе повреждена"],
-    ["","Unavailable with this wiring","Not supported by this firmware","Input could not open","No data","Clock line driven by another source","Power lost during startup","Flash write failed","Invalid saved selection"])[n] || "";
+  const reason = n => t(["","Недоступен на этой схеме","Не поддержан этой прошивкой","Вход не открылся","Нет данных","Такты заняты другим источником","Питание пропало при запуске","Ошибка записи во флеш","Запись о выборе повреждена","Радио недоступно. ЦАПу нужен SCK, а для радио он не назначен."],
+    ["","Unavailable with this wiring","Not supported by this firmware","Input could not open","No data","Clock line driven by another source","Power lost during startup","Flash write failed","Invalid saved selection","Radio unavailable. The DAC requires SCK but no radio SCK is assigned."])[n] || "";
   const source = s => s.phase===4 ? t("Отключи питание и проверь подключение","Power off and check wiring") :
     reason(s.reason) || (s.phase===5 ? t("Нет входа","No input") :
     t(["Открывается…","Нет тактов","", "Неизвестный формат","АЦП не отвечает","Вход не открылся",reason(5)],
@@ -55,7 +55,7 @@
     const problem=source(s);
     add(status,"strong",(problem?"":"● ")+name(active),problem?"":"ip-on");
     add(status,"span",problem || rate(s)+" · "+s.bits+t(" бит"," bit"));
-    if(s.failed) add(body,"p",name(s.failed)+" — "+reason(s.failure)+". "+
+    if(s.failed) add(body,"p",name(s.failed)+" — "+reason(s.failure).replace(/\.$/,"")+". "+
       (active?t("Возврат на вход ","Returned to ")+name(active):""),"ip-warn");
     add(body,"h4",t("Выбери источник","Choose a source"));
     for(const row of view.items||[]){
@@ -76,6 +76,14 @@
       info.open=!!expanded;
       const scheme=id=>[null,t("Простая","Simple"),t("Универсальная","Universal")][id] || "#"+id;
       add(info,"summary",t("Схема платы","Board wiring")+" · "+scheme(board.scheme)+t(" · только чтение"," · read only"));
+      if(board.requires_sck) add(info,"p",t("ЦАПу нужен SCK","DAC requires SCK"));
+      if(board.held_gpio!=null && board.held_gpio!==255)
+        add(info,"p",t("Внешние такты на GPIO","External clock on GPIO")+board.held_gpio,"ip-warn");
+      if(s.sck!=null){
+        const modes=t(["нет или не используется","от радио, идёт замер","от радио","радио не даёт SCK","от радио, не 256×Fs","от модуля"],
+          ["off or unused","radio, measuring","radio","no SCK from radio","radio, not 256×Fs","module"]);
+        add(info,"p","SCK · "+(modes[s.sck]||"—")+(s.sck_ratio?" · "+s.sck_ratio+"×Fs":""));
+      }
       if(board.next!==board.scheme) add(info,"p",t("После включения: ","Next boot: ")+scheme(board.next));
       const grid=add(info,"div","","ip-pins");
       const pins="- Radio-BCLK Radio-LRCK Radio-DIN DAC-DOUT XSMT OUT-BCLK OUT-LRCK MCLK ADC-DIN MIC-DIN IN2-BCLK IN2-LRCK IN2-DIN SCK MOSI CS ENC-A ENC-B ENC-SW".split(" ");

@@ -47,6 +47,18 @@ def run(page,b,out):
         page.click("#inputBox summary")
         assert "GPIO4" in page.inner_text("#inputBox")
         page.keyboard.press("Escape")
+    with demo.lock:
+        demo.view.update(state=ip.parse(ip._STATE_A + bytes([5,0,1])),
+                         board=ip.parse(ip._BOARD + bytes([1,16])))
+        demo.view["items"][0].update(why=9,flags=0)
+    for lang, label in (("ru","Радио недоступно"),("en","Radio unavailable")):
+        page.select_option("#language",lang)
+        page.click("#fmtBadge")
+        page.wait_for_function("s=>document.querySelector('#inputBox').innerText.includes(s)",arg=label)
+        assert page.locator(".ip-row").first.is_disabled()
+        page.click("#inputBox summary")
+        assert "256×Fs" in page.inner_text("#inputBox")
+        page.keyboard.press("Escape")
     with b._lock:
         b._demo_inputs = None
     page.wait_for_selector("#fmtBadge[role=button]",state="detached")

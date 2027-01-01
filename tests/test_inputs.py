@@ -60,6 +60,22 @@ class InputTest(unittest.TestCase):
             self.assertEqual(self.panel.snapshot()["error"],result)
         self.assertEqual(sum(c.args[1][1]==3 for c in self.send.call_args_list),2)
 
+    def test_sck_and_forward_compatibility(self):
+        state = ip._STATE_R + bytes([2,0,1])
+        board = ip._BOARD + bytes([1,255])
+        for frame in (ip._RADIO, state, board):
+            self.assertEqual(ip.parse(frame),ip.parse(frame + bytes([99,42,11])))
+        self.assertEqual(ip.parse(state)["sck_ratio"],256)
+        self.assertEqual(ip.parse(state)["sck"],2)
+        self.assertEqual(ip.parse(board)["pins"],ip.parse(ip._BOARD)["pins"])
+        self.assertTrue(ip.parse(board)["requires_sck"])
+        self.assertEqual(ip.parse(board)["held_gpio"],255)
+        self.assertNotIn("sck",ip.parse(ip._STATE_R))
+        view = ip.Demo().snapshot()
+        view["state"] = ip.parse(ip._STATE_A)
+        view["items"][0]["why"] = 9
+        self.assertFalse(ip.allowed(view,1))
+
     def test_bad_payloads(self):
         for data in (ip._STATE_R,ip._RADIO,ip._BOARD):
             for i in range(len(data)):

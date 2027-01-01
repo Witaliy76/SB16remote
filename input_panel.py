@@ -1,4 +1,4 @@
-"""Section 3, input_sim a454bc4. Board configuration is read-only."""
+"""Section 3, input_sim 0d5d424, also accepts a454bc4. Board configuration is read-only."""
 import struct
 import threading
 import codec
@@ -12,9 +12,12 @@ def parse(data):
     if len(data) < 4 or data[0] != 3 or data[2] != 1:
         return None
     action = data[1]
-    if action == STATE and len(data) == 17:
+    if action == STATE and len(data) >= 17:
         fields = "phase saved active target source reason failed failure rate bits flags"
-        return dict(zip(fields.split(), struct.unpack_from("<8BIBB", data, 3)))
+        state = dict(zip(fields.split(), struct.unpack_from("<8BIBB", data, 3)))
+        if len(data) >= 20:
+            state["sck"], state["sck_ratio"] = struct.unpack_from("<BH", data, 17)
+        return state
     if action == LIST:
         pos, rows, ids = 4, [], set()
         for _ in range(data[3]):
@@ -28,15 +31,19 @@ def parse(data):
             rows.append(dict(id=number, flags=flags, why=why,
                              name=data[pos+5:pos+5+length].decode("utf8", "replace")))
             pos = end
-        return rows if pos == len(data) else None
+        return rows
     if action == BOARD and len(data) >= 19:
         pos = 18 + data[17]
-        if pos >= len(data) or len(data) != pos + 1 + 2 * data[pos]:
+        if pos >= len(data) or len(data) < pos + 1 + 2 * data[pos]:
             return None
         keys = "scheme next origin error fn_a fn_b gpio bad format bits rate"
         board = dict(zip(keys.split(), struct.unpack_from("<10BI", data, 3)))
         board["name"] = data[18:pos].decode("utf8", "replace")
-        board["pins"] = list(zip(data[pos+1::2], data[pos+2::2]))
+        end = pos + 1 + 2 * data[pos]
+        board["pins"] = list(zip(data[pos+1:end:2], data[pos+2:end:2]))
+        if len(data) >= end + 2:
+            board["requires_sck"] = bool(data[end] & 1)
+            board["held_gpio"] = data[end+1]
         return board
     return None
 
