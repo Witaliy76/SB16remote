@@ -24,6 +24,29 @@ def run(page,b,out):
     for lang in ("ru","en","ru"):
         page.select_option("#language",lang)
         page.wait_for_timeout(600)
+        # Inspect actual dialogs and editors, including cached hover text
+        # left by the preceding locale. Device and log strings are outside.
+        def inspect(selector):
+            values=page.locator(selector).first.evaluate("""root=>
+              [...root.querySelectorAll('*')].filter(e=>e.getClientRects().length)
+              .flatMap(e=>[...e.childNodes].filter(n=>n.nodeType===3)
+                .map(n=>n.data.trim()).concat([e.title,e.placeholder,e.getAttribute('aria-label')]))
+              .filter(Boolean)""")
+            assert values, selector
+            if lang=="en":
+                assert not [v for v in values if re.search("[а-яА-ЯёЁ]",v)], selector
+
+        for button in ("#studioAbout","#lineOpen"):
+            page.click(button)
+            inspect("dialog[open]")
+            page.keyboard.press("Escape")
+        for button in page.locator(".sg-open:visible").all():
+            button.click()
+            inspect(".sg-editor")
+            page.locator(".sg-editor .sg-open").first.click()
+        for title in page.locator(".mb-band:not([hidden]) .mb-level").evaluate_all("els=>els.map(e=>e.title)"):
+            assert (" Hz" if lang=="en" else " Гц") in title and " ·  · " not in title, title
+
         data=page.evaluate("""() => {
           const seen={};
           for(const row of document.querySelectorAll('.prow[data-id]')){
