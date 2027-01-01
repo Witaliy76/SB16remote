@@ -14,7 +14,7 @@ window.presetDemo = (() => {
   const api=()=>window.pywebview.api;
   const factoryIds=Object.fromEntries(["default","flat","gentle"].map(id=>[id,
     Array.from(new TextEncoder().encode("dfepreset"+id),b=>b.toString(16).padStart(2,"0")).join("").padEnd(32,"0")]));
-  let dp={},ids={},readNeeded=true,edited=0,stamp,refresh,signature,awaiting,applying=false;
+  let dp={},ids={},readNeeded=true,edited=0,stamp,refresh,signature,awaiting,applying=false,lost=false;
   document.addEventListener("change",e=>{
     if(!state?.demo && e.target.closest?.("#strips") && e.target.matches("input,select"))edited=Date.now();
   });
@@ -40,6 +40,7 @@ window.presetDemo = (() => {
     message(t("Пресеты","Presets"),denied(code));paint();
   }
   function loadList(data){
+    if(lost)close();
     const m=data.meta||{};
     const entries=new Map(data.items.map(e=>[e.id,e.name]));
     ids={...factoryIds};slots={};slotState={};
@@ -73,7 +74,7 @@ window.presetDemo = (() => {
   function disconnect(){
     readNeeded=true;stamp=null;applying=false;dp={};ids={};active=null;slots={};slotState={};dirty=false;
     if(job){awaiting=job.token;job=null;note="";
-      message(t("Связь потеряна","Connection lost"),t("Модуль сам вернёт звук","The device will restore audio automatically"))}
+      message(t("Связь потеряна","Connection lost"),t("Модуль сам вернёт звук","The device will restore audio automatically"));lost=true}
     else if(modal?.open&&!awaiting)close();
   }
   async function receive(data){
@@ -161,8 +162,9 @@ window.presetDemo = (() => {
     const b=node(parent,"button",label,cls);
     b.type="button";b.onclick=fn;b.disabled=!!reason;b.title=reason;return b;
   }
-  function close(){modal.close();modal.replaceChildren()}
+  function close(){lost=false;modal.close();modal.replaceChildren()}
   function open(title,kind="") {
+    lost=false;
     modal.replaceChildren();modal.className="pr "+kind;
     const h=node(modal,"header","");
     node(h,"strong",title);

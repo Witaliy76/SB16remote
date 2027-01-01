@@ -395,7 +395,7 @@
       const r = parent.getBoundingClientRect();
       if (r.width < 0.5 || r.height < 0.5) continue;
       const px = parseFloat(cs.fontSize);
-      if (!Number.isNaN(px) && px + 0.05 < 9) {
+      if (px > 0 && px + 0.05 < 9) { // 0 = label hidden on purpose
         textNodes.push({
           kind: "font_too_small",
           fontSize: px,
