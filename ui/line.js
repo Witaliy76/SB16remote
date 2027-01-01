@@ -4,6 +4,8 @@
   box.id="linePanel";
   box.setAttribute("aria-labelledby","lineTitle");
   document.body.append(box);
+  // Hidden controls should not retain tooltips in the previous language.
+  box.addEventListener("close",()=>{if(!box.open) box.replaceChildren();});
   let sample={}, demo=false, enabled=false, checked=false, boot, ru, last;
   let noClock=false, demoAt=0, found=18, fixed=16, flash=0, refused=false;
   const t=(a,b)=>ru?a:b;
@@ -29,7 +31,7 @@
       click:t("Обнаружены щелчки","Clicks detected")
     }[d.status];
     const hint=t("По счётчикам обрыв DIN не виден. Тишина не означает обрыв.",
-      "Counters cannot detect a broken DIN wire. Silence alone proves nothing.");
+      "Counters cannot detect a broken DIN wire. Silence does not mean the wire is broken.");
     button.dataset.line=box.dataset.line=d.status;
     button.title=label+" · "+status+(d.last_bad?" · "+t("Последний сбой ","Last fault ")+d.last_bad:"")+"\n"+hint;
     button.setAttribute("aria-label",button.title);
@@ -97,7 +99,7 @@
       if(unavailable) add(body,"small",t("На этой частоте не работает. Нужны 44,1 или 48 кГц.",
         "Inactive at this rate. Requires 44.1 or 48 kHz."),"lineWarning");
       const delay=d.working && d.delay!=null?d.delay:t("около 50","about 50");
-      toggle.title=t("Задержка ","Delay ")+delay+t(" мс. После перезапуска выключено."," ms. Off after restart.");
+      toggle.title=t("Задержка ","Audio delay: ")+delay+t(" мс. После перезапуска выключено."," ms. Off after restart.");
       add(body,"small",toggle.title);
       const test=add(body,"button",d.pending===2?t("Проверяю…","Checking…"):t("Проверить провода","Check wiring"));
       test.id="lineCheck";
@@ -122,10 +124,10 @@
         add(body,"small",test.title);
       }
       const why=refused?"failed":d.error;
-      if(why) add(body,"small",({busy:t("Модуль занят, повторите.","The module is busy, try again."),
-        timeout:t("Модуль не ответил, повторите.","No answer from the module, try again."),
+      if(why) add(body,"small",({busy:t("Модуль занят. Попробуй ещё раз.","The module is busy, try again."),
+        timeout:t("Модуль не ответил. Попробуй ещё раз.","No answer from the module, try again."),
         denied:t("Управляет другой пульт.","Another remote is in control.")}[why])||
-        t("Не получилось, повторите.","That did not work, try again.")).id="lineError";
+        t("Не удалось выполнить команду. Попробуй ещё раз.","That did not work, try again.")).id="lineError";
     } else {
       row(body,repair,d.repair==null?"—":d.repair?on:off);
     }

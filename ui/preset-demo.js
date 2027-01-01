@@ -215,7 +215,7 @@ window.presetDemo = (() => {
         const r=node(body,"div","","item");
         button(r,(active===id?"✓  ":"")+(value||vacant(id)),()=>choose(id),
           (active===id?"selected":"")+(damaged(id)?" damaged":""),value?"":damaged(id)?t("Пресет не читается. Сюда можно записать новый","Preset is unreadable. You can save a new one here"):
-          slotState[id]==="unknown"?t("Модуль не ответил об этом месте","Device did not report this slot"):t("Пустое место","Empty slot")).dataset.slot=id;
+          slotState[id]==="unknown"?t("Модуль не сообщил, занято ли место","The device did not report whether this slot is in use"):t("Пустое место","Empty slot")).dataset.slot=id;
         if(value)r.firstChild.title=value;
         if(!state.demo&&!dp.can_apply){
           r.firstChild.disabled=true;

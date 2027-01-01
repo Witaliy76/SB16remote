@@ -3237,6 +3237,12 @@
 
   // Rebuild the whole tooltip from the descriptor, including units and step.
   document.addEventListener("languagechange-ui", () => {
+    const mb = document.querySelector('#strips [data-strip="multiband"]');
+    if (mb) {
+      // The first render may precede the catalog, even without a locale change.
+      mb._bandSignature = null;
+      syncMultiband(mb, lastState?.param_live?.by_id?.["multiband.quality"]);
+    }
     for (const row of document.querySelectorAll(".prow")) {
       if (!row.makeTooltip) continue;
       row.title = row.makeTooltip();
@@ -3828,7 +3834,7 @@
         const label=row.querySelector(".plab");
         label.textContent=t(id);
         const advice=p && id==="clipper.ceiling_db" && normOff
-          ? (current==="ru"?" Без Нормы рекомендуемый потолок −2 дБ.":" With normalization off, the recommended ceiling is −2 dB.") : "";
+          ? (current==="ru"?" При выключенной нормализации рекомендуемый потолок −2 дБ.":" With normalization off, the recommended ceiling is −2 dB.") : "";
         row.dataset.peakHint=p?t("help."+id)+advice:t("missing");
         row.makeTooltip=()=>p?parameterTooltip({...p,name:t(id)})+advice:t("missing");
         label.title=row.title=row.makeTooltip();
@@ -4876,12 +4882,16 @@
       const title = (ru?"Полоса ":"Band ")+(i+1)+(range ? " · "+range+unit : "");
       const centre = Math.sqrt((a||30)*(b||18000));
       const key = centre<110?"bass":centre<400?"body":centre<1500?"mid":centre<5000?"presence":"air";
-      const tip = range ? title+" · "+languages.t("mbSound."+key,"") : "";
+      const sound = languages.t("mbSound."+key,"");
+      const tip = range ? [title,sound].filter(Boolean).join(" · ") : "";
       const panel = panels[i], col = cols[i];
       if (panel) {
         const heading = panel.querySelector(".mb-title");
         set(heading,range ? title.replace(" · ","\n") : title);
         heading.title = panel.dataset.bandHint = tip;
+        for (const meter of panel.querySelectorAll(".mb-level")) {
+          meter.title = studioMeterHint(meter);
+        }
       }
       if (col) {
         const label = col.querySelector(".m-lab");
