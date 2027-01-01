@@ -1,6 +1,11 @@
 # SB16remote
 
-## Unreleased
+## 2027.01.02
+
+- Display the spectrum behind the EQ curve with 64 bands, 32 bands or a filled trace and optional peak markers.
+- Add the I²S panel for clock status, wiring checks and click repair. The panel and spectrum require SB16 firmware 0.5.0 on hardware.
+- Stop polling before closing WebView2 and allow pending replies to arrive. Reduce CPU use when the simulated serial port is idle.
+- Refresh Russian and English help for dynamics, presets and I²S. Update Multiband frequency units and hints when switching languages.
 - Show an unreadable device preset slot as a read error instead of an empty slot. It cannot be applied, renamed or deleted; saving a new preset there is allowed.
 - Select, save, rename and delete device presets in the header. The orange dot indicates unsaved changes. Immediate and deferred writes track the matching storage event independently of the command ACK.
 - Correct preset write permissions on implicit sessions, avoid stale revisions and refresh block switches after resync. Keep volume, balance, mute, bypass and night mode independent of the selected preset.
