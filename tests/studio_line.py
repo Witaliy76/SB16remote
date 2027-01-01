@@ -1,0 +1,83 @@
+"""Headless demo and read-only synthetic bridge states. Never opens serial."""
+import sys
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from playwright.sync_api import sync_playwright
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from bridge import PultBridge
+
+
+def run(page,b,out):
+    errors=[]
+    page.on("pageerror",lambda e: errors.append(str(e)))
+    for fn in ("get_state","get_meters","get_model","get_device_presets","get_logs",
+               "get_ui_settings","set_ui_settings","get_ui_languages","set_block",
+               "set_param","demo_action"):
+        if hasattr(b,fn):
+            page.expose_function(fn,getattr(b,fn))
+    page.goto((ROOT/"ui/index.html").as_uri())
+    page.evaluate("window.pywebview={api:window};window.dispatchEvent(new Event('pywebviewready'));true")
+    page.wait_for_selector(".studio",timeout=18000)
+    page.wait_for_timeout(1200)
+    page.click("#demoFormat")
+    page.wait_for_function("()=>document.querySelector('#fmtBadge').textContent.includes('kHz')")
+    for lang in ("ru","en"):
+        page.select_option("#language",lang)
+        page.wait_for_timeout(400)
+        for w,h in [(806,493),(1058,641),(1424,860)]:
+            page.set_viewport_size(dict(width=w,height=h))
+            page.wait_for_timeout(250)
+            header=page.locator(".topbar")
+            print(lang,w,header.evaluate("e=>[e.clientWidth,e.scrollWidth]"))
+            assert header.evaluate("e=>e.scrollWidth<=e.clientWidth")
+            page.click("#lineOpen")
+            page.click("#lineCheck")
+            assert page.locator(".wire.OK").count()==3
+            page.screenshot(path=str(out/f"{lang}-{w}.png"))
+            assert page.locator("#linePanel").evaluate("e=>e.scrollWidth<=e.clientWidth")
+            page.keyboard.press("Escape")
+    page.check("#demoSilence")
+    page.click("#lineOpen")
+    page.wait_for_selector(".wire.UNSURE")
+    page.click("#lineMore")
+    page.check("#lineSimMissing")
+    page.wait_for_selector('#lineOpen[data-line="missing"]')
+    page.click("#lineMore")
+    page.click("#lineCheck")
+    assert page.locator(".wire.NO").count()==2
+    page.screenshot(path=str(out/"missing-en.png"))
+    page.keyboard.press("Escape")
+    assert not errors,errors
+    page.goto((ROOT/"ui/index.html").as_uri())
+    page.evaluate("""() => {
+      const feed=(demo,status,boot=0)=>linePanel.update({demo,link_status:"online",i2s_boot:boot,i2s:{status}});
+      window.feed=feed;
+      feed(true,"ok");
+    }""")
+    page.click("#lineOpen")
+    page.click("#lineRepair")
+    assert page.get_attribute("#lineRepair","aria-checked")=="true"
+    page.evaluate("feed(true,'ok',1)")
+    assert page.get_attribute("#lineRepair","aria-checked")=="false"
+    for status in ("ok","fault","click","missing","unknown"):
+        page.evaluate("s=>feed(false,s)",status)
+        assert page.get_attribute("#lineOpen","data-line")==status
+        assert page.locator("#lineRepair,#lineCheck").count()==0
+    assert not errors,errors
+
+
+if __name__=="__main__":
+    with patch("serial.Serial.open",side_effect=AssertionError("COM forbidden")), TemporaryDirectory() as tmp, sync_playwright() as pw:
+        out=Path(os.environ.get("LAYOUTS",tmp))
+        out.mkdir(exist_ok=True,parents=True)
+        browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        b=PultBridge(demo=True,v1_handshake=True,demo_admin=True,settings_path=Path(tmp)/"settings.json")
+        b.start()
+        try:
+            run(browser.new_page(locale="ru-RU"),b,out)
+        finally:
+            b.close()
+            browser.close()

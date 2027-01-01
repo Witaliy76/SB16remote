@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
+from line_monitor import LineMonitor
 import console_reader as cr
 import labels
 import meters as meters_registry
@@ -102,6 +103,8 @@ class PultBridge:
     ) -> None:
         self._clock = clock or time.monotonic
         self.demo = bool(demo)
+        self._i2s = LineMonitor()
+        self._i2s_boot = 0
         self.volume_on_subscribe = bool(volume_on_subscribe)
         # Demo only: 1 emulates the v0.1 model messages, 0 emulates today's v0
         # firmware (which does not answer them at all).
@@ -708,6 +711,11 @@ class PultBridge:
                     )
             else:
                 st["console"]["lines"] = 0
+            if self.demo:
+                st["i2s_boot"] = self._i2s_boot
+            else:
+                st["i2s"] = self._i2s.snapshot(
+                    now, self._console is not None and st["console"].get("state") == "open")
             # Full log list is fetched via get_logs(after_seq) — not on every poll.
             st.pop("logs", None)
         if need_discard:
@@ -1390,7 +1398,9 @@ class PultBridge:
                 reader = DemoConsoleReader(**kwargs)
             else:
                 reader = cr.ConsoleReader(**kwargs)
-            self._console = reader
+            with self._lock:
+                self._i2s.reset()
+                self._console = reader
             reader.start()
         except Exception:
             # A console that cannot even be created must not touch the module link.
@@ -1416,6 +1426,8 @@ class PultBridge:
                 return
             cons = self._state.setdefault("console", {})
             cons["state"] = str(status.get("state") or "off")
+            if cons["state"] != "open":
+                self._i2s.reset()
             cons["message"] = str(status.get("message") or "")
             cons["connected_port"] = str(status.get("port") or self._console_port or "")
             cons["baud"] = int(status.get("baud") or cr.CONSOLE_BAUD)
@@ -1427,6 +1439,10 @@ class PultBridge:
         if not lines:
             return
         with self._lock:
+            if not self.demo and self._console is not None:
+                now = self._clock()
+                for text, _ in lines:
+                    self._i2s.feed(text, now)
             self._append_log_many(
                 [(level, text, {"src": CONSOLE_SRC}, CONSOLE_SRC) for text, level in lines]
             )
@@ -1579,6 +1595,7 @@ class PultBridge:
             m.replug()
         elif action == "reboot":
             m.reboot()
+            self._i2s_boot += 1
         elif action == "format":
             rate, bits = 48000, 16
             if isinstance(arg, dict):
