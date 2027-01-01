@@ -21,6 +21,7 @@ import meters as meters_registry
 import presets as device_presets
 import preset_rc5 as rc5
 import proto_v1
+import input_panel
 import load_poll as lp
 import param_write
 import transport as tr
@@ -100,6 +101,7 @@ class PultBridge:
         demo_adaptive_eq: bool = False,
         demo_new_cards: bool = False,
         demo_peaks: Optional[str] = None,
+        demo_inputs: bool = False,
         clock: Optional[Callable[[], float]] = None,
         transport_factory: Optional[Callable[..., tr.PultTransport]] = None,
         settings_path: Optional[Union[str, Path]] = None,
@@ -122,6 +124,7 @@ class PultBridge:
         self.demo_adaptive_eq = bool(demo_adaptive_eq or demo_new_cards)
         self.demo_new_cards = demo_new_cards
         self.demo_peaks = demo_peaks
+        self._demo_inputs = input_panel.Demo() if demo and demo_inputs else None
         self._lock = threading.Lock()
         self._window_minimized = False
         self._transport: Optional[tr.PultTransport] = None
@@ -773,6 +776,14 @@ class PultBridge:
             frame = mod.signal.frame
             return frame[1] if frame and time.monotonic() - frame[0] < .5 else None
 
+    def select_input(self, number):
+        if self.get_state()["link_status"] != "online":
+            return False
+        if self.demo:
+            return bool(self._demo_inputs and self._demo_inputs.select(number, self._clock()))
+        transport = self._transport
+        return bool(transport and transport.select_input(number))
+
     def get_state(self) -> dict:
         with self._lock:
             now = self._clock()
@@ -785,6 +796,10 @@ class PultBridge:
             elif not self.demo and self._transport is not None:
                 st["spectrum_available"] = self._transport.spectrum_available()
                 st["scope_pair_available"] = self._transport.scope_available()
+            if self._demo_inputs:
+                st["inputs"] = self._demo_inputs.read(now)
+            elif not self.demo and getattr(self._transport, "inputs_available", lambda: False)():
+                st["inputs"] = self._transport.inputs.snapshot()
             meters = st.get("meters")
             meters_at = float(st.get("meters_at") or 0.0)
             logs = st.get("logs") or []

@@ -1,0 +1,19 @@
+#fmtBadge[role=button]{cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;text-align:center}
+#inputBox{width:min(470px,94vw);max-height:92vh;overflow:auto;background:#181e1c;color:#ecf4ef;border:1px solid #53655b;border-radius:10px;padding:0;box-shadow:0 12px 64px #000b;font:15px "Segoe UI",sans-serif}
+#inputBox::backdrop{background:#030908aa}
+#inputBox :is(header,footer,.ip-row,.ip-status){display:flex;align-items:center;justify-content:space-between;gap:12px}
+#inputBox header{background:linear-gradient(#12552e,#092d1a);padding:8px 16px;font-size:19px}
+#inputBox section{padding:16px}
+#inputBox button{font:inherit;background:#262f2b;color:inherit;border:1px solid #536159;border-radius:6px;padding:6px 12px;cursor:pointer;height:auto;white-space:normal}
+#inputBox button:disabled{opacity:.6;cursor:default}
+#inputBox button:hover:enabled,#inputBox .ip-picked{border-color:#5acfc3;background:#193936}
+#inputBox .ip-row{margin:6px 0;width:100%;text-align:right}
+#inputBox .ip-status,#inputBox .ip-picked{color:#65dfdd}
+#inputBox .ip-on{color:#82eb88}
+#inputBox .ip-warn{color:#ffbe72}
+#inputBox footer{justify-content:flex-end;margin-top:12px}
+#inputBox .ip-go{background:#166435;border-color:#4ca862}
+#inputBox details{margin-top:14px;color:#c1d0c8;font-size:13px}
+#inputBox summary{cursor:pointer}
+#inputBox .ip-pins{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding-top:10px}
+#inputBox h4{margin:16px 0 8px}

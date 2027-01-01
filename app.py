@@ -73,7 +73,10 @@ def parse_args(argv=None):
     p.add_argument("--demo-new-cards", action="store_true", help="Demo Stereo and Bass Punch")
     p.add_argument("--demo-adaptive-eq", action="store_true",
                    help="Demo only: add synthetic five-band Adaptive EQ")
+    p.add_argument("--demo-inputs", action="store_true", help="Demo input_sim universal board")
     args = p.parse_args(argv)
+    if args.demo_inputs and not args.demo:
+        p.error("--demo-inputs requires --demo")
     if args.demo_peaks:
         args.demo_new_cards = True
     if args.demo_new_cards and not args.demo:
@@ -129,7 +132,7 @@ def main(argv=None) -> int:
         demo_admin=args.demo_admin,
         demo_mono=not args.demo_no_mono,
         demo_adaptive_eq=args.demo_adaptive_eq, demo_new_cards=args.demo_new_cards,
-        demo_peaks=args.demo_peaks,
+        demo_peaks=args.demo_peaks, demo_inputs=args.demo_inputs,
     )
     geom = _window_geometry()
 
