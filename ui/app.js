@@ -3075,6 +3075,8 @@
   const WRITE_TIP = "После изменения пульт показывает значение, подтверждённое модулем.";
 
   function buildParamRow(p) {
+    // D-212 limits only edits. Keep the reported value and DESC intact.
+    if (p.id==="out.loud_full_db" && p.min<40) p={...p,min:40};
     const row = document.createElement("div");
     row.className = "prow";
     row.dataset.id = p.id;
@@ -3806,13 +3808,16 @@
     const blank=add(middle,"div","pk-blank");
     const fmt=v=>Number.isFinite(v)?v.toLocaleString(document.documentElement.lang,{minimumFractionDigits:1,maximumFractionDigits:1}):"—";
     let transaction=null, failed=false, mode=0, frame=null, lastClip=null, clipUntil=0;
-    let language=null;
+    let language=null, previousNormOff=null;
     function localize(){
       // The first state may arrive before the dictionary for the initial language.
       const current=document.documentElement.lang;
-      if(language===current && header.textContent===t("title")) return;
+      const norm=liveItemForId("out.norm_on")?.value;
+      const normOff=norm!=null && Number(norm)===0;
+      if(language===current && previousNormOff===normOff && header.textContent===t("title")) return;
       if(t("title")==="pk.title") return;
       language=current;
+      previousNormOff=normOff;
       header.textContent=t("title");
       before.textContent=t("before");
       always.textContent=t("always");
@@ -3821,8 +3826,11 @@
       for(const {row,id,p} of rows){
         const label=row.querySelector(".plab");
         label.textContent=t(id);
-        row.dataset.peakHint=p?t("help."+id):t("missing");
-        label.title=row.title=p?parameterTooltip({...p,name:t(id)}):t("missing");
+        const advice=p && id==="clipper.ceiling_db" && normOff
+          ? (current==="ru"?" Без Нормы рекомендуемый потолок −2 дБ.":" With normalization off, the recommended ceiling is −2 dB.") : "";
+        row.dataset.peakHint=p?t("help."+id)+advice:t("missing");
+        row.makeTooltip=()=>p?parameterTooltip({...p,name:t(id)})+advice:t("missing");
+        label.title=row.title=row.makeTooltip();
         for(const e of row.querySelectorAll("input,select,.pchip")) e.title=row.title;
       }
     }
