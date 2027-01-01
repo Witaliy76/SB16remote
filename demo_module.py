@@ -1662,7 +1662,12 @@ class DemoSerial:
         if self._module.snapshot()["unplugged"]:
             raise OSError("demo unplugged")
         self._module.tick()
-        return self._module.pop_to_host(size)
+        data = self._module.pop_to_host(size)
+        if not data and size > 0:
+            # Unlike a real serial read, this in-memory queue never blocks.
+            # Yield the GIL between empty polls so the WebView can respond.
+            time.sleep(0.002)
+        return data
 
 
 def make_demo_transport_hooks(
