@@ -47,12 +47,24 @@ def run(page,b,out):
         page.screenshot(path=str(out/f"signal-{w}.png"))
         page.click("#calBox .stop")
         page.wait_for_selector("#calGenerator:not([disabled])")
+        click("Далее →" if ru else "Next →")
+        page.wait_for_selector("#calFrequency")
+        page.fill("#calFrequency","80")
+        page.press("#calFrequency","Tab")
+        page.click("#calUseTone")
+        page.wait_for_selector("#calCut")
+        assert float(page.input_value("#calCut"))==80
+        page.click("#calStart")
+        page.wait_for_selector("#calStart:disabled")
+        assert page.input_value("#calBox input[type=range]")==page.get_attribute("#calBox input[type=range]","min")
+        page.screenshot(path=str(out/f"cut-{lang}-{w}.png"))
+        page.click("#calBox .stop")
+        page.wait_for_selector("#calStart:enabled")
         if w==1424:
             click("Выйти без сохранения")
         else:
-            for i in range(2):
-                click("Далее →" if ru else "Next →")
-                page.wait_for_function("n=>document.querySelector('#calBox .current')?.textContent.startsWith(n)",arg=str(i+2))
+            click("Далее →" if ru else "Next →")
+            page.wait_for_function("()=>document.querySelector('#calBox .current')?.textContent.startsWith('3')")
             if w==806:
                 click("+ Поправка")
             click("Далее →" if ru else "Next →")
