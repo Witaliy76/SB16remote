@@ -158,6 +158,8 @@ class El {
   before(node) { this.parent.insertBefore(node,this); }
   after(node) { this.parent.insertBefore(node,this.nextSibling); }
   matches(sel) { return matches(this,sel); }
+  getContext() { return new Proxy({}, { get: (o, k) => k in o ? o[k] : () => ({ addColorStop() {}, width: 0 }), set: (o, k, v) => { o[k] = v; return true; } }); }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   appendChild(child) {
     if (child.parent && child.parent.removeChild) child.parent.removeChild(child);
     child.parent = this;
@@ -477,6 +479,7 @@ strips.appendChild(stripSection("out", function (sec) {
 
 const document = {
   body: body,
+  documentElement: Object.assign(new El("html"), { lang: "ru" }),
   activeElement: null,
   getElementById: getElementById,
   createComment: function () { return new El("comment"); },
@@ -494,6 +497,9 @@ const document = {
     return out;
   },
   addEventListener: function () {},
+  removeEventListener: function () {},
+  dispatchEvent: function () {},
+  createTextNode: function (s) { const e = new El("text"); e.textContent = s; return e; },
 };
 
 const global = globalThis;
@@ -506,6 +512,7 @@ global.HTMLElement = El;
 
 function bootApp(appPath) {
   const p = appPath || process.env.PULT_APP_JS || APP;
+  require("./ui_languages.js")(global, (src, opt) => vm.runInThisContext(src, opt));
   vm.runInThisContext(fs.readFileSync(p, "utf8"), { filename: p });
 }
 

@@ -116,6 +116,20 @@ class El {
     return null;
   }
   append(...nodes) { for (const node of nodes) this.appendChild(node); }
+  prepend(...nodes) { const first = this.children[0] || null; for (const node of nodes) this.insertBefore(node, first); }
+  insertBefore(child, next) {
+    if (child === next) return child;
+    this.appendChild(child);
+    const i = next ? this.children.indexOf(next) : -1;
+    if (i >= 0) { this.children.pop(); this.children.splice(i, 0, child); }
+    return child;
+  }
+  before(...nodes) { for (const node of nodes) this.parent.insertBefore(node, this); }
+  after(...nodes) { const next = this.nextSibling; for (const node of nodes) this.parent.insertBefore(node, next); }
+  get nextSibling() { return this.parent ? this.parent.children[this.parent.children.indexOf(this) + 1] || null : null; }
+  get firstChild() { return this.children[0] || null; }
+  get parentNode() { return this.parent; }
+  getContext() { return new Proxy({}, { get: function (o, k) { return k in o ? o[k] : function () { return { addColorStop() {} }; }; }, set: function (o, k, v) { o[k] = v; return true; } }); }
   appendChild(child) {
     if (child.parent && child.parent.removeChild) child.parent.removeChild(child);
     child.parent = this;
@@ -154,6 +168,9 @@ function matchOne(el, sel) {
   if (!sel) return false;
   if (sel.charAt(0) === "#") return el.id === sel.slice(1);
   let rest = sel;
+  const tag = (rest.match(/^[A-Za-z][A-Za-z0-9]*/) || [""])[0];
+  if (tag && el.tagName !== tag.toUpperCase()) return false;
+  rest = rest.slice(tag.length);
   const classes = [];
   let attr = "";
   while (rest.length) {
@@ -163,8 +180,9 @@ function matchOne(el, sel) {
       classes.push(m[1]);
       rest = rest.slice(m[0].length);
     } else if (rest.charAt(0) === "[") {
-      const m = rest.match(/^\[data-([A-Za-z0-9_-]+)\]/);
+      const m = rest.match(/^\[data-([A-Za-z0-9_-]+)(?:=["']?([^"'\]]*)["']?)?\]/);
       if (!m) return false;
+      if (m[2] !== undefined && String(el.dataset[m[1]]) !== m[2]) return false;
       attr = m[1];
       rest = rest.slice(m[0].length);
     } else {
@@ -175,7 +193,7 @@ function matchOne(el, sel) {
     if (!el.classList.contains(classes[i])) return false;
   }
   if (attr && (el.dataset[attr] === undefined || el.dataset[attr] === "")) return false;
-  return classes.length > 0 || !!attr;
+  return !!tag || classes.length > 0 || !!attr;
 }
 
 function walk(el, fn) {
@@ -199,6 +217,7 @@ function getElementById(id) {
 }
 
 const document = {
+  documentElement: { lang: "ru" },
   body: body,
   activeElement: null,
   getElementById: getElementById,
@@ -215,6 +234,9 @@ const document = {
     return out;
   },
   addEventListener: function () {},
+  removeEventListener: function () {},
+  dispatchEvent: function () {},
+  createTextNode: function (s) { const e = new El("text"); e.textContent = s; return e; },
 };
 
 function listen() {}
@@ -224,6 +246,7 @@ global.window = global;
 global.document = document;
 global.HTMLElement = El;
 
+require("./ui_languages.js")(global, (src, opt) => vm.runInThisContext(src, opt));
 vm.runInThisContext(fs.readFileSync(APP, "utf8"), { filename: APP });
 
 if (!global.__pultUi || typeof global.__pultUi.renderModel !== "function") {
@@ -268,10 +291,7 @@ global.__pultUi.renderModel({
 
 const epochAfterColumns = global.__pultModel && global.__pultModel.epoch;
 assert(epochAfterColumns === 4, "columns did not render");
-assert(
-  document.querySelectorAll(".block-toggle").length === 0,
-  "toggle existed before BLOCK_DESC",
-);
+assert(!toneBtn(), "toggle existed before BLOCK_DESC");
 
 function item(over) {
   const base = {

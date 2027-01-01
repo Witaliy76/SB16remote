@@ -282,6 +282,7 @@ const global = {
 global.window = global;
 global.HTMLElement = El;
 vm.createContext(global);
+require("./ui_languages.js")(global, (src, opt) => vm.runInContext(src, global, opt));
 vm.runInContext(fs.readFileSync(APP, "utf8"), global, { filename: APP });
 
 if (!global.__pultUi || typeof global.__pultUi.applyState !== "function") {

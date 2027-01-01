@@ -68,6 +68,7 @@ with sync_playwright() as pw:
     assert "Связь потеряна" in page.inner_text(".pr")
     js("presetDemo.update(state);dp.meta.last={request_id:calls.at(-1)[2],phase:3};recv({read_at:20})")
     assert js("calls.length")==n and "Сохранено" in page.inner_text(".pr-row")
+    assert not page.is_visible(".pr.notice"),"Connection lost stays open after the link is back"
     js("""()=>{dp.meta.active=null;dp.meta.dirty=0;dp.meta.last=null;
         dp.meta.slots[1].state="error";dp.meta.slots[2].state="empty";return recv({read_at:30})}""")
     page.keyboard.press("Escape")
