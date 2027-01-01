@@ -10,6 +10,43 @@ sys.path.insert(0,str(ROOT))
 from bridge import PultBridge
 
 
+def check_states(page):
+    """Feed the panel directly, with no transport or polling."""
+    for lang in ("ru", "en"):
+        for w, h in ((806, 493), (1058, 641), (1424, 860)):
+            page.set_viewport_size(dict(width=w, height=h))
+            page.evaluate("lang=>document.documentElement.lang=lang", lang)
+            page.evaluate("real({})")
+            page.click("#lineOpen")
+            panel = page.locator("#linePanel")
+            for extra, expected in [
+                ({}, ("не искали", "not checked")),
+                ({"status":"fault", "last_bad":"19:02:55"}, ("19:02:55",)*2),
+                ({"status":"click", "found":5, "repair":True, "working":True, "delay":52}, ("52 мс","52 ms")),
+                ({"status":"missing"}, ("Нет тактов","No source clock")),
+                ({"status":"unknown", "repair":None}, ("Нет данных","No data")),
+                ({"repair":True, "rate":96000}, ("не работает","Inactive")),
+                ({"pending":2}, ("Проверяю","Checking")),
+                ({"wires":{"BCLK":"OK","LRCK":"NO","DIN":"UNSURE"}}, ("UNSURE",)*2),
+                ({"error":"busy"}, ("занят","busy")),
+                ({"error":"timeout"}, ("не ответил","No answer")),
+                ({"error":"denied"}, ("другой пульт","Another remote")),
+                ({"control":False}, ("Выкл","Off")),
+            ]:
+                page.evaluate("d=>real(d)", extra)
+                assert expected[lang=="en"] in panel.inner_text(), (lang, extra, panel.inner_text())
+                assert panel.locator("button#lineRepair,button#lineCheck").count()==(0 if extra.get("control") is False else 2)
+                assert panel.evaluate("""e=>{
+                  const cells = [...e.querySelectorAll('.lineCounts .lineRow,.wire')];
+                  return e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight &&
+                    cells.every((c,i)=>c.scrollWidth<=c.clientWidth &&
+                      (!i || cells[i-1].parentNode!==c.parentNode ||
+                       cells[i-1].getBoundingClientRect().right<=c.getBoundingClientRect().left));
+                }"""), (w,lang,extra)
+            page.keyboard.press("Escape")
+    print("12 states x 6 viewports/languages passed")
+
+
 def run(page,b,out):
     errors=[]
     page.on("pageerror",lambda e: errors.append(str(e)))
@@ -92,6 +129,8 @@ def run(page,b,out):
     assert page.is_disabled("#lineRepair") and page.locator("#lineError").count()==1
     page.evaluate("linePanel.update({demo:false,i2s:{status:'unknown'}})")
     assert page.locator("#lineRepair,#lineCheck").count()==0
+    page.keyboard.press("Escape")
+    check_states(page)
     assert not errors,errors
 
 

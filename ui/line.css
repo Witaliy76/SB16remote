@@ -44,3 +44,21 @@
   #app .topbar .pr-row .pr-name{width:100px}
   #app #lineOpen{padding:4px 4px;gap:3px}
 }
+
+#linePanel{width:min(424px,94vw)}
+#linePanel header{position:sticky;top:0;z-index:1}
+#linePanel .lineCounts .lineRow{flex:1;flex-direction:column;gap:3px;background:#0d1512;border-radius:5px;font-size:13px}
+#linePanel .lineCounts b{font-size:17px}
+#linePanel #lineRepair{align-items:center;font-weight:600;border-top:1px solid #415047;padding:10px 0 2px}
+#linePanel #lineRepair strong{margin-left:auto;color:#becbc5}
+#linePanel #lineRepair[aria-checked=true] strong{color:#84e992}
+#linePanel button:disabled{opacity:.65;cursor:default}
+#linePanel button:enabled:hover{background:#294637}
+#linePanel #lineError,#linePanel .lineWarning{color:#ffd76b}
+#linePanel details{border-bottom:0;margin-bottom:0;padding-bottom:0}
+@media(max-height:550px){
+  #linePanel section{padding:8px 14px}
+  #linePanel section .lineRow{padding:3px 0}
+  #linePanel h4,#linePanel details,#linePanel #lineRepair{margin-top:5px;padding-top:5px}
+  #linePanel small{margin:3px 0}
+}
