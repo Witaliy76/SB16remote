@@ -15,6 +15,7 @@ import serial
 from serial.tools import list_ports
 
 import codec
+import calibration
 import input_panel
 import connection_session as conn
 import block_read
@@ -140,6 +141,7 @@ class PultTransport:
         requested_session_role: int = proto_v1.ROLE_CONTROLLER,
     ) -> None:
         self._cb = callbacks
+        self.cal = calibration.Channel()
         self.inputs = input_panel.Inputs()
         self._clock = clock or time.monotonic
         self._serial_factory = serial_factory or self._default_serial_factory
@@ -677,6 +679,11 @@ class PultTransport:
             elif rate in (44100, 48000) and (total, count, size, len(payload)) == (64, 64, 128, 146):
                 self._finish_spectrum([x / 100 for x in struct.unpack_from("<64h", payload, 18)])
 
+    def calibration_available(self):
+        caps = self._dsp_caps
+        return bool(self._connected and self._link_ready and self._traffic_ready()
+                    and caps is not None and caps.has(calibration.CAP))
+
     def inputs_available(self):
         caps = self._dsp_caps
         return bool(self._connected and self._link_ready and self._traffic_ready()
@@ -880,7 +887,8 @@ class PultTransport:
 
         A retransmission is the same request, so it must not count itself.
         """
-        count = int(self.inputs.flight is not None)
+        job = self.cal.job
+        count = int(self.inputs.flight is not None) + int(bool(job and job["seq"] is not None))
         model = self._model
         if model is not None and model.request_outstanding:
             count += 1
@@ -2214,6 +2222,7 @@ class PultTransport:
         return self._dsp_caps.has(proto_v1.FEAT_PRESET_STORAGE)
 
     def _reset_device_state(self) -> None:
+        self.cal.reset()
         self.inputs.reset()
         self._dsp_caps = None
         with self._scope_lock:
@@ -2928,6 +2937,9 @@ class PultTransport:
         self._tick_blocks(now)
         self._tick_write_recovery_bypass(now)
         self._tick_bypass(now)
+        if (self.cal.job and self.calibration_available()
+                and self._outstanding_requests()+self._picture_count() < self._max_inflight()):
+            self.cal.tick(self._send_frame, self._can_write and self._granted_role >= proto_v1.ROLE_CONTROLLER)
         if self.inputs_available():
             idle = (self._preset_job is None and not self._params.has_inflight
                     and self._outstanding_requests() + self._picture_count() < self._max_inflight())
@@ -3161,6 +3173,9 @@ class PultTransport:
             self._handle_ack(f)
             return
 
+        if f.type == 0xCE and f.payload[:1] == bytes([1]) and self.calibration_available():
+            self.cal.receive(f.seq, f.payload)
+            return
         if f.type == 0xCE and f.payload[:1] == bytes([3]) and self.inputs_available():
             self.inputs.receive(f.seq, f.payload)
             return
@@ -3376,6 +3391,8 @@ class PultTransport:
         if ack is None:
             return
         for_seq, result = ack
+        if self.cal.ack(for_seq, result):
+            return
         if self.inputs_available() and self.inputs.ack(for_seq, result):
             return
 

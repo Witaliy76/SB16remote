@@ -74,7 +74,10 @@ def parse_args(argv=None):
     p.add_argument("--demo-adaptive-eq", action="store_true",
                    help="Demo only: add synthetic five-band Adaptive EQ")
     p.add_argument("--demo-inputs", action="store_true", help="Demo input_sim universal board")
+    p.add_argument("--demo-calibration", metavar="CALIB_SIM", help="Path to local line-buffered calib_sim")
     args = p.parse_args(argv)
+    if args.demo_calibration and not args.demo:
+        p.error("--demo-calibration requires --demo")
     if args.demo_inputs and not args.demo:
         p.error("--demo-inputs requires --demo")
     if args.demo_peaks:
@@ -133,6 +136,7 @@ def main(argv=None) -> int:
         demo_mono=not args.demo_no_mono,
         demo_adaptive_eq=args.demo_adaptive_eq, demo_new_cards=args.demo_new_cards,
         demo_peaks=args.demo_peaks, demo_inputs=args.demo_inputs,
+        demo_calibration=args.demo_calibration,
     )
     geom = _window_geometry()
 
