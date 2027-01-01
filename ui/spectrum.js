@@ -76,6 +76,14 @@
     const [toggle,mode,label,scene] = bar.children;
     const peaks = label.firstChild;
     peaks.checked = prefs.peaks;
+    // The local view options exist only in the open EQ editor.
+    function syncOptions(){
+      const editing=section.classList.contains('sg-editor');
+      peaks.disabled=mode.disabled=scene.disabled=!editing;
+    }
+    syncOptions();
+    const editorObserver=new MutationObserver(syncOptions);
+    editorObserver.observe(section,{attributes:true,attributeFilter:['class']});
     const canvas = document.createElement('canvas');
     canvas.className = 'spec-layer';
     plot.prepend(canvas);
@@ -238,6 +246,7 @@
       unsubscribe?.();
       unsubscribe=null;
       document.removeEventListener('visibilitychange',refresh);
+      editorObserver.disconnect();
       life.disconnect(); observer.disconnect(); resize.disconnect();
       bar.remove(); scale.remove(); canvas.remove(); note.remove();
     }
