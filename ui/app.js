@@ -5780,7 +5780,12 @@
   let activeCalls = 0;
   window.stopUiPolling = () => {
     stopping = true;
-    return activeCalls;
+    document.body.inert = true;
+    // Direct calls (e.g. presets and I2S) also have outstanding callbacks.
+    // pywebview 6.2.1 deletes each entry once its reply reaches this page.
+    const callbacks = window.pywebview?._returnValuesCallbacks || {};
+    const pending = Object.values(callbacks).some(group => Object.keys(group).length);
+    return activeCalls || Number(pending);
   };
   async function call(method) {
     if (stopping) return null;

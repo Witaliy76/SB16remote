@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
+import time
 import tkinter as tk
 from tkinter import messagebox
 
@@ -109,6 +111,58 @@ def _window_geometry():
     )
 
 
+class WindowClose:
+    """Keep WinForms dispatching WebView2 callbacks until bridge replies drain."""
+
+    def __init__(self, window, bridge):
+        self.window = window
+        self.bridge = bridge
+        self.lock = threading.Lock()
+        self.closing = threading.Event()
+        self.ready = threading.Event()
+        self.stopped = False
+
+    def start(self):
+        with self.lock:
+            if not self.closing.is_set() and not self.stopped:
+                self.bridge.start()
+
+    def stop_transport(self):
+        with self.lock:
+            if not self.stopped:
+                self.bridge.close()
+                self.stopped = True
+
+    def request(self):
+        # FormClosing runs on the UI thread. Waiting here deadlocks Invoke.
+        if self.ready.is_set():
+            return True
+        if not self.closing.is_set():
+            self.closing.set()
+            threading.Thread(target=self._finish, daemon=True).start()
+        return False
+
+    def _finish(self):
+        # A renderer that never loads or answers must not prevent exit.
+        drained = threading.Event()
+        threading.Thread(target=self._drain, args=(drained,), daemon=True).start()
+        if not drained.wait(3):
+            print("Timed out waiting for WebView2 replies", file=sys.stderr)
+        try:
+            self.stop_transport()
+        finally:
+            self.ready.set()
+            self.window.destroy()
+
+    def _drain(self, drained):
+        self.window.events.loaded.wait(2)
+        while not self.ready.is_set():
+            if self.window.run_js("window.stopUiPolling?.()") == 0:
+                drained.set()
+                return
+            time.sleep(0.03)
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
 
@@ -149,21 +203,12 @@ def main(argv=None) -> int:
     window.events.restored += lambda: setattr(bridge, "_window_minimized", False)
     window.events.maximized += lambda: setattr(bridge, "_window_minimized", False)
 
-    def on_start():
-        bridge.start()
-
-    def on_closing():
-        # Stop transport on close so DSP_SUBSCRIBE(0,0) is always sent.
-        bridge.close()
-        return True
-
+    close = WindowClose(window, bridge)
+    window.events.closing += close.request
     try:
-        window.events.closing += on_closing
-    except Exception:
-        pass
-
-    webview.start(on_start, gui="edgechromium")
-    bridge.close()
+        webview.start(close.start, gui="edgechromium")
+    finally:
+        close.stop_transport()
     return 0
 
 
