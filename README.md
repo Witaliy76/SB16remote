@@ -110,3 +110,5 @@ python -m venv .venv
 ## Лицензия
 
 [Лицензия MIT](LICENSE) · © 2026 Witaliy76. Для [прошивки SB16](https://github.com/Witaliy76/SB16/blob/main/LICENSE) действуют отдельные условия.
+
+В архиве с пультом есть LICENSE, [сведения о сторонних компонентах](THIRD_PARTY_NOTICES.md) и папка LICENSES с текстами лицензий.

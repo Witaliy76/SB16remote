@@ -110,3 +110,5 @@ The controller builds its UI from the device description. Python manages the ses
 ## License
 
 [MIT License](LICENSE) · Copyright © 2026 Witaliy76. The [SB16 firmware terms](https://github.com/Witaliy76/SB16/blob/main/LICENSE) are separate.
+
+The Windows ZIP includes LICENSE, [third-party notices](THIRD_PARTY_NOTICES.md) and license texts in LICENSES.
