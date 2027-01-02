@@ -21,6 +21,10 @@ function client_id() {
   return crypto.getRandomValues(new Uint8Array(16));
 }
 
+// Codes of the radio bridge (yoRadio, src/src/dfe_bridge).
+const BUSY = 4001;
+const CLOSE_REASONS = { [BUSY]: "модуль уже открыт на другом экране", 4002: "поток данных прерван" };
+
 let socket = null;
 const pult = new Pult((bytes) => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(bytes);
@@ -34,9 +38,9 @@ function connect() {
   socket.onmessage = ({ data }) => {
     if (data instanceof ArrayBuffer) pult.receive(new Uint8Array(data));
   };
-  socket.onclose = () => {
-    pult.closed();
-    setTimeout(connect, 1500);
+  socket.onclose = ({ code }) => {
+    pult.closed(CLOSE_REASONS[code]);
+    setTimeout(connect, code === BUSY ? 5000 : 1500);
   };
 }
 

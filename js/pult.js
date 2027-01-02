@@ -276,12 +276,12 @@ export class Pult {
     this.#restart();
   }
 
-  closed() {
+  closed(reason = "") {
     if (!this.#open) return;
     this.#open = false;
     this.#last_frame_at = 0;
     this.#drop_session();
-    this.#log("WARN", "Связь закрыта", "link");
+    this.#log("WARN", reason ? `Связь закрыта: ${reason}` : "Связь закрыта", "link");
   }
 
   receive(bytes) {
