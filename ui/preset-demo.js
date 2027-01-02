@@ -216,7 +216,7 @@ window.presetDemo = (() => {
   const fileSet = ["Радио","Маленькая колонка","Drunken scream"];
   const fileLoad = () => t("Загрузить из файла…","Load from file…");
   const fileSave = () => t("Сохранить в файл…","Save to file…");
-  const install = () => t("Поставить комплект SB16","Install SB16 set");
+  const loadSetLabel = () => t("Загрузить 3 пресета SB16…","Load 3 SB16 presets…");
   function fileActions(body,label,fn) {
     actions(body,label,fn);
     body.querySelector("footer button").focus({preventScroll:true});
@@ -248,7 +248,7 @@ window.presetDemo = (() => {
       fileActions(p,t("Загрузить без них","Load without them"),()=>confirmFiles(items,true));
       return;
     }
-    const p=open(set?install():slots[id]?t("Заменить «","Replace “")+name(id)+t("»?","”?"):t("Загрузить пресет?","Load preset?"),"pf");
+    const p=open(set?loadSetLabel():slots[id]?t("Заменить «","Replace “")+name(id)+t("»?","”?"):t("Загрузить пресет?","Load preset?"),"pf");
     const table=node(p,"div","","pf-grid");
     for(const text of ["№",t("Сейчас","Current"),"",t("После записи","After writing")])node(table,"small",text);
     for(const [key,value] of items){
@@ -260,7 +260,7 @@ window.presetDemo = (() => {
     if(items.some(([k])=>k===active))node(p,"p","✓ "+t("Этот пресет сейчас выбран. Звук не изменится, пока не включишь его снова.","This preset is selected. Sound will not change until you apply it again."));
     else node(p,"p",t("Загрузка не меняет звучание.","Loading does not change the sound."));
     node(p,"p",t("Останови музыку и подожди 3 секунды или включи Mute","Stop playback and wait 3 seconds, or mute"),"pf-alert");
-    fileActions(p,set?t("Поставить комплект","Install set"):slots[id]?t("Заменить","Replace"):t("Загрузить","Load"),()=>writeDemo(items));
+    fileActions(p,set?loadSetLabel():slots[id]?t("Заменить","Replace"):t("Загрузить","Load"),()=>writeDemo(items));
   }
   function writeDemo(items,i=0,verify=false){
     const [id,value]=items[i];
@@ -285,7 +285,7 @@ window.presetDemo = (() => {
   }
   function fileMenu(p){
     button(p,fileLoad(),fileDemo,"wide pf-load");
-    button(p,install(),()=>confirmFiles(fileSet.map((v,i)=>["user"+(i+1),v])),"wide pf-set");
+    button(p,loadSetLabel(),()=>confirmFiles(fileSet.map((v,i)=>["user"+(i+1),v])),"wide pf-set");
   }
   function menu() {
     const body=open(t("Пресеты","Presets"),"menu");
