@@ -2,5 +2,8 @@
 setlocal
 cd /d "%~dp0" || exit /b 1
 rem Run with requirements.txt and PyInstaller installed in the active Python environment.
-python -m PyInstaller --noconfirm --onefile --windowed --name SB16remote --add-data "%CD%\ui:ui" --collect-all webview --hidden-import serial.tools.list_ports_windows --workpath "%TEMP%\SB16StudioBuild\work" --specpath "%TEMP%\SB16StudioBuild" --distpath "%CD%\..\SB16remote-release" studio_entry.py
+for /f "delims=" %%P in ('python -c "import sys; print(sys.executable)"') do set "STUDIO_PY=%%P"
+if not defined STUDIO_PY exit /b 1
+set "PATH=%SystemRoot%\System32;%SystemRoot%"
+"%STUDIO_PY%" -m PyInstaller --clean --noconfirm --workpath "%TEMP%\SB16StudioBuild\work" --distpath "%CD%\..\SB16remote-release" SB16remote.spec
 exit /b %errorlevel%

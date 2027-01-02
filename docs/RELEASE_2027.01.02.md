@@ -4,7 +4,7 @@
 
 ## Русский
 
-2 января 2027 · Windows x64 · русский и английский
+2 января 2027 · Windows 10 или 11 (x64) · русский и английский
 
 Для новых функций, включая спектр и панель I²S, нужна **прошивка SB16 0.5.0**.
 
@@ -30,7 +30,7 @@
 
 ## English
 
-2 January 2027 · Windows x64 · Russian and English
+2 January 2027 · Windows 10 or 11 (x64) · Russian and English
 
 The new features, including the spectrum and I²S panel, require **SB16 firmware 0.5.0**.
 

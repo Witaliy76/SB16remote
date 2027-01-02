@@ -37,7 +37,7 @@ These screenshots show **Demo** mode with simulated readings. When connected, th
 ## Quick start
 
 1. Extract the ZIP and run **SB16remote.exe**. Python is not required.
-2. Windows 10/11 requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, the controller offers to open Microsoft’s download page. The build is unsigned and may trigger a SmartScreen warning.
+2. Requires Windows 10 or 11 (x64) and [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, the controller offers to open Microsoft’s download page. The build is unsigned and may trigger a SmartScreen warning.
 3. Close the flasher and serial monitor. On dual-port boards, use the **USB** connector (native USB Serial/JTAG) with a data cable. Select the module’s port if automatic connection fails.
 4. Lower the amplifier volume, start playback and check the Output meters. Open **Settings ›** on a card. Wait for module confirmation after each change. Select **Close ×** or press Esc to return to the dashboard.
 
@@ -110,3 +110,5 @@ The controller builds its UI from the device description. Python manages the ses
 ## License
 
 [MIT License](LICENSE) · Copyright © 2026 Witaliy76. The [SB16 firmware terms](https://github.com/Witaliy76/SB16/blob/main/LICENSE) are separate.
+
+The Windows ZIP includes LICENSE, [third-party notices](THIRD_PARTY_NOTICES.md) and license texts in LICENSES.
