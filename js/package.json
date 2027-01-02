@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "SB16remote protocol in JavaScript",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
