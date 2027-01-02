@@ -24,6 +24,14 @@ def package(exe):
     if required - modules:
         raise ValueError(f"Missing runtime: {required - modules}")
     entries = set(archive.toc)
+    names = {Path(key).name.lower() for key in entries}
+    forbidden = sorted(n for n in names if n == "ucrtbase.dll"
+                       or (n.startswith("api-ms-win-") and n.endswith(".dll")))
+    if forbidden:
+        raise ValueError(f"System CRT bundled: {forbidden}")
+    missing = {"vcruntime140.dll", "vcruntime140_1.dll"} - names
+    if missing:
+        raise ValueError(f"Missing Visual C++ runtime: {missing}")
     required_files = {r"webview\js\api.js", r"pythonnet\runtime\Python.Runtime.dll",
                       r"webview\lib\runtimes\win-x64\native\WebView2Loader.dll",
                       r"ui\line.js", "pyi_rth_inspect", "pyi_rth_pkgutil",
@@ -41,7 +49,7 @@ def package(exe):
         name + ":" + sha256(data).hexdigest() for name, data in files.items()
         if name.startswith("LICENSES/")]
     digest = sha256("\n".join(inventory).encode()).hexdigest()
-    if digest != "b6d97e80f5bbc315f56fbb1ede9b2730a4c2859ea65c9823bbe5d6f36658ec2a":
+    if digest != "be18944a29ea3915f4430031f92acdac577b4c3f3eedbf48dcd773b31749c420":
         raise ValueError(f"Review notices for changed inventory: {digest}")
     if not all(files.values()):
         raise ValueError("Empty file in distribution")

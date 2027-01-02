@@ -2,7 +2,7 @@
 
 Лицензия MIT пульта находится в [LICENSE](LICENSE). У сторонних компонентов свои условия. При передаче архива сохраняйте папку [LICENSES](LICENSES) и этот файл.
 
-Inventory of the Windows build from its CArchive (129 entries), embedded PYZ (562 modules), build tables and installed distributions. The [license directory](LICENSES) includes copyright notices and full open-source terms. Whitespace was normalized. Versions below refer to the distributing package where individual files have no version.
+Inventory of the Windows build from its CArchive (85 entries), embedded PYZ (562 modules), build tables and installed distributions. The [license directory](LICENSES) includes copyright notices and full open-source terms. Whitespace was normalized. Versions below refer to the distributing package where individual files have no version.
 
 ## Python packages
 
@@ -31,7 +31,7 @@ Component | Terms | Authors / maintainers | Included files
 
 The vendor prefix identifies copies in [setuptools](https://github.com/pypa/setuptools/tree/v84.2.1). Original placeholder copyright lines are preserved. Includes _distutils_hack, Python.Runtime.dll, ClrLoader.dll (x86/amd64, assembly 1.0.0.0) and _cffi_backend.
 
-* Proxy Tools metadata says MIT. The shipped code identifies BSD. We reproduce the [upstream two-clause notice](https://github.com/jtushman/proxy_tools/blob/master/LICENSE.txt). Confirm the discrepancy with upstream before relying on MIT.
+* Proxy Tools metadata says MIT. The shipped code identifies BSD. We reproduce the [upstream two-clause notice](https://github.com/jtushman/proxy_tools/blob/master/LICENSE.txt).
 * [PyInstaller](https://pyinstaller.org/en/stable/license.html) bootloader and loader use the exception in COPYING. Runtime hooks (inspect, pkgutil, multiprocessing, setuptools, tkinter) use [Apache-2.0](LICENSES/apache.txt). Default window icon comes from PyInstaller. Bootloader [zlib 1.3.2](https://github.com/pyinstaller/pyinstaller/tree/v6.22.3/bootloader/zlib) by Gailly and Adler uses [zlib terms](LICENSES/pi-LICENSE.txt). Build tooling including hooks-contrib 2026.11 and the webview collection hook is excluded from the runtime inventory.
 
 ## Python runtime and native dependencies
@@ -62,9 +62,6 @@ Unicode data 16.0.0 | [Unicode License V3, Unicode Inc.](LICENSES/ucd.txt) | [up
 * [domJSON 0.1.2](https://github.com/azaslavsky/domJSON), © 2013 Alex Zaslavsky, [MIT](LICENSES/dom2.txt) (upstream notice dated 2014).
 * [Native Promise Only 0.8.1](https://www.npmjs.com/package/native-promise-only/v/0.8.1), Kyle Simpson, [MIT](LICENSES/Native-Promise-Only.txt) per embedded header with standard MIT terms. [Symbol-ES6 0.1.2](https://www.npmjs.com/package/symbol-es6/v/0.1.2), © 2017–2018 Rousan Ali, [MIT](LICENSES/symbol-es6.txt). The IE compatibility snippets for EventTarget, CustomEvent and Array.isArray in polyfill.js have no separate version or clear standalone terms in the file.
 
-## Microsoft runtime redistribution review
+## Microsoft Visual C++ Runtime
 
-Microsoft Corporation retains rights in these proprietary Windows components. Verify redistribution rights before public distribution. Authenticode confirms origin only.
-
-* VCRUNTIME140.dll and VCRUNTIME140_1.dll 14.51.36247.0 came from the Python installation. Check the [redistributable list](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution) and [applicable license](https://visualstudio.microsoft.com/license-terms/vs2026-ga-visualcpp-v14-redist-runtime/).
-* ucrtbase.dll and 43 api-ms-win forwarders 10.0.26100.4654 came from a libheif tools directory on PATH. The SDK redistributable provenance and the distributor's entitlement remain unconfirmed. See [Universal CRT deployment](https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment?view=msvc-170). No libheif library was identified in the archive.
+VCRUNTIME140.dll and VCRUNTIME140_1.dll 14.51.36247.0 are supplied by the Python 3.14.8 installation. Microsoft Corporation's terms are included in [LICENSES/CPython.txt](LICENSES/CPython.txt) under “Additional Conditions for this Windows binary build”.
