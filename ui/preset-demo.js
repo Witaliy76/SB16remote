@@ -1,6 +1,7 @@
 window.presetDemo = (() => {
   const $ = s => document.querySelector(s);
   let en, state, row, modal, scene, slots, slotState={}, active, dirty, job, note='', timer, key;
+  let replaced="", fileBusy=false;
   let mode = "now";
   const t = (ru,eng) => en ? eng : ru;
   const factory = () => ({default:t("Обычный","Default"),flat:t("Чистый","Flat"),gentle:t("Мягкий","Gentle")});
@@ -151,7 +152,7 @@ window.presetDemo = (() => {
     muted:["Без звука","Silent"], timeout:["Нет события","No event"]
   };
   function reset(next) {
-    scene=next; job=null; note=""; clearTimeout(timer);
+    replaced="";fileBusy=false;scene=next; job=null; note=""; clearTimeout(timer);
     slots={user1:t("Мой звук","My sound"),user2:t("Вечер","Evening"),user3:""};
     if(scene.startsWith("file"))slots={user1:"Мой звук",user2:"Вечер",user3:scene==="fileLoud"?"Drunken scream":""};
     if(scene==="longName")for(const id in slots)slots[id]="Клиппер выключен";
@@ -173,7 +174,7 @@ window.presetDemo = (() => {
     modal.replaceChildren();modal.className="pr "+kind;
     const h=node(modal,"header","");
     node(h,"strong",title);
-    if(kind!=="writing")button(h,"×",close,"cross").ariaLabel=t("Закрыть","Close");
+    if(!fileBusy&&kind!=="writing")button(h,"×",close,"cross").ariaLabel=t("Закрыть","Close");
     modal.style.margin="";
     if(kind==="menu"){
       const pos=key.getBoundingClientRect();
@@ -193,10 +194,10 @@ window.presetDemo = (() => {
     button(f,t("Закрыть","Close"),close);
     if(retry)button(f,t("Повторить","Retry"),retry,"primary");
   }
-  function apply(id) {
+  function apply(id,alreadyPlaying=false) {
     if(!state.demo)return sendApply(id);
-    const select=()=>{active=id;dirty=false;close();paint()};
-    if(name(id).trim().toLowerCase()!=="drunken scream")return select();
+    const select=()=>{replaced="";active=id;dirty=false;close();paint()};
+    if(alreadyPlaying||name(id).trim().toLowerCase()!=="drunken scream")return select();
     const p=open(name(id),"pf");
     node(p,"p",t("Намного громче остальных. Убавь громкость. Слабый динамик можно сжечь","Much louder than the others. Turn the volume down. It can burn out a weak speaker"),"pf-alert");
     fileActions(p,t("Включить","Apply"),select);
@@ -227,7 +228,7 @@ window.presetDemo = (() => {
     node(p,"strong",name(id)+".json","pf-name");
     node(p,"p",dirty&&id===active?t("В файл попадёт сохранённый пресет без текущих правок.","The file will contain the saved preset without your current edits."):
       t("Сохраняется копия пресета из модуля.","Save a copy of the preset stored on the device."));
-    fileActions(p,fileSave(),()=>message(t("Демо","Demo"),t("Файл не создавался.","No file was created.")));
+    fileActions(p,saveLabel(),()=>message(t("Демо","Demo"),t("Файл не создавался.","No file was created.")));
   }
   function fileDemo() {
     const p=open(fileLoad(),"pf");
@@ -257,31 +258,46 @@ window.presetDemo = (() => {
       node(table,"span","→");
       node(table,"strong",value);
     }
-    if(items.some(([k])=>k===active))node(p,"p","✓ "+t("Этот пресет сейчас выбран. Звук не изменится, пока не включишь его снова.","This preset is selected. Sound will not change until you apply it again."));
+    if(set)node(p,"p",t("Прежние пресеты в этих ячейках пропадут. Нужные сначала сохрани в файл.","Existing presets in these slots will be lost. Save any you need to a file first."));
+    if(set&&items.some(([k])=>k===active))node(p,"p",t("Пресет с ✓ сейчас выбран. Звук не изменится, пока не включишь новый пресет.","The preset marked ✓ is selected. Sound stays the same until you apply a new preset."));
+    else if(items.some(([k])=>k===active))node(p,"p","✓ "+t("Этот пресет сейчас выбран. Звук не изменится, пока не включишь его снова.","This preset is selected. Sound will not change until you apply it again."));
     else node(p,"p",t("Загрузка не меняет звучание.","Loading does not change the sound."));
     node(p,"p",t("Останови музыку и подожди 3 секунды или включи Mute","Stop playback and wait 3 seconds, or mute"),"pf-alert");
-    fileActions(p,set?loadSetLabel():slots[id]?t("Заменить","Replace"):t("Загрузить","Load"),()=>writeDemo(items));
+    fileActions(p,set?t("Загрузить 3 пресета","Load 3 presets"):slots[id]?t("Заменить","Replace"):t("Загрузить","Load"),()=>writeDemo(items));
   }
   function writeDemo(items,i=0,verify=false){
     const [id,value]=items[i];
-    const p=open(t("Демо · запись","Demo · writing"),"pf");
-    node(p,"p",verify?t("Проверяю запись","Verifying"):t("Записываю ","Writing ")+(i+1)+t(" из "," of ")+items.length+": "+value);
-    node(p,"div","","pulse");
     if(!verify&&scene==="fileMusic"){
-      node(p,"p",t("Музыка играет. Останови музыку и подожди 3 секунды или включи Mute.","Playback is active. Stop playback and wait 3 seconds, or mute."),"pf-alert");
+      const p=open(t("Музыка играет","Playback active"),"pf");
+      node(p,"p",t("Останови музыку и подожди 3 секунды или включи Mute","Stop playback and wait 3 seconds, or mute"),"pf-alert");
       fileActions(p,t("Повторить","Retry"),()=>{scene="normal";writeDemo(items,i)});
       return;
     }
+    fileBusy=true;paint();
+    const p=open(t("Демо · запись","Demo · writing"),"pf");
+    node(p,"p",verify?t("Проверяю запись","Verifying"):t("Записываю ","Writing ")+(i+1)+t(" из "," of ")+items.length+": "+value);
+    node(p,"div","","pulse");
     setTimeout(()=>{
       if(!p.isConnected||!modal.open||!state.demo)return;
-      if(scene==="fileLost"&&i===Math.min(1,items.length-1))
-        return message(t("Связь потеряна","Disconnected"),t("Подтверждено: ","Verified: ")+i+" / "+items.length+t(". Результат записи в ячейку ",". Write result for slot ")+id.slice(-1)+t(" неизвестен."," is unknown."));
-      if(i===1&&scene==="fileFail")return message(t("Запись остановлена","Writing stopped"),t("Записано 1 из 3. Остальные не тронуты","1 of 3 saved. The rest are unchanged"));
+      if(scene==="fileLost"&&i===Math.min(1,items.length-1)||i===1&&scene==="fileFail")
+        return fileFailure(items,i,scene==="fileLost");
       if(!verify)return writeDemo(items,i,true);
+      if(active===id&&!replaced)replaced=name(id);
       slots[id]=value;paint();
       if(i+1<items.length)return writeDemo(items,i+1);
+      fileBusy=false;paint();
       message(t("Демо","Demo"),t("Сохранено. Звук не изменён","Saved. Sound is unchanged"));
     },850);
+  }
+  function fileFailure(items,i,unknown,reason=""){
+    fileBusy=false;paint();
+    const p=open(unknown?t("Связь потеряна","Disconnected"):t("Запись остановлена","Writing stopped"),"pf");
+    if(reason)node(p,"p",reason,"pf-alert");
+    for(const [[id,value],j] of items.map((item,j)=>[item,j])){
+      const status=j<i?t("записан","saved"):j===i&&unknown?t("неизвестно","unknown"):t("не тронут","unchanged");
+      node(p,"p",id.slice(-1)+" · "+value+" — "+status);
+    }
+    button(node(p,"footer",""),t("Закрыть","Close"),close);
   }
   function fileMenu(p){
     button(p,fileLoad(),fileDemo,"wide pf-load");
@@ -297,7 +313,7 @@ window.presetDemo = (() => {
       node(body,"small",label);
       for(const [id,value] of Object.entries(items)) {
         const r=node(body,"div","","item");
-        button(r,(active===id?"✓  ":"")+(value||vacant(id)),()=>choose(id),
+        button(r,(active===id&&!replaced?"✓  ":"")+(value||vacant(id)),()=>choose(id),
           (active===id?"selected":"")+(damaged(id)?" damaged":""),value?"":damaged(id)?t("Пресет не читается. Сюда можно записать новый","Preset is unreadable. You can save a new one here"):
           slotState[id]==="unknown"?t("Модуль не сообщил, занято ли место","The device did not report whether this slot is in use"):t("Пустое место","Empty slot")).dataset.slot=id;
         if(value)r.firstChild.title=value;
@@ -434,7 +450,7 @@ window.presetDemo = (() => {
     }else{
     slots[w.id]=w.op==="delete"?"":w.value;
     if(w.op==="delete"&&active===w.id){active=null;dirty=false}
-    if(w.now&&w.op==="save")apply(w.next||w.id);
+    if(w.now&&w.op==="save")apply(w.next||w.id,!w.next);
     }
     note=t("Сохранено","Saved");paint();
     clearTimeout(timer);timer=setTimeout(()=>{note="";paint()},2000);
@@ -442,9 +458,18 @@ window.presetDemo = (() => {
   function paint(){
     const reason=!state.connected?t("Нет связи","Disconnected"):(!supported()||!state.demo&&(!cap(24)||!dp.meta?.slots))?t("Модуль не умеет сохранять","Device cannot save"):
       state.link?.can_write===false||!state.demo&&!dp.can_apply?t("Нет права записи","No write permission"):"";
-    const label=name(active);key.classList.toggle("modified",dirty);
-    if(key.textContent!==label)key.textContent=label;key.title=label;key.disabled=!supported()||applying||!!job&&!job.deferred;
-    row.querySelector(".pr-save").disabled=!!reason||applying||!!job&&!job.deferred;
+    const label=replaced?replaced+t(" · заменён"," · replaced"):name(active);key.classList.toggle("modified",dirty);
+    key.classList.toggle("replaced",!!replaced);
+    if(key.textContent!==label){
+      key.textContent=label;
+      if(replaced){
+        key.replaceChildren();
+        node(key,"b",replaced);
+        node(key,"em",label.slice(replaced.length));
+      }
+    }
+    key.title=label;key.disabled=!supported()||applying||fileBusy||!!job&&!job.deferred;
+    row.querySelector(".pr-save").disabled=!!reason||applying||fileBusy||!!job&&!job.deferred;
     row.querySelector(".pr-save").title=reason||t("Выбери место и имя для сохранения текущих настроек на модуле.","Choose a slot and name to save the current settings on the device.");
     const status=row.querySelector("span");
     status.textContent=note.length>20?t("Ждёт паузы","Waiting for pause"):note;
@@ -506,7 +531,7 @@ window.presetDemo = (() => {
       document.body.classList.add("preset-demo");
       if(!row){
         row=$(".pr-row");
-        modal=node(document.body,"dialog","","pr");modal.oncancel=e=>{if(job&&!job.deferred)e.preventDefault()};
+        modal=node(document.body,"dialog","","pr");modal.oncancel=e=>{if(fileBusy||job&&!job.deferred)e.preventDefault()};
       }
       row.replaceChildren();
       key=button(row,"",menu,"pr-name");

@@ -89,3 +89,9 @@ dialog.pr.pf{width:min(466px,94vw)}
 .pr.pf .pf-grid span{padding:5px 0}
 .pr.pf footer button:focus-visible{outline:2px solid #79e1cb;outline-offset:2px}
 dialog.pr.menu:has(.pf-set){max-height:calc(100vh - 74px);overflow-y:auto}
+
+@media(max-height:540px){.pr.pf p{margin:6px 0;font-size:14px}.pr.pf section{padding:9px 14px}.pr.pf footer{margin-top:8px;padding-top:8px}}
+
+.pr-row .pr-name.replaced{padding-block:0;line-height:13px;font-size:12px}
+.pr-name.replaced b,.pr-name.replaced em{display:block;overflow:hidden;text-overflow:ellipsis;font-style:normal}
+.pr-name.replaced em{color:#ffcb83}
