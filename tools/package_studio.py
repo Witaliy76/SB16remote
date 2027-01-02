@@ -64,7 +64,7 @@ def package(exe):
         name + ":" + sha256(data).hexdigest() for name, data in files.items()
         if name.startswith("LICENSES/")]
     digest = sha256("\n".join(inventory).encode()).hexdigest()
-    if digest != "be18944a29ea3915f4430031f92acdac577b4c3f3eedbf48dcd773b31749c420":
+    if digest != "4c458d7cd70b5aa1af88d7356bff17173d1580b4531e219491f3d4f29f291c19":
         raise ValueError(f"Review notices for changed inventory: {digest}")
     if not all(files.values()):
         raise ValueError("Empty file in distribution")
