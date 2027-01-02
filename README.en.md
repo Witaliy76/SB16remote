@@ -24,13 +24,20 @@ These screenshots show **Demo** mode with simulated readings. When connected, th
 
 ## What's new in 2027.01.02
 
-- **Device presets.** Select, save, rename or delete presets in the header. An orange dot marks unsaved changes. Wait for “Saved” before disconnecting power.
-- **Stereo+** adjusts the width of the stereo image. **Bass Punch** adds impact to bass hits.
-- **Adaptive EQ** gradually balances five frequency bands when stations change. Set the correction strength and preferred tone.
-- **Peaks / Limiter.** The pre-limiter controls low and high peaks separately. Density mode uses a clipper to trim short peaks. The final limiter stays active in all three modes.
-- **Spectrum** shows signal levels by frequency behind the EQ curve. Open **I²S** to check clocks and wiring or switch click repair on or off.
+Each new feature is described below with a screenshot.
 
-![I²S panel and simulated wiring results](docs/images/I2S-en.png)
+| New | What it is for |
+| --- | --- |
+| [Device presets](#presets-and-top-bar) | Keep your settings in the SB16 itself |
+| [Stereo+](#stereo--mono) | Make the stereo image wider or narrower |
+| [Adaptive EQ](#adaptive-eq) | Even out tonal differences between stations |
+| [Spectrum](#spectrum) | See signal level by frequency |
+| [Bass Punch](#bass-punch) | Bring back kick impact without raising all the bass |
+| [Pre-limiter](#pre-limiter) | Stop a bass hit from ducking the whole mix |
+| [Density](#density) | Make the sound louder and denser |
+| [I²S line](#is-line-wiring-and-clicks) | Check wiring, monitor clocks and repair clicks |
+
+Stereo+, Adaptive EQ, Bass Punch, the pre-limiter and Density are off in the factory presets. Turn on one at a time and compare by ear.
 
 [Release checks and limitations](docs/RELEASE_2027.01.02.md#english)
 
@@ -49,6 +56,42 @@ To try the controller without hardware, open PowerShell in the extracted folder.
 
 ## Controls and meters
 
+Each card shows the main controls. **Settings ›** or the gear icon opens the rest. The button to the left of the title turns the block on or off.
+
+### Presets and top bar
+
+- **Presets.** There are factory presets and three of your own, which you can save, rename and delete. An orange dot marks unsaved changes. Wait for “Saved” before disconnecting power.
+- **Loud** and **Night** quickly toggle loudness compensation and night mode. Their settings are in the Output card.
+- **DSP** turns off all processing, including the limiter, for a before-and-after comparison. Lower the amplifier volume first because the unprocessed sound may be much louder. The module’s processor load is shown next to it.
+- **I²S** opens the [line check](#is-line-wiring-and-clicks).
+
+Volume, balance and night mode are not part of a preset. The module stores them separately.
+
+### Stereo / Mono
+
+![Stereo+ with goniometer, width and channel correlation](docs/images/Stereo-Plus-en.png)
+
+**Stereo+** changes only the difference between the channels, so a centered voice stays in place. Nothing extra is lost when the result is summed to mono.
+
+- **Width.** 0% is mono, 100% is the original width and 200% is the maximum. Widening applies above 200 Hz.
+- **Auto** brings different songs to a similar width. At 0%, only the manual setting applies.
+- **Mono bass** centers everything below 120 Hz.
+
+The **goniometer** draws the stereo image of the input. A vertical line is mono, a wide cloud is a wide image. **Correlation** near +1 means the channels are similar, below zero means they are out of phase. **Mono loss** shows how much is lost when the channels are summed.
+
+For a single speaker, select **Mono** to mix the channels. **Mono L** and **Mono R** send one channel to both speakers. If the channels are out of phase, **Polarity · Auto** reverses the right one in Mono mode.
+
+### Adaptive EQ
+
+![Adaptive EQ correcting five bands](docs/images/Adaptive-EQ-en.png)
+
+One station sounds dull, another harsh. Adaptive EQ measures five bands and slowly brings them to a common balance. A bar above zero means the band is boosted, below zero means it is cut.
+
+- **Amount** sets how much to correct. **Soft — Bright** sets the overall character.
+- **Band targets** let you choose your own balance, such as more bass.
+- **Max Boost** and **Max Cut** limit the correction. **Protection** quickly removes the boost if a band suddenly jumps in level.
+- **Calm** changes the tone less noticeably. **Fast** adapts to a new station sooner.
+
 ### Tone / EQ
 
 ![Eight EQ sections with HPF, Tilt and LPF](docs/images/EQ-Panels-en.png)
@@ -59,11 +102,21 @@ Adjust frequency, gain and Q for six parametric bands. The other two sections ar
 - **HPF** cuts low rumble. **LPF** softens the top end. For fine frequency adjustments, focus the control and hold Shift while scrolling.
 - **Tilt** shifts the overall balance. Move left for a warmer sound or right for a brighter one.
 
-### AGC
+### Spectrum
+
+![64-band spectrum behind the EQ curve](docs/images/Spectrum-en.png)
+
+**Spectrum** in the Tone / EQ card draws the signal level from 20 Hz to 20 kHz behind the curve. It helps you find a hum or see whether a recording has any top end. It is measured after processing and before the volume control, and it does not change the sound.
+
+- Choose the view in the EQ settings window. **64** bands show more detail, **32** look calmer and **Fill** shows the overall shape.
+- Short marks above the bars hold recent **peaks**.
+- The spectrum uses the right scale in dBFS. The left scale belongs to the EQ curve.
+
+### AGC2
 
 ![AGC in Mid/Side mode](docs/images/AGC-MS-en.png)
 
-AGC lifts quiet passages and controls loud ones. Reduce **Amount** if the volume pumps noticeably. **Linked** shows low and high correction. In **M/S** each range has a Mid meter for the common signal and a Side meter for the difference between channels. Boost appears above zero and attenuation below.
+AGC2 lifts quiet passages and controls loud ones to even out songs and stations. Reduce **Amount** if the volume pumps noticeably. **Linked** shows low and high correction. In **M/S** each range has a Mid meter for the common signal and a Side meter for the difference between channels. Boost appears above zero and attenuation below.
 
 ### Multiband
 
@@ -73,23 +126,79 @@ Tame bass hits independently of vocals. **Eco** uses three bands, **Normal** fou
 
 > The dashboard **Compression** control updates active thresholds one at a time. If only some writes are confirmed, check each threshold before adjusting again. Accepted changes remain in effect.
 
+### Bass Punch
+
+![Bass Punch with hit and auto meters](docs/images/Bass-Punch-en.png)
+
+Bass Punch detects a sudden jump in level and boosts only that. A steady hum is left alone, so the kick hits harder without making the bass boomy.
+
+- **Strength.** 50% boosts a hit by up to 6 dB, 100% by up to 12 dB. The **Hit** meter shows the current boost.
+- **Low only** responds to bass hits. **All hits** also responds to other sharp sounds, such as a snare.
+- **Auto** reduces the effect when hits are already strong or there is no bass, as in speech. **Response** sets how fast it adapts.
+
+Turning it on can lower the level by up to 3 dB. This headroom keeps the limiter from cutting the hit back down.
+
 ### Peaks / Limiter
+
+The card has three modes: **Limiter**, **Pre-limiter** and **Density**. The final limiter works in all three. The other two add a stage before it and cannot be used together.
+
+#### Limiter
 
 ![Peak limiting and gain reduction](docs/images/Limiter-en.png)
 
-**Ceiling** sets the limiter output limit. **GR** shows how much the limiter reduces peaks. Some modules require the limiter to stay enabled.
+The last protection before the volume control, it keeps peaks below a set level. **Ceiling** sets that level. The **Limiter** meter shows how much peaks are being reduced. **Release** sets how quickly the level recovers. On the SB16 the limiter is always on.
+
+The red **Clips** counter shows how many times overload protection was triggered. If it keeps rising, lower the ceiling or reduce the boost in other blocks.
+
+#### Pre-limiter
+
+![Pre-limiter with separate low and high meters](docs/images/Pre-Limiter-en.png)
+
+On a strong kick, an ordinary limiter turns everything down and the vocal dips. The pre-limiter splits the sound into low and high bands and reduces only the part that caused the peak.
+
+- **Threshold** sets where reduction starts. **Max reduction** sets how far it can go.
+- **Crossover** is the split between low and high. **Release** sets how quickly the level recovers.
+- **Difference** lets you hear what the block removes. Turn it off when you are done.
+
+#### Density
+
+![Density mode with the cut meter](docs/images/Density-en.png)
+
+A clipper raises the level and trims short peaks so that the music itself masks the distortion. The sound becomes louder and denser. The **Cut** meter shows how much is removed, and the line below shows the current boost.
+
+- **Boost limit** sets the maximum. The actual boost is automatic.
+- **Cleaner ↔ Louder** sets the character. If drum hits sound harsh, move it left or lower the boost limit.
+- **Quality.** Eco puts less load on the module. Normal follows the music more closely.
+
+This mode delays the audio by about 20 ms.
 
 ### Output
 
 ![Output meters and volume controls](docs/images/Output-en.png)
 
-**Normalization** matches average loudness across sources. **Loudness** maintains bass and treble at low volume. **Night Mode** reduces sudden jumps between quiet speech and loud jingles.
+- **Normalization** brings different stations to the same average loudness. The target is in LUFS: closer to zero is louder.
+- **Loudness** (the **Loud** button) keeps bass and treble audible at low volume. It has no effect at full volume.
+- **Night Mode** (the **Night** button) lifts quiet passages so you can follow speech without turning the volume up. It also has no effect at full volume.
+
+The card also has the main volume, channel balance and **Mute**.
+
+### I²S line: wiring and clicks
+
+![I²S line panel with wiring check and click repair](docs/images/I2S-Clicks-en.png)
+
+The **I²S** button in the top bar helps you check the link to the source if you hear crackling or no sound. It cannot tell clicks already present in a recording or broadcast from clicks caused by the wiring.
+
+- **Clocks.** The module constantly monitors the source clocks. The dot on the button changes color on a fault, and the panel shows when the last one occurred.
+- **Check wiring.** Play music and press the button. BCLK, LRCK and DIN each show **OK** (signal detected), **NO** (no signal) or **UNSURE** (inconclusive). DIN cannot be checked during silence.
+- **Click repair.** The module looks for short errors of one to three samples in a row and rebuilds the sound in their place. **Detected**, **Repaired** and **Too late** show the result. Clicks are not searched for while repair is off.
+
+> Click repair is experimental. It works at 44.1 and 48 kHz, delays the audio by about 50 ms and turns off when the module restarts. It does not repair small clicks or long dropouts, and it may sometimes mistake a sharp musical sound for a click. An audible benefit has not been confirmed yet. If the crackling is constant, check the wiring and common ground first.
 
 ## Tips and diagnostics
 
 - Hover over a meter or control for a hint at the bottom of the window.
 - **Edit history** shows recent parameter changes and module replies. **Logs** opens the event log.
-- **About** shows build and module information. Turn the amplifier down before comparing with Bypass if levels differ substantially.
+- **About** shows build and module information. If the level changes sharply when you turn processing off with **DSP**, turn the amplifier down first.
 
 ## Running from source
 
