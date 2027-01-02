@@ -2,25 +2,30 @@
 
 # SB16remote
 
-**Studio Green · 2027.01.02 · 2 January 2027 · Witaliy76**
+[![Controller](https://img.shields.io/github/v/release/Witaliy76/SB16remote?label=controller&color=2ea043)](https://github.com/Witaliy76/SB16remote/releases/latest)
+[![Firmware](https://img.shields.io/github/v/release/Witaliy76/SB16?label=firmware&color=2ea043)](https://github.com/Witaliy76/SB16/releases/latest)
+![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078d4)
+![Languages: RU, EN](https://img.shields.io/badge/languages-RU%20%7C%20EN-555)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-SB16remote controls the [SB16 audio processor](https://github.com/Witaliy76/SB16). Connect the module over USB, play a familiar track on your I²S source and adjust the sound as you listen. The module handles audio processing.
+**The controller for the [SB16 audio processor](https://github.com/Witaliy76/SB16/blob/main/README.en.md).** Connect the module over USB, play some familiar music and tune the sound as you listen. You hear every change right away and see it on the meters.
 
-The new features, including the spectrum and I²S panel, require **SB16 firmware 0.5.0**.
-
-> **Important. Updating from any version earlier than 0.5.0 erases the settings and presets on the module.** Write down your settings or take screenshots before flashing.
-
-[SB16 firmware](https://github.com/Witaliy76/SB16/releases/latest) · [Install in your browser](https://witaliy76.github.io/SB16/)
-
-Firmware archives no longer include the controller. [Download SB16remote for Windows x64 separately](https://github.com/Witaliy76/SB16remote/releases/latest/download/SB16remote-Windows-x64.zip).
-
-[Firmware and wiring guide in Russian](https://github.com/Witaliy76/SB16/blob/main/docs/FLASHING.md) · [English SB16 guide](https://github.com/Witaliy76/SB16/blob/main/README.en.md)
-
-**Language** · Use the menu next to About to select English, Русский or Automatic. The controller remembers your choice. You can switch languages while an editor is open.
+**[Download for Windows x64](https://github.com/Witaliy76/SB16remote/releases/latest/download/SB16remote-Windows-x64.zip)** · [Try it without a board](#quick-start) · [Install SB16 firmware from your browser](https://witaliy76.github.io/SB16/?lang=en)
 
 ![Studio Green dashboard with EQ and processing meters](docs/images/Dashboard-en.png)
 
-These screenshots show **Demo** mode with simulated readings. When connected, the controller gets parameters, meter readings and the frequency response from the module.
+- **Every block on one screen:** equalizer, automatic tone balance, AGC, multiband, bass punch, stereo width, limiter and volume.
+- **A live view of your sound:** 64-band spectrum, stereo image, levels and loudness in LUFS.
+- **Presets in the module.** Tune, save and disconnect the computer: SB16 does all the processing.
+- **Help where you need it.** Hover over a control for a plain-language hint at the bottom of the window.
+
+The screenshots show **Demo** mode with simulated readings. With a board connected, the controller shows real readings from the module.
+
+The new features, including the spectrum and I²S panel, require **SB16 firmware 0.5.0**. The controller is not included in the firmware archives. [SB16 setup guide](https://github.com/Witaliy76/SB16/blob/main/README.en.md) · [Flashing and wiring (Russian)](https://github.com/Witaliy76/SB16/blob/main/docs/FLASHING.md).
+
+> **Important. Updating from any version earlier than 0.5.0 erases the settings and presets on the module.** Write down your settings or take screenshots before flashing.
+
+**Language** can be changed in the menu next to About: English, Русский or Automatic. The controller remembers your choice.
 
 ## What's new in 2027.01.02
 
