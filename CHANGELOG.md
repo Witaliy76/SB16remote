@@ -1,9 +1,11 @@
 # SB16remote
 
-## Unreleased
+## 2027.01.02.1
 
 - Import and export SB16 presets as JSON. Preview the three destination slots before replacing them and verify each write by reading it back.
 - Include five preset files. Turn the volume down before applying Drunken scream to protect small speakers.
+- Read long presets completely: the wait restarts after every received part.
+- Show a separate message when the module does not answer a preset write.
 
 ## 2027.01.02
 

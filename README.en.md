@@ -27,7 +27,11 @@ The new features, including the spectrum and I²S panel, require **SB16 firmware
 
 **Language** can be changed in the menu next to About: English, Русский or Automatic. The controller remembers your choice.
 
-## What's new in 2027.01.02
+## What's new in 2027.01.02.1
+
+**[Presets on your computer](#presets-on-your-computer).** Save module presets to files and load them back. The archive includes five ready-made SB16 presets.
+
+### Added in 2027.01.02
 
 Each new feature is described below with a screenshot.
 
@@ -44,7 +48,7 @@ Each new feature is described below with a screenshot.
 
 Stereo+, Adaptive EQ, Bass Punch, the pre-limiter and Density are off in the factory presets. Turn on one at a time and compare by ear.
 
-[Release checks and limitations](docs/RELEASE_2027.01.02.md#english)
+[Release checks and limitations](docs/RELEASE_2027.01.02.1.md#english)
 
 ## Quick start
 
@@ -61,7 +65,7 @@ To try the controller without hardware, open PowerShell in the extracted folder.
 
 ## Presets on your computer
 
-The distribution with this feature contains five JSON files in `SB16-presets` next to the EXE. All five were tested on a PC at 44.1 kHz. None has been verified on hardware yet.
+The archive contains five JSON files in `SB16-presets` next to the EXE. All five were tested on a PC at 44.1 kHz. Радио, Малая колонка and Drunken scream were written to a module with firmware 0.5.0 and read back. Only Радио and Малая колонка have been checked by ear there.
 
 | Preset | Purpose | File |
 |---|---|---|
