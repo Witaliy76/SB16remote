@@ -236,6 +236,7 @@ window.presetDemo = (() => {
       busy:t("Модуль занят. Останови музыку или включи Mute и повтори.","Device busy. Stop playback or mute and retry."),
       disconnected:t("Связь потеряна","Disconnected"),
       mismatch:t("Проверка записи не пройдена","Verification failed"),
+      no_response:t("Модуль не ответил. Повтори запись.","Device did not respond. Retry."),
       rejected:t("Модуль отклонил запись","Device rejected the write"),
       file:t("Проверь файл и доступ к нему","Check file contents and permissions"),
       size:t("Проверь размер и содержимое пресета","Check preset size and contents"),

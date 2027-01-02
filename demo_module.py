@@ -1340,23 +1340,29 @@ class FakeModule:
         )
         self._queue_frame(codec.MSG_EVENT, payload)
 
-    def _apply_preset_body(self, body: bytes) -> None:
+    def _preset_targets(self, body):
         frame = proto_v1.decode_preset_content(body)
-        by_id = {p.param_id: i for i, p in enumerate(self._params)}
         enabled = {r.name: r.on for r in frame.blocks()}
         for i, slot in enumerate(demo_chain.slot_names(self._chain)):
             if self._slot_flags[i] & proto_v1.SLOT_FLAG_CAN_DISABLE:
-                self._slot_flags[i] &= ~proto_v1.SLOT_FLAG_ENABLED
+                flags = self._slot_flags[i] & ~proto_v1.SLOT_FLAG_ENABLED
                 if enabled.get(slot):
-                    self._slot_flags[i] |= proto_v1.SLOT_FLAG_ENABLED
+                    flags |= proto_v1.SLOT_FLAG_ENABLED
+                yield self._slot_flags, i, flags
+        values = {r.name: float(r.value) for r in frame.params() if r.value is not None}
         for i, param in enumerate(self._params):
             if not param.param_id.startswith("out.night_") and param.param_id not in (
                     "out.volume", "out.balance", "out.mute"):
-                self._values[i] = param.default
-        for rec in frame.params():
-            idx = by_id.get(rec.name)
-            if idx is not None and rec.value is not None:
-                self._values[idx] = float(rec.value)
+                yield self._values, i, values.get(param.param_id, param.default)
+
+    def _preset_dirty(self):
+        stored = self._preset_store.get(self._active_preset)
+        return bool(stored) and any(struct.pack("<f", vector[i]) != struct.pack("<f", target)
+                                    for vector, i, target in self._preset_targets(stored[1]))
+
+    def _apply_preset_body(self, body: bytes) -> None:
+        for vector, i, target in self._preset_targets(body):
+            vector[i] = target
         self._revision = (self._revision + 1) & 0xFFFFFFFF
 
     def _handle_get_preset_list(self, f: codec.Frame) -> None:
@@ -1382,7 +1388,7 @@ class FakeModule:
                 slots += struct.pack("<B16sB", number, pid, pid in self._preset_store)
                 committed += struct.pack("<B16sI", number, bytes(16), 0)
             active = bytes([int(any(self._active_preset))]) + self._active_preset
-            active += bytes(36) + struct.pack("<HI", 0, self._revision)
+            active += bytes(34) + bytes([self._preset_dirty(), 0]) + struct.pack("<HI", 0, self._revision)
             for tag, field in enumerate((slots, active, bytes(35), committed), 64):
                 payload += bytes([tag, len(field)]) + field
         if f.flags & codec.FLAG_WANT_ACK:

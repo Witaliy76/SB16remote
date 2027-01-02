@@ -74,6 +74,39 @@ class Transfer(unittest.TestCase):
             self.assertTrue(self.b.save_preset_file(dm.DEMO_PRESET_A_ID.hex())["cancelled"])
         self.assertFalse(self.m.preset_commits)
 
+    def test_no_response_before_commit(self):
+        for phase in ("begin", "chunk"):
+            with self.subTest(phase=phase), patch.object(self.m, "_handle_preset_" + phase):
+                result = self.b.upload_presets(self.items(True))
+                self.assertEqual(result["error"], "no_response", result)
+                self.assertFalse(result["unknown"])
+                self.assertEqual(result["done"], [])
+                self.assertEqual(self.m.preset_commits, 0)
+
+    def test_dirty_after_reconnect(self):
+        b = self.b
+        pid = dm.DEMO_USER_IDS[0].hex()
+        self.assertTrue(b.upload_presets(self.items(True))["ok"])
+        self.assertTrue(b.apply_device_preset(pid)["ok"])
+        self.wait(lambda d: d["status"] == "idle" and self.m._active_preset.hex() == pid)
+        self.wait(lambda d: d["can_apply"])
+        self.assertTrue(b.refresh_device_presets()["ok"])
+        self.wait(lambda d: d["status"] == "idle" and d.get("read_at"))
+        self.assertFalse(self.m._preset_dirty())
+        self.assertTrue(b.upload_presets(self.items()[:1])["ok"])
+        b.demo_action("unplug")
+        self.wait(lambda d: not d["can_apply"])
+        b.demo_action("replug")
+        self.wait(lambda d: d["can_apply"])
+        self.assertTrue(b.refresh_device_presets()["ok"])
+        self.wait(lambda d: d["status"] == "idle" and d.get("read_at"))
+        dp = b.get_device_presets()
+        self.assertEqual(dp["meta"]["active"], pid)
+        self.assertEqual(dp["meta"]["dirty"], 1)
+        self.assertIn("Радио", str(dp["items"]))
+        self.assertTrue(b.apply_device_preset(pid)["ok"])
+        self.wait(lambda d: not self.m._preset_dirty())
+
     def test_fail(self):
         self.m.preset_fail_slot = 2
         result = self.b.upload_presets(self.items())

@@ -222,6 +222,8 @@ class PresetFiles:
                         detail = answer.get("detail", "")
                         if not detail.startswith("commit unanswered"):
                             uncertain = detail == "disconnected"
+                            if detail.startswith(("begin unanswered", "chunk unanswered")):
+                                raise RuntimeError("no_response")
                             raise RuntimeError("busy" if "Mute" in detail or "BUSY" in detail
                                                else "disconnected" if uncertain else "rejected")
                         phase = "no_reply"
