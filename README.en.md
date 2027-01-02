@@ -8,7 +8,7 @@
 ![Languages: RU, EN](https://img.shields.io/badge/languages-RU%20%7C%20EN-555)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**The controller for the [SB16 audio processor](https://github.com/Witaliy76/SB16/blob/main/README.en.md).** Connect the module over USB, play some familiar music and tune the sound as you listen. You hear every change right away and see it on the meters.
+**The controller for the [SB16 audio processor](https://github.com/Witaliy76/SB16/blob/main/README.en.md), part of the DSP for ESP project (DFE).** The module takes audio over I²S; other sources are in development. Connect the module over USB, play some familiar music and tune the sound as you listen. You hear every change right away and see it on the meters.
 
 **[Download for Windows x64](https://github.com/Witaliy76/SB16remote/releases/latest/download/SB16remote-Windows-x64.zip)** · [Try it without a board](#quick-start) · [Install SB16 firmware from your browser](https://witaliy76.github.io/SB16/?lang=en)
 

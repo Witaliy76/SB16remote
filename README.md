@@ -8,7 +8,7 @@
 ![Языки: RU, EN](https://img.shields.io/badge/%D1%8F%D0%B7%D1%8B%D0%BA%D0%B8-RU%20%7C%20EN-555)
 [![Лицензия MIT](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-MIT-blue)](LICENSE)
 
-**Пульт для звукового процессора [SB16](https://github.com/Witaliy76/SB16).** Подключи модуль по USB, включи знакомую музыку и настраивай звук на ходу. Каждое изменение сразу слышно и видно на шкалах.
+**Пульт для звукового процессора [SB16](https://github.com/Witaliy76/SB16), часть DSP for ESP project (DFE).** Модуль принимает звук по I²S, другие источники в разработке. Подключи модуль по USB, включи знакомую музыку и настраивай звук на ходу. Каждое изменение сразу слышно и видно на шкалах.
 
 **[Скачать для Windows x64](https://github.com/Witaliy76/SB16remote/releases/latest/download/SB16remote-Windows-x64.zip)** · [Попробовать без платы](#быстрый-старт) · [Поставить прошивку SB16 из браузера](https://witaliy76.github.io/SB16/?lang=ru)
 
