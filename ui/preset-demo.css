@@ -74,3 +74,18 @@ dialog.pr{box-sizing:border-box;width:min(424px,94vw);max-height:95vh;background
 .pr-select{width:42px}
 .pr-select.portSelect{width:60px}
 }
+
+dialog.pr.pf{width:min(466px,94vw)}
+.pr.pf p{margin:12px 0}
+.pr.pf .pf-alert{background:#33291a;color:#ffcf8e;border-left:3px solid #ecaa46;padding:9px 12px;border-radius:4px}
+.pr.pf .pf-name,.pr.pf .pf-slot span,.pr .pf-load,.pr .pf-set{color:#8bf4d1}
+.pr.pf .pf-name{font-size:19px}
+.pr.pf .pf-path{color:#aac7bb;font-size:13px}
+.pr.pf .pf-slot{text-align:left}
+.pr.pf .pf-slot span{float:right}
+.pr.pf .pf-grid{display:grid;grid-template-columns:18px 1fr 16px 1.24fr;gap:1px 7px;align-items:center;background:#101815;padding:8px 10px;border-radius:6px;overflow-wrap:anywhere}
+.pr.pf .pf-grid small{margin:0 0 4px}
+.pr.pf .pf-grid strong{color:#82efca;font-weight:600}
+.pr.pf .pf-grid span{padding:5px 0}
+.pr.pf footer button:focus-visible{outline:2px solid #79e1cb;outline-offset:2px}
+dialog.pr.menu:has(.pf-set){max-height:calc(100vh - 74px);overflow-y:auto}

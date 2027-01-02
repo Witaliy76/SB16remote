@@ -137,6 +137,10 @@ window.presetDemo = (() => {
     }catch{if(job?.token===token)reject()}
   }
   const scenarios = {
+    fileLoad:["Загрузка файла","File import"], fileReplace:["Замена","Replace slot"],
+    fileUnknown:["Незнакомые параметры","Unknown parameters"], fileMusic:["Музыка играет","Playback active"],
+    fileFail:["Сбой на втором","Second slot fails"], fileLost:["Обрыв записи","Upload disconnect"],
+    fileLoud:["Громкий пресет","Loud preset"],
     longName:["Длинное имя","Long name"],normal:["Обычная запись","Success"], slow:["Долгая запись","Long write"],
     fail:["Ошибка","Failure"], lost:["Обрыв связи","Disconnect"], pause:["В паузе","Deferred"],
     wait:["После запуска","Startup delay"], busyWait:["Занято · пауза","Busy · pause"],
@@ -149,6 +153,7 @@ window.presetDemo = (() => {
   function reset(next) {
     scene=next; job=null; note=""; clearTimeout(timer);
     slots={user1:t("Мой звук","My sound"),user2:t("Вечер","Evening"),user3:""};
+    if(scene.startsWith("file"))slots={user1:"Мой звук",user2:"Вечер",user3:scene==="fileLoud"?"Drunken scream":""};
     if(scene==="longName")for(const id in slots)slots[id]="Клиппер выключен";
     if(scene==="full") slots.user3=t("Студия","Studio");
     if(scene==="empty") for(const id in slots) slots[id]="";
@@ -190,7 +195,11 @@ window.presetDemo = (() => {
   }
   function apply(id) {
     if(!state.demo)return sendApply(id);
-    active=id;dirty=false;close();paint();
+    const select=()=>{active=id;dirty=false;close();paint()};
+    if(name(id).trim().toLowerCase()!=="drunken scream")return select();
+    const p=open(name(id),"pf");
+    node(p,"p",t("Намного громче остальных. Убавь громкость. Слабый динамик можно сжечь","Much louder than the others. Turn the volume down. It can burn out a weak speaker"),"pf-alert");
+    fileActions(p,t("Включить","Apply"),select);
   }
   function choose(id) {
     if(!dirty)return apply(id);
@@ -202,6 +211,81 @@ window.presetDemo = (() => {
     button(f,t("Не сохранять","Discard"),()=>apply(id));
     button(f,t("Сохранить","Save"),()=>user(active)&&slots[active]?
       start({op:"save",id:active,value:name(active),next:id,now:immediate()}):edit("save",null,id),"primary",!state.demo&&!cap(24)?unsupported():"");
+  }
+  // Screen prototype. No file I/O, bridge calls or changes to the sound.
+  const fileSet = ["Радио","Маленькая колонка","Drunken scream"];
+  const fileLoad = () => t("Загрузить из файла…","Load from file…");
+  const fileSave = () => t("Сохранить в файл…","Save to file…");
+  const install = () => t("Поставить комплект SB16","Install SB16 set");
+  function fileActions(body,label,fn) {
+    actions(body,label,fn);
+    body.querySelector("footer button").focus({preventScroll:true});
+  }
+  function exportDemo(id) {
+    const p=open(fileSave(),"pf");
+    node(p,"small",t("Файл JSON · демо","JSON file · demo"));
+    node(p,"strong",name(id)+".json","pf-name");
+    node(p,"p",dirty&&id===active?t("В файл попадёт сохранённый пресет без текущих правок.","The file will contain the saved preset without your current edits."):
+      t("Сохраняется копия пресета из модуля.","Save a copy of the preset stored on the device."));
+    fileActions(p,fileSave(),()=>message(t("Демо","Demo"),t("Файл не создавался.","No file was created.")));
+  }
+  function fileDemo() {
+    const p=open(fileLoad(),"pf");
+    node(p,"small",t("Пример файла · демо","Sample file · demo"));
+    node(p,"strong","Витрина","pf-name");
+    node(p,"div","default.json","pf-path");
+    node(p,"p",t("Выбери место в модуле","Choose a device slot"));
+    for(const [id,value] of Object.entries(slots)){
+      const b=button(p,id.slice(-1)+"　"+(value||vacant(id)),()=>confirmFiles([[id,"Витрина"]]),"wide pf-slot");
+      if(active===id)node(b,"span",t("Выбран","Selected"));
+    }
+  }
+  function confirmFiles(items,accepted=false){
+    const set=items.length>1, id=items[0][0];
+    if(!set&&!accepted&&scene==="fileUnknown"){
+      const p=open(t("Незнакомые параметры","Unknown parameters"),"pf");
+      node(p,"p",t("Модуль не знает: ","Device does not recognize: ")+"tone.extra, bass.extra","pf-alert");
+      fileActions(p,t("Загрузить без них","Load without them"),()=>confirmFiles(items,true));
+      return;
+    }
+    const p=open(set?install():slots[id]?t("Заменить «","Replace “")+name(id)+t("»?","”?"):t("Загрузить пресет?","Load preset?"),"pf");
+    const table=node(p,"div","","pf-grid");
+    for(const text of ["№",t("Сейчас","Current"),"",t("После записи","After writing")])node(table,"small",text);
+    for(const [key,value] of items){
+      node(table,"span",key.slice(-1));
+      node(table,"span",(key===active?"✓ ":"")+(slots[key]||vacant(key)));
+      node(table,"span","→");
+      node(table,"strong",value);
+    }
+    if(items.some(([k])=>k===active))node(p,"p","✓ "+t("Этот пресет сейчас выбран. Звук не изменится, пока не включишь его снова.","This preset is selected. Sound will not change until you apply it again."));
+    else node(p,"p",t("Загрузка не меняет звучание.","Loading does not change the sound."));
+    node(p,"p",t("Останови музыку и подожди 3 секунды или включи Mute","Stop playback and wait 3 seconds, or mute"),"pf-alert");
+    fileActions(p,set?t("Поставить комплект","Install set"):slots[id]?t("Заменить","Replace"):t("Загрузить","Load"),()=>writeDemo(items));
+  }
+  function writeDemo(items,i=0,verify=false){
+    const [id,value]=items[i];
+    const p=open(t("Демо · запись","Demo · writing"),"pf");
+    node(p,"p",verify?t("Проверяю запись","Verifying"):t("Записываю ","Writing ")+(i+1)+t(" из "," of ")+items.length+": "+value);
+    node(p,"div","","pulse");
+    if(!verify&&scene==="fileMusic"){
+      node(p,"p",t("Музыка играет. Останови музыку и подожди 3 секунды или включи Mute.","Playback is active. Stop playback and wait 3 seconds, or mute."),"pf-alert");
+      fileActions(p,t("Повторить","Retry"),()=>{scene="normal";writeDemo(items,i)});
+      return;
+    }
+    setTimeout(()=>{
+      if(!p.isConnected||!modal.open||!state.demo)return;
+      if(scene==="fileLost"&&i===Math.min(1,items.length-1))
+        return message(t("Связь потеряна","Disconnected"),t("Подтверждено: ","Verified: ")+i+" / "+items.length+t(". Результат записи в ячейку ",". Write result for slot ")+id.slice(-1)+t(" неизвестен."," is unknown."));
+      if(i===1&&scene==="fileFail")return message(t("Запись остановлена","Writing stopped"),t("Записано 1 из 3. Остальные не тронуты","1 of 3 saved. The rest are unchanged"));
+      if(!verify)return writeDemo(items,i,true);
+      slots[id]=value;paint();
+      if(i+1<items.length)return writeDemo(items,i+1);
+      message(t("Демо","Demo"),t("Сохранено. Звук не изменён","Saved. Sound is unchanged"));
+    },850);
+  }
+  function fileMenu(p){
+    button(p,fileLoad(),fileDemo,"wide pf-load");
+    button(p,install(),()=>confirmFiles(fileSet.map((v,i)=>["user"+(i+1),v])),"wide pf-set");
   }
   function menu() {
     const body=open(t("Пресеты","Presets"),"menu");
@@ -221,13 +305,19 @@ window.presetDemo = (() => {
           r.firstChild.disabled=true;
           r.firstChild.title=t("Нет права записи","No write permission");
         }
+        if(state.demo&&!user(id))button(r,"•••",()=>{
+          const p=open(value);
+          button(p,fileSave(),()=>exportDemo(id),"wide");
+        },"pf-more");
         if(user(id)&&value)button(r,"•••",()=>{
           const p=open(value);
           button(p,t("Переименовать","Rename"),()=>edit("rename",id),"wide",(scene==="old"||!state.demo&&!cap(26))?unsupported():"");
           button(p,t("Удалить","Delete"),()=>edit("delete",id),"wide danger");
+          if(state.demo)button(p,fileSave(),()=>exportDemo(id),"wide");
         },"more",!state.demo&&!dp.can_apply?t("Нет права записи","No write permission"):"");
       }
     }
+    if(state.demo)fileMenu(body);
     button(body,t("Вернуть как было","Revert changes"),()=>apply(active),"wide",dirty&&active&&!damaged(active)&&(state.demo||dp.can_apply)?"":t("Нет изменений","No changes"));
   }
   const unsupported=()=>t("Нет в этой прошивке","Unavailable in this firmware");
