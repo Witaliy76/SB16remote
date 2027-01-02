@@ -205,6 +205,8 @@ The **I²S** button in the top bar helps you check the link to the source if you
 - **Edit history** shows recent parameter changes and module replies. **Logs** opens the event log.
 - **About** shows build and module information. If the level changes sharply when you turn processing off with **DSP**, turn the amplifier down first.
 
+Post questions, ideas and good settings in [Discussions](https://github.com/Witaliy76/SB16remote/discussions).
+
 ## Running from source
 
 On Windows with Python 3.14 and WebView2, open PowerShell in the project root.
