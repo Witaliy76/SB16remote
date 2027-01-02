@@ -2735,6 +2735,12 @@ class PultTransport:
             if reader.phase == device_presets.PresetContentReader.FAILED:
                 self._fail_preset_job("preset read failed")
                 return
+            # A new page restarts the wait: a full snapshot takes more pages than retries.
+            pages = reader.page_count
+            if pages != self._preset_pages:
+                self._preset_pages = pages
+                self._preset_attempts = 0
+                self._preset_deadline = 0.0
             if reader.phase == device_presets.PresetContentReader.IDLE:
                 payload = reader.start()
             else:

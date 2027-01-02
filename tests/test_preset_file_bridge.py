@@ -74,6 +74,25 @@ class Transfer(unittest.TestCase):
             self.assertTrue(self.b.save_preset_file(dm.DEMO_PRESET_A_ID.hex())["cancelled"])
         self.assertFalse(self.m.preset_commits)
 
+    def test_export_full_snapshot(self):
+        """A snapshot of every parameter spans more pages than the retry limit."""
+        params = {p.param_id: p.default for p in self.m._params}
+        body = pf.to_content({"blocks": {}, "params": params})
+        for k in range(200):
+            if len(body) > 3000:
+                break
+            params["long.parameter_%03d" % k] = 1.0
+            body = pf.to_content({"blocks": {}, "params": params})
+        self.assertGreater(len(body), 3 * 496)
+        pid = dm.DEMO_PRESET_A_ID
+        name = self.m._preset_store[pid][0]
+        self.m._preset_store[pid] = (name, body, *self.m._preset_store[pid][2:])
+        with tempfile.TemporaryDirectory() as d:
+            self.b._pick_save = lambda filename: Path(d) / "full.json"
+            result = self.b.save_preset_file(pid.hex())
+            self.assertTrue(result.get("ok"), result)
+            self.assertEqual(len(pf.read(Path(d) / "full.json")["params"]), len(params))
+
     def test_no_response_before_commit(self):
         for phase in ("begin", "chunk"):
             with self.subTest(phase=phase), patch.object(self.m, "_handle_preset_" + phase):

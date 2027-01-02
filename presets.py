@@ -570,6 +570,10 @@ class PresetContentReader:
         self.phase = self.IDLE
         self._pieces: List[proto_v1.PresetDataFrame] = []
 
+    @property
+    def page_count(self) -> int:
+        return len(self._pieces)
+
     def start(self) -> bytes:
         self.phase = self.READING
         self._pieces = []
