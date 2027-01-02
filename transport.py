@@ -219,6 +219,10 @@ class PultTransport:
         self._preset_slot_states: dict = {}
         self._preset_probe_queue: list = []
         self._preset_probe_event: dict = {}
+        self._upload = device_presets.PresetTransfer(
+            self._send_upload, clock=self._clock, on_done=self._upload_done,
+            on_error=self._upload_error)
+        self._upload_phase = None
         self._preset_job: Optional[str] = None
         self._preset_read_seq: Optional[int] = None
         self._preset_deadline = 0.0
@@ -477,6 +481,32 @@ class PultTransport:
             self._preset_job = "read"
             self._preset_apply_id = bytes(preset_id)
             return True
+
+    def request_preset_upload(self, preset_id, name, content):
+        with self._lock:
+            meta = getattr(self, "_preset_metadata", {})
+            if (self._preset_job is not None or not self._preset_op_ready()
+                    or not self._can_write or (not getattr(self._link, "implicit_session", False)
+                    and self._granted_role < proto_v1.ROLE_ADMIN)
+                    or meta.get("pending_flags", 0) & 1
+                    or not any(r["id"] == preset_id.hex() for r in meta.get("slots", []))
+                    or not 0 < len(content) <= meta.get("max_size", 0)):
+                return False
+            self._upload.start(self._clock(), preset_id, name, content)
+            self._preset_job = "upload"
+            return True
+
+    def _send_upload(self, kind, payload, want_ack, seq):
+        return self._send_frame(kind, payload, codec.FLAG_WANT_ACK if want_ack else 0, seq=seq)
+
+    def _upload_done(self, stored):
+        self._preset_slot_states.pop(stored.preset_id.hex(), None)
+        self._clear_preset_job()
+        self._safe_cb("on_device_presets", {"kind": "upload_done", "id": stored.preset_id.hex()})
+
+    def _upload_error(self, detail):
+        self._clear_preset_job()
+        self._safe_cb("on_device_presets", {"kind": "upload_error", "detail": detail})
 
     def request_preset_store(self, op, pid, token, name, now):
         with self._lock:
@@ -895,7 +925,7 @@ class PultTransport:
         model = self._model
         if model is not None and model.request_outstanding:
             count += 1
-        if self._preset_read_seq is not None:
+        if self._preset_read_seq is not None or self._upload.waiting:
             count += 1
         if self._meter_read_wanted and self._meter_read_seq is not None:
             count += 1
@@ -2499,6 +2529,8 @@ class PultTransport:
     # ---- device presets (§26; user-initiated, one op at a time) ----------
 
     def _clear_preset_job(self) -> None:
+        self._upload.stop()
+        self._upload_phase = None
         self._preset_job = None
         self._preset_read_seq = None
         self._preset_deadline = 0.0
@@ -2649,6 +2681,15 @@ class PultTransport:
         if not self._preset_op_ready():
             return
 
+        if job == "upload":
+            if self._ser is None or not self._can_write:
+                self._upload_error("disconnected")
+                return
+            if self._upload_phase != self._upload.phase:
+                self._upload_phase = self._upload.phase
+                self._safe_cb("on_device_presets", {"kind": "upload_progress", "phase": self._upload_phase})
+            self._upload.tick(now)
+            return
         if job == "store":
             if self._preset_deadline:
                 if now >= self._preset_deadline:
@@ -3138,6 +3179,8 @@ class PultTransport:
     def _handle_frame(self, f: codec.Frame) -> None:
         # The v1.0 handshake runs first (§1.1): it owns PING/PROTOCOL_INFO/
         # DEVICE_INFO/SESSION_OPEN and their ACKs until the link is agreed.
+        if self._preset_job == "upload" and self._upload.on_frame(f, self._clock()):
+            return
         if self._conn is not None:
             try:
                 consumed = self._conn.on_frame(f, self._clock())

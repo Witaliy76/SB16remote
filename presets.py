@@ -146,6 +146,10 @@ class PresetTransfer:
         )
         self._enter(BEGIN, now)
 
+    @property
+    def waiting(self):
+        return self._waiting_seq is not None
+
     def cancel(self) -> None:
         """Abandon the transfer; the stored preset keeps its previous content."""
         if self.phase in (IDLE, DONE, FAILED):

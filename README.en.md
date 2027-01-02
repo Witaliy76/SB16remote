@@ -59,6 +59,24 @@ To try the controller without hardware, open PowerShell in the extracted folder.
 .\SB16remote.exe --demo --volume-on-subscribe --demo-new-cards --demo-adaptive-eq --demo-peaks all
 ```
 
+## Presets on your computer
+
+The distribution with this feature contains five JSON files in `SB16-presets` next to the EXE. All five were tested on a PC at 44.1 kHz. None has been verified on hardware yet.
+
+| Preset | Purpose | File |
+|---|---|---|
+| Витрина | Showcase with Adaptive EQ, wider stereo and loudness compensation | [default.json](ui/factory_presets/default.json) |
+| Мягкий фон | Background listening with loudness compensation | [gentle.json](ui/factory_presets/gentle.json) |
+| Радио | Reduces differences in volume and tone across stations | [radio.json](ui/factory_presets/radio.json) |
+| Малая колонка | For a small driver around 5 cm with little output below 150 Hz. Select Mono for a single driver | [small_speaker.json](ui/factory_presets/small_speaker.json) |
+| Drunken scream | Prioritizes volume and bass over fidelity | [drunken_scream.json](ui/factory_presets/drunken_scream.json) |
+
+**Drunken scream is much louder than the others. Turn the volume down before applying it. It can burn out a weak speaker.** Renaming the preset can prevent the warning from appearing.
+
+Select **Save to computer…** to export the preset marked ✓, or use **•••** next to any stored preset. The file contains the saved settings. **Save** in the top bar writes settings to the device.
+
+**Load from computer…** opens the JSON picker followed by slot selection. **Load 3 SB16 presets…** replaces slots 1–3 with Радио, Малая колонка and Drunken scream in that order. Back up the presets you want to keep first. Stop playback and wait 3 seconds, or mute. Loading leaves the sound unchanged until you apply the preset.
+
 ## Controls and meters
 
 Each card shows the main controls. **Settings ›** or the gear icon opens the rest. The button to the left of the title turns the block on or off.

@@ -4,12 +4,26 @@ from pathlib import Path
 import argparse
 import zipfile
 
-from PyInstaller.archive.readers import CArchiveReader
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
+PRESET_FILES = ("default.json", "gentle.json", "radio.json",
+                "small_speaker.json", "drunken_scream.json")
+
+
+def preset_files(archive):
+    result = {}
+    for name in PRESET_FILES:
+        entry = "ui\\factory_presets\\" + name
+        source = (ROOT / "ui" / "factory_presets" / name).read_bytes()
+        if entry not in archive.toc or archive.extract(entry) != source:
+            raise ValueError(f"Missing or different embedded preset: {name}")
+        result["SB16-presets/" + name] = source
+    return result
+
+
 def package(exe):
+    from PyInstaller.archive.readers import CArchiveReader
     if exe.name != "SB16remote.exe":
         raise ValueError("Expected SB16remote.exe")
     archive = CArchiveReader(str(exe))
@@ -40,6 +54,7 @@ def package(exe):
         raise ValueError(f"Missing files: {required_files - entries}")
 
     files = {"SB16remote.exe": exe.read_bytes()}
+    files.update(preset_files(archive))
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         files[name] = (ROOT / name).read_bytes()
     for path in sorted((ROOT / "LICENSES").glob("*.txt")):

@@ -82,7 +82,10 @@ CONSOLE_SRC = "UART"
 DEMO_CONSOLE_PORT = "DEMO-CONSOLE"
 
 
-class PultBridge:
+from preset_file_bridge import PresetFiles
+
+
+class PultBridge(PresetFiles):
     """State + API exposed to the UI.
 
     Volume / mute / balance stay locked until the first DSP_VOLUME of the
@@ -127,6 +130,7 @@ class PultBridge:
         self.demo_new_cards = demo_new_cards
         self.demo_peaks = demo_peaks
         self._lock = threading.Lock()
+        self._init_files()
         self._window_minimized = False
         self._transport: Optional[tr.PultTransport] = None
         self._demo_module: Optional[FakeModule] = None
@@ -225,6 +229,7 @@ class PultBridge:
     def _fresh_state(self) -> Dict[str, Any]:
         return {
             "demo": self.demo,
+            "preset_simulator": self.demo_admin,
             "port_mode": "auto",
             "port_manual": "",
             "opened_port": "",
@@ -447,6 +452,8 @@ class PultBridge:
         kind = msg.get("kind")
         with self._lock:
             dp = self._state.setdefault("device_presets", self._fresh_device_presets())
+            if dp["status"] in ("upload", "export") and self._file_message(dp, msg):
+                return
             if kind == "invalidated":
                 fresh = self._fresh_device_presets()
                 fresh["selected_id"] = dp.get("selected_id") or ""

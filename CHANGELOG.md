@@ -1,5 +1,10 @@
 # SB16remote
 
+## Unreleased
+
+- Import and export SB16 presets as JSON. Preview the three destination slots before replacing them and verify each write by reading it back.
+- Include five preset files. Turn the volume down before applying Drunken scream to protect small speakers.
+
 ## 2027.01.02
 
 - Display the spectrum behind the EQ curve with 64 bands, 32 bands or a filled trace and optional peak markers.

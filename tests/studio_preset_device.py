@@ -87,6 +87,54 @@ with sync_playwright() as pw:
     n=js("calls.length")
     click(".pr .primary")
     assert js("calls.length")==n+1 and js("calls.at(-1)[0]")=="save" and js("calls.at(-1)[1]")=="bb"*16
+    js("recv({store_ack:{request_id:calls.at(-1)[2],result:0}})")
+    page.wait_for_timeout(700)
+    js("recv({storage:{request_id:calls.at(-1)[2],phase:3}})")
+    js("recv({apply_synced:true,status:'idle'})")
+    # Exercise every route to a loud preset with no device or real dialogs.
+    js("""async () => {
+        window.calls=[];
+        dp.meta.active='aa'.repeat(16);
+        dp.meta.dirty=1;
+        dp.meta.slots[1]={id:'bb'.repeat(16),populated:true,state:'ok'};
+        dp.items.push({id:'bb'.repeat(16),name:'  DRUNKEN SCREAM '});
+        await recv({read_at:40,status:'idle',apply_synced:false,storage:null,store_ack:null});
+    }""")
+    click(".pr-name")
+    click("[data-slot=user2]")
+    click(".pr footer button:nth-child(2)")
+    assert page.is_visible(".pf-alert") and not js("calls.length")
+    page.keyboard.press("Escape")
+    click(".pr-name")
+    click("[data-slot=user2]")
+    click(".pr .primary")
+    assert js("calls.at(-1)[0]")== "save"
+    js("recv({store_ack:{request_id:calls.at(-1)[2],result:0}})")
+    page.wait_for_timeout(700)
+    js("recv({storage:{request_id:calls.at(-1)[2],phase:3}})")
+    assert page.is_visible(".pf-alert") and js("calls.length")==1
+    page.keyboard.press("Escape")
+    js("dp.meta.active='bb'.repeat(16); recv({read_at:41})")
+    click(".pr-name")
+    click(".pr section > .wide:last-child")
+    assert page.is_visible(".pf-alert") and js("calls.length")==1
+    page.keyboard.press("Escape")
+    js("dp.meta.dirty=0;recv({read_at:42})")
+    click(".pr-name")
+    click("[data-slot=user2]")
+    assert page.is_visible(".pf-alert")
+    click(".pf .primary")
+    assert js("calls.at(-1)[0]")=="apply"
+    js("dp.meta.active='aa'.repeat(16);recv({apply_synced:true,read_at:43})")
+    click(".pr-save")
+    click(".pr .choices button:nth-child(2)")
+    click(".pr .primary")
+    click(".pr .primary")
+    js("recv({store_ack:{request_id:calls.at(-1)[2],result:0}})")
+    page.wait_for_timeout(700)
+    js("recv({storage:{request_id:calls.at(-1)[2],phase:3}})")
+    assert not page.is_visible(".pf-alert") and js("calls.at(-1)[0]")=="apply"
+    print("PASS loud preset warnings and already playing exception")
     assert not errors,errors
     print("PASS ordered save/apply, retry, WAIT_SAFE, BUSY x3, recovery, damaged slot")
     browser.close()

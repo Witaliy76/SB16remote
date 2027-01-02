@@ -199,6 +199,9 @@ def main(argv=None) -> int:
         background_color="#121417",
     )
 
+    from preset_file_bridge import _dialog
+    bridge._pick_open = lambda: _dialog(window)
+    bridge._pick_save = lambda name: _dialog(window, True, name)
     window.events.minimized += lambda: setattr(bridge, "_window_minimized", True)
     window.events.restored += lambda: setattr(bridge, "_window_minimized", False)
     window.events.maximized += lambda: setattr(bridge, "_window_minimized", False)

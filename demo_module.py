@@ -53,7 +53,11 @@ MONO_METERS = (
 DEMO_PRESET_A_ID = bytes(range(0x10, 0x20))
 DEMO_PRESET_B_ID = bytes(range(0x20, 0x30))
 DEMO_PRESET_MAX = 16
-DEMO_PRESET_MAX_SIZE = 4096
+DEMO_PRESET_MAX_SIZE = 8192
+DEMO_USER_IDS = tuple(bytes([i]) * 16 for i in range(1, 4))
+DEMO_FACTORY_IDS = {DEMO_PRESET_A_ID, DEMO_PRESET_B_ID} | {
+    (b"dfepreset" + name).ljust(16, b"\0") for name in (b"default", b"flat", b"gentle")
+}
 
 
 def _demo_preset_body_a() -> bytes:
@@ -332,6 +336,11 @@ class FakeModule:
             DEMO_PRESET_B_ID: ("Демо-B", _demo_preset_body_b()),
         }
         self._preset_transfer: Optional[dict] = None
+        self._last_commit = None
+        self._active_preset = bytes(16)
+        self.preset_busy = self.preset_drop_ack = 0
+        self.preset_disconnect_slot = self.preset_fail_slot = 0
+        self.preset_commits = 0
 
     @property
     def layout_fp(self) -> int:
@@ -354,6 +363,7 @@ class FakeModule:
 
     def unplug(self) -> None:
         with self._lock:
+            self._preset_transfer = None
             self._unplugged = True
             self._streams = 0
             self._meter_hz = 0
@@ -1333,6 +1343,16 @@ class FakeModule:
     def _apply_preset_body(self, body: bytes) -> None:
         frame = proto_v1.decode_preset_content(body)
         by_id = {p.param_id: i for i, p in enumerate(self._params)}
+        enabled = {r.name: r.on for r in frame.blocks()}
+        for i, slot in enumerate(demo_chain.slot_names(self._chain)):
+            if self._slot_flags[i] & proto_v1.SLOT_FLAG_CAN_DISABLE:
+                self._slot_flags[i] &= ~proto_v1.SLOT_FLAG_ENABLED
+                if enabled.get(slot):
+                    self._slot_flags[i] |= proto_v1.SLOT_FLAG_ENABLED
+        for i, param in enumerate(self._params):
+            if not param.param_id.startswith("out.night_") and param.param_id not in (
+                    "out.volume", "out.balance", "out.mute"):
+                self._values[i] = param.default
         for rec in frame.params():
             idx = by_id.get(rec.name)
             if idx is not None and rec.value is not None:
@@ -1356,6 +1376,15 @@ class FakeModule:
             page_items.append((preset_id, name))
         left = len(entries) - (first + len(page_items))
         payload = _pack_preset_list_page(first, page_items, left)
+        if not first:
+            slots = committed = bytes([3])
+            for number, pid in enumerate(DEMO_USER_IDS, 1):
+                slots += struct.pack("<B16sB", number, pid, pid in self._preset_store)
+                committed += struct.pack("<B16sI", number, bytes(16), 0)
+            active = bytes([int(any(self._active_preset))]) + self._active_preset
+            active += bytes(36) + struct.pack("<HI", 0, self._revision)
+            for tag, field in enumerate((slots, active, bytes(35), committed), 64):
+                payload += bytes([tag, len(field)]) + field
         if f.flags & codec.FLAG_WANT_ACK:
             self._queue_ack(f.seq, codec.ACK_OK)
         self._queue_frame(proto_v1.MSG_PRESET_LIST, payload)
@@ -1370,14 +1399,14 @@ class FakeModule:
         stored = self._preset_store.get(preset_id)
         if stored is None:
             if f.flags & codec.FLAG_WANT_ACK:
-                self._queue_ack(f.seq, codec.ACK_FAILED)
+                self._queue_ack(f.seq, proto_v1.AckResult.NOT_FOUND)
             return
         body = stored[1]
         if offset > len(body):
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
             return
-        chunk = body[offset : offset + proto_v1.PRESET_MAX_CHUNK]
+        chunk = body[offset : offset + codec.MAX_PAYLOAD - proto_v1.PRESET_DATA_HEADER]
         payload = _pack_preset_data(preset_id, len(body), offset, chunk)
         if f.flags & codec.FLAG_WANT_ACK:
             self._queue_ack(f.seq, codec.ACK_OK)
@@ -1396,6 +1425,7 @@ class FakeModule:
             return
         if f.flags & codec.FLAG_WANT_ACK:
             self._queue_ack(f.seq, codec.ACK_OK)
+        self._active_preset = preset_id
         self._apply_preset_body(stored[1])
         self._queue_preset_applied(preset_id, 0)
         self._queue_state_resync_preset()
@@ -1408,7 +1438,15 @@ class FakeModule:
             _fmt = struct.unpack_from("<HI", f.payload, 16)[0]
             total = struct.unpack_from("<I", f.payload, 18)[0]
             crc32 = struct.unpack_from("<I", f.payload, 22)[0]
-            name_len = f.payload[26] if len(f.payload) > 26 else 0
+            if len(f.payload) < 27 or preset_id in DEMO_FACTORY_IDS:
+                raise ValueError("invalid destination")
+            name_len = f.payload[26]
+            name = f.payload[27:].decode("utf-8")
+            if (_fmt != proto_v1.PRESET_FORMAT_VERSION or not 0 < total <= DEMO_PRESET_MAX_SIZE
+                    or not 1 <= name_len <= 31 or name_len != len(f.payload)-27
+                    or not name.strip() or not name.isprintable()):
+                raise ValueError("invalid header")
+            self._last_commit = None
         except (struct.error, ValueError):
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
@@ -1417,7 +1455,7 @@ class FakeModule:
             "id": preset_id,
             "total": total,
             "crc32": crc32,
-            "name": "",
+            "name": name,
             "body": bytearray(),
             "transfer_id": 1,
         }
@@ -1427,12 +1465,15 @@ class FakeModule:
         self._queue_frame(proto_v1.MSG_PRESET_TRANSFER, reply)
 
     def _handle_preset_chunk(self, f: codec.Frame) -> None:
-        if self._preset_transfer is None or len(f.payload) < 8:
+        if self._preset_transfer is None or len(f.payload) < 10:
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
             return
-        transfer_id, offset = struct.unpack_from("<II", f.payload, 0)
-        data = f.payload[8:]
+        transfer_id, offset, size = struct.unpack_from("<IIH", f.payload, 0)
+        data = f.payload[10:]
+        if size != len(data) or not data or len(data) > proto_v1.PRESET_MAX_CHUNK or offset + len(data) > self._preset_transfer["total"]:
+            self._queue_ack(f.seq, codec.ACK_BAD_ARG)
+            return
         if transfer_id != self._preset_transfer.get("transfer_id"):
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
@@ -1447,7 +1488,13 @@ class FakeModule:
             self._queue_ack(f.seq, codec.ACK_OK)
 
     def _handle_preset_commit(self, f: codec.Frame) -> None:
-        if self._preset_transfer is None or len(f.payload) < 8:
+        if self._last_commit == (f.seq, f.payload):
+            if self.preset_drop_ack:
+                self.preset_drop_ack -= 1
+                return
+            self._queue_ack(f.seq, codec.ACK_OK)
+            return
+        if self._preset_transfer is None or len(f.payload) != 8:
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
             return
@@ -1458,7 +1505,7 @@ class FakeModule:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
             return
         body = bytes(tr["body"])
-        if len(body) != tr["total"] or proto_v1.preset_crc32(body) != crc32:
+        if crc32 != tr["crc32"] or len(body) != tr["total"] or proto_v1.preset_crc32(body) != crc32:
             if f.flags & codec.FLAG_WANT_ACK:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
             return
@@ -1469,8 +1516,26 @@ class FakeModule:
                 self._queue_ack(f.seq, codec.ACK_BAD_ARG)
             return
         pid = tr["id"]
-        self._preset_store[pid] = (f"preset-{pid.hex()[:8]}", body)
+        number = DEMO_USER_IDS.index(pid)+1 if pid in DEMO_USER_IDS else -1
+        if number == self.preset_disconnect_slot:
+            self._unplugged = True
+            self._preset_transfer = None
+            self._tx.clear()
+            return
+        if number == self.preset_fail_slot:
+            self._queue_ack(f.seq, codec.ACK_FAILED)
+            return
+        if self.preset_busy:
+            self.preset_busy -= 1
+            self._queue_ack(f.seq, codec.ACK_BUSY)
+            return
+        self._preset_store[pid] = (tr["name"], body)
+        self.preset_commits += 1
+        self._last_commit = (f.seq, f.payload)
         self._preset_transfer = None
+        if self.preset_drop_ack:
+            self.preset_drop_ack -= 1
+            return
         if f.flags & codec.FLAG_WANT_ACK:
             self._queue_ack(f.seq, codec.ACK_OK)
 

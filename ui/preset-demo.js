@@ -73,13 +73,19 @@ window.presetDemo = (() => {
     }catch{reject()}
   }
   function disconnect(){
+    if(transfers)return;
+    unreadable.clear();replaced="";
     readNeeded=true;stamp=null;applying=false;dp={};ids={};active=null;slots={};slotState={};dirty=false;
     if(job){awaiting=job.token;job=null;note="";
       message(t("Связь потеряна","Connection lost"),t("Модуль сам вернёт звук","The device will restore audio automatically"));lost=true}
-    else if(modal?.open&&!awaiting)close();
+    else if(modal?.open&&!awaiting&&!modal.classList.contains("upload-error"))close();
   }
   async function receive(data){
     if(!state||state.demo||!row)return;
+    if(transfers){
+      if(data.status==="upload")showProgress(data.upload);
+      return;
+    }
     if(!data.available){
       if(!state.connected)disconnect();
       else {dp=data;readNeeded=true;}
@@ -91,7 +97,7 @@ window.presetDemo = (() => {
       stamp=data.read_at;loadList(data);
     }
     if(applying&&data.status==="idle"&&data.apply_synced){
-      applying=false;readNeeded=true;
+      replaced="";applying=false;readNeeded=true;
     }
     if(job&&!job.accepted&&performance.now()-job.started>10000){
       awaiting=job.token;job=null;readNeeded=true;close();
@@ -195,8 +201,7 @@ window.presetDemo = (() => {
     if(retry)button(f,t("Повторить","Retry"),retry,"primary");
   }
   function apply(id,alreadyPlaying=false) {
-    if(!state.demo)return sendApply(id);
-    const select=()=>{replaced="";active=id;dirty=false;close();paint()};
+    const select=()=>{if(!state.demo)return sendApply(id);replaced="";active=id;dirty=false;close();paint()};
     if(alreadyPlaying||name(id).trim().toLowerCase()!=="drunken scream")return select();
     const p=open(name(id),"pf");
     node(p,"p",t("Намного громче остальных. Убавь громкость. Слабый динамик можно сжечь","Much louder than the others. Turn the volume down. It can burn out a weak speaker"),"pf-alert");
@@ -213,32 +218,112 @@ window.presetDemo = (() => {
     button(f,t("Сохранить","Save"),()=>user(active)&&slots[active]?
       start({op:"save",id:active,value:name(active),next:id,now:immediate()}):edit("save",null,id),"primary",!state.demo&&!cap(24)?unsupported():"");
   }
-  // Screen prototype. No file I/O, bridge calls or changes to the sound.
-  const fileSet = ["Радио","Маленькая колонка","Drunken scream"];
-  const fileLoad = () => t("Загрузить из файла…","Load from file…");
-  const fileSave = () => t("Сохранить в файл…","Save to file…");
+  // Scripted scenes stay isolated from the device and the serial simulator.
+  const fileSet = ["Радио","Малая колонка","Drunken scream"];
+  const fileLoad = () => t("Загрузить с компьютера…","Load from computer…");
+  const fileSave = () => t("Сохранить на компьютер…","Save to computer…");
   const loadSetLabel = () => t("Загрузить 3 пресета SB16…","Load 3 SB16 presets…");
   function fileActions(body,label,fn) {
     actions(body,label,fn);
     body.querySelector("footer button").focus({preventScroll:true});
   }
-  function exportDemo(id) {
-    const p=open(fileSave(),"pf");
-    node(p,"small",t("Файл JSON · демо","JSON file · demo"));
-    node(p,"strong",name(id)+".json","pf-name");
-    node(p,"p",dirty&&id===active?t("В файл попадёт сохранённый пресет без текущих правок.","The file will contain the saved preset without your current edits."):
-      t("Сохраняется копия пресета из модуля.","Save a copy of the preset stored on the device."));
-    fileActions(p,saveLabel(),()=>message(t("Демо","Demo"),t("Файл не создавался.","No file was created.")));
+  let prepared=[], transfers=null, lastProgress="", unreadable=new Set();
+  function fileError(code){
+    return ({
+      changed:t("Список или модуль изменился. Выбери пресет ещё раз.","Device or slots changed. Select the preset again."),
+      permission:t("Нет права записи","No write permission"),
+      read:t("Модуль не отдал содержимое пресета","Preset content unavailable"),
+      busy:t("Модуль занят. Останови музыку или включи Mute и повтори.","Device busy. Stop playback or mute and retry."),
+      disconnected:t("Связь потеряна","Disconnected"),
+      mismatch:t("Проверка записи не пройдена","Verification failed"),
+      rejected:t("Модуль отклонил запись","Device rejected the write"),
+      file:t("Проверь файл и доступ к нему","Check file contents and permissions"),
+      size:t("Проверь размер и содержимое пресета","Check preset size and contents"),
+      cpu:t("Клиппер и пред-лимитер вместе перегрузят процессор","Clipper and pre-limiter together overload the processor")
+    })[code]||t("Проверь пресет: ","Check preset: ")+(code||"JSON");
   }
-  function fileDemo() {
+  function exportFile(id,confirmed=false){
+    if(dirty&&id===active&&!confirmed){
+      const p=open(fileSave(),"pf");
+      node(p,"p",t("В файл попадёт сохранённый пресет без текущих правок.","The file will contain the saved preset without your current edits."));
+      return fileActions(p,saveLabel(),()=>exportFile(id,true));
+    }
+    close();
+    if(state.demo)return message(t("Демо","Demo"),t("Для работы с файлами запусти демо с --v1 --demo-admin.","For file operations run the demo with --v1 --demo-admin."));
+    const pid=ids[id];
+    api().save_preset_file(pid).then(result=>{
+      if(result.cancelled)return;
+      if(result.error==="read")unreadable.add(pid);
+      message(fileSave(),result.saved?t("Файл сохранён","File saved"):fileError(result.error));
+    }).catch(()=>message(fileSave(),fileError("file")));
+  }
+  function exportButton(p,id){
+    const reason=!id||damaged(id)||unreadable.has(ids[id])?fileError("read"):"";
+    button(p,fileSave(),()=>exportFile(id),"wide pf-export",reason);
+  }
+  async function pickFiles(set){
+    close();
+    if(state.demo){
+      prepared=[];
+      return set?confirmFiles(fileSet.map((v,i)=>["user"+(i+1),v])):chooseSlot("Витрина");
+    }
+    const title=set?loadSetLabel():fileLoad();
+    try{
+      const answer=await (set?api().list_bundled_presets():api().pick_preset_file());
+      if(answer.cancelled)return;
+      if(!answer.ok)return message(title,fileError(answer.error));
+      prepared=answer.items;
+      const unknown=prepared.flatMap(e=>e.unknown);
+      const skipped=prepared.flatMap(e=>e.warnings);
+      const next=()=>set?confirmFiles(prepared.map((e,i)=>["user"+(i+1),e.name])):chooseSlot(prepared[0].name);
+      if(!unknown.length&&!skipped.length)return next();
+      const p=open(title,"pf");
+      if(skipped.length)node(p,"p",t("Не входят в пресет: ","Excluded: ")+skipped.join(", "));
+      if(unknown.length)node(p,"p",t("Модуль не знает: ","Device does not recognize: ")+unknown.join(", ")+t(". Загрузить без них?",". Load without them?"),"pf-alert");
+      fileActions(p,t("Продолжить","Continue"),next);
+    }catch{message(title,fileError("file"))}
+  }
+  function showProgress(u){
+    if(!u||!transfers||u.phase==="error"||u.phase==="done")return;
+    const key=u.step+u.phase;
+    if(lastProgress===key)return;
+    lastProgress=key;
+    const p=open(loadTitle(),"pf");
+    const text=({checking:t("Проверяю ячейку","Checking slot"),verify:t("Проверяю запись","Verifying"),
+      no_reply:t("Ответа нет. Проверяю ячейку","No reply. Checking the slot")})[u.phase]
+      ||t("Записываю ","Writing ")+u.step+t(" из "," of ")+u.total+": "+u.name;
+    node(p,"p",text);
+    node(p,"div","","pulse");
+  }
+  const loadTitle=()=>transfers?.length===3?loadSetLabel():fileLoad();
+  async function upload(items){
+    if(state.demo)return writeDemo(items);
+    if(fileBusy||job||applying)return;
+    const request=items.map(([id],i)=>({slot_id:ids[id],token:prepared[i].token,previous:slots[id]||""}));
+    const original=name(active), current=active;
+    transfers=items;fileBusy=true;lastProgress="";paint();
+    showProgress({step:1,phase:"checking"});
+    let result;
+    try{result=await api().upload_presets(request,true)}
+    catch{result={error:"disconnected",unknown:true}}
+    const done=result.done?.length||0;
+    for(const [id,value] of items.slice(0,done)){
+      if(current===id&&!replaced)replaced=original;
+      slots[id]=value;
+      unreadable.delete(ids[id]);
+    }
+    fileBusy=false;transfers=null;readNeeded=true;paint();
+    if(!result.ok)return fileFailure(items,done,result.unknown,fileError(result.error));
+    message(t("Пресеты","Presets"),t("Сохранено. Звук не изменён","Saved. Sound is unchanged"));
+  }
+  function chooseSlot(value){
     const p=open(fileLoad(),"pf");
-    node(p,"small",t("Пример файла · демо","Sample file · demo"));
-    node(p,"strong","Витрина","pf-name");
-    node(p,"div","default.json","pf-path");
+    node(p,"strong",value,"pf-name");
     node(p,"p",t("Выбери место в модуле","Choose a device slot"));
-    for(const [id,value] of Object.entries(slots)){
-      const b=button(p,id.slice(-1)+"　"+(value||vacant(id)),()=>confirmFiles([[id,"Витрина"]]),"wide pf-slot");
-      if(active===id)node(b,"span",t("Выбран","Selected"));
+    for(const [id,previous] of Object.entries(slots)){
+      const b=button(p,id.slice(-1)+"　"+(previous||vacant(id)),()=>confirmFiles([[id,value]]),"wide pf-slot",
+          slotState[id]==="unknown"?fileError("read"):"");
+      if(active===id&&!replaced)node(b,"span",t("Выбран","Selected"));
     }
   }
   function confirmFiles(items,accepted=false){
@@ -254,16 +339,16 @@ window.presetDemo = (() => {
     for(const text of ["№",t("Сейчас","Current"),"",t("После записи","After writing")])node(table,"small",text);
     for(const [key,value] of items){
       node(table,"span",key.slice(-1));
-      node(table,"span",(key===active?"✓ ":"")+(slots[key]||vacant(key)));
+      node(table,"span",(key===active&&!replaced?"✓ ":"")+(slots[key]||vacant(key)));
       node(table,"span","→");
       node(table,"strong",value);
     }
     if(set)node(p,"p",t("Прежние пресеты в этих ячейках пропадут. Нужные сначала сохрани в файл.","Existing presets in these slots will be lost. Save any you need to a file first."));
-    if(set&&items.some(([k])=>k===active))node(p,"p",t("Пресет с ✓ сейчас выбран. Звук не изменится, пока не включишь новый пресет.","The preset marked ✓ is selected. Sound stays the same until you apply a new preset."));
-    else if(items.some(([k])=>k===active))node(p,"p","✓ "+t("Этот пресет сейчас выбран. Звук не изменится, пока не включишь его снова.","This preset is selected. Sound will not change until you apply it again."));
+    if(set&&!replaced&&items.some(([k])=>k===active))node(p,"p",t("Пресет с ✓ сейчас выбран. Звук не изменится, пока не включишь новый пресет.","The preset marked ✓ is selected. Sound stays the same until you apply a new preset."));
+    else if(!replaced&&items.some(([k])=>k===active))node(p,"p","✓ "+t("Этот пресет сейчас выбран. Звук не изменится, пока не включишь его снова.","This preset is selected. Sound will not change until you apply it again."));
     else node(p,"p",t("Загрузка не меняет звучание.","Loading does not change the sound."));
     node(p,"p",t("Останови музыку и подожди 3 секунды или включи Mute","Stop playback and wait 3 seconds, or mute"),"pf-alert");
-    fileActions(p,set?t("Загрузить 3 пресета","Load 3 presets"):slots[id]?t("Заменить","Replace"):t("Загрузить","Load"),()=>writeDemo(items));
+    fileActions(p,set?t("Загрузить 3 пресета","Load 3 presets"):slots[id]?t("Заменить","Replace"):t("Загрузить","Load"),()=>upload(items));
   }
   function writeDemo(items,i=0,verify=false){
     const [id,value]=items[i];
@@ -291,7 +376,8 @@ window.presetDemo = (() => {
   }
   function fileFailure(items,i,unknown,reason=""){
     fileBusy=false;paint();
-    const p=open(unknown?t("Связь потеряна","Disconnected"):t("Запись остановлена","Writing stopped"),"pf");
+    const p=open(unknown&&!reason?t("Связь потеряна","Disconnected"):t("Запись остановлена","Writing stopped"),"pf");
+    modal.classList.add("upload-error");
     if(reason)node(p,"p",reason,"pf-alert");
     for(const [[id,value],j] of items.map((item,j)=>[item,j])){
       const status=j<i?t("записан","saved"):j===i&&unknown?t("неизвестно","unknown"):t("не тронут","unchanged");
@@ -300,8 +386,10 @@ window.presetDemo = (() => {
     button(node(p,"footer",""),t("Закрыть","Close"),close);
   }
   function fileMenu(p){
-    button(p,fileLoad(),fileDemo,"wide pf-load");
-    button(p,loadSetLabel(),()=>confirmFiles(fileSet.map((v,i)=>["user"+(i+1),v])),"wide pf-set");
+    const reason=!state.demo&&(!dp.can_apply||Object.keys(slots).length!==3)?fileError("permission"):"";
+    button(p,fileLoad(),()=>pickFiles(false),"wide pf-load",reason);
+    exportButton(p,replaced?null:active);
+    button(p,loadSetLabel(),()=>pickFiles(true),"wide pf-set",reason||Object.values(slotState).includes("unknown")&&fileError("read")||"");
   }
   function menu() {
     const body=open(t("Пресеты","Presets"),"menu");
@@ -321,19 +409,19 @@ window.presetDemo = (() => {
           r.firstChild.disabled=true;
           r.firstChild.title=t("Нет права записи","No write permission");
         }
-        if(state.demo&&!user(id))button(r,"•••",()=>{
+        if(!user(id))button(r,"•••",()=>{
           const p=open(value);
-          button(p,fileSave(),()=>exportDemo(id),"wide");
+          exportButton(p,id);
         },"pf-more");
         if(user(id)&&value)button(r,"•••",()=>{
           const p=open(value);
-          button(p,t("Переименовать","Rename"),()=>edit("rename",id),"wide",(scene==="old"||!state.demo&&!cap(26))?unsupported():"");
-          button(p,t("Удалить","Delete"),()=>edit("delete",id),"wide danger");
-          if(state.demo)button(p,fileSave(),()=>exportDemo(id),"wide");
-        },"more",!state.demo&&!dp.can_apply?t("Нет права записи","No write permission"):"");
+          button(p,t("Переименовать","Rename"),()=>edit("rename",id),"wide",(scene==="old"||!state.demo&&(!cap(26)||!dp.can_apply))?unsupported():"");
+          button(p,t("Удалить","Delete"),()=>edit("delete",id),"wide danger",!state.demo&&!dp.can_apply?fileError("permission"):"");
+          exportButton(p,id);
+        },"more");
       }
     }
-    if(state.demo)fileMenu(body);
+    fileMenu(body);
     button(body,t("Вернуть как было","Revert changes"),()=>apply(active),"wide",dirty&&active&&!damaged(active)&&(state.demo||dp.can_apply)?"":t("Нет изменений","No changes"));
   }
   const unsupported=()=>t("Нет в этой прошивке","Unavailable in this firmware");
@@ -444,9 +532,10 @@ window.presetDemo = (() => {
     if(result==="lost")return message(t("Связь потеряна","Connection lost"),t("Модуль сам вернёт звук","The device will restore audio automatically"));
     if(result==="timeout")return message(t("Нет подтверждения","No confirmation"),t("Результат неизвестен, проверь список","Result unknown. Check the list"));
     if(result==="FAILED")return message(t("Не сохранено","Not saved"),t("Прежний пресет цел","Previous preset is intact"),()=>start(w));
+    if(w.op==="save"&&w.id===active)replaced="";
     if(!state.demo){
       readNeeded=true;
-      if(w.now&&w.op==="save"&&(w.next||w.id!==active))sendApply(w.next||w.id);
+      if(w.now&&w.op==="save"&&(w.next||w.id!==active))apply(w.next||w.id,!w.next);
     }else{
     slots[w.id]=w.op==="delete"?"":w.value;
     if(w.op==="delete"&&active===w.id){active=null;dirty=false}
@@ -514,6 +603,7 @@ window.presetDemo = (() => {
     }
   }
   function update(st){
+    if(st.demo&&st.preset_simulator)st={...st,demo:false};
     compact(st,document.documentElement.lang.startsWith("en")||$("#language")?.value==="en");
     if(state&&!!state.demo!==!!st.demo){
       row?.replaceChildren();modal?.remove();$("#prTools")?.remove();
@@ -526,7 +616,7 @@ window.presetDemo = (() => {
     }
     state=st;
     const english=document.documentElement.lang.startsWith("en")||$("#language")?.value==="en";
-    if(!row||english!==en&&!job){
+    if(!row||english!==en&&!job&&!fileBusy){
       en=english;
       document.body.classList.add("preset-demo");
       if(!row){

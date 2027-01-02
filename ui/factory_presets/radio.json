@@ -1,0 +1,39 @@
+{
+  "format": "sb16-preset",
+  "version": 1,
+  "id": "radio",
+  "name": "Радио",
+  "for_firmware": "0.5.0",
+  "rule": "Блоки и параметры заданы именами. Чего нет в params, берётся по умолчанию из прошивки.",
+  "blocks": {
+    "mono": 1,
+    "adaptive_eq": 1,
+    "tone": 1,
+    "agc2": 1,
+    "multiband": 1,
+    "bass_punch": 0,
+    "stereo": 0,
+    "prelimiter": 0,
+    "clipper": 0,
+    "limiter": 1
+  },
+  "params": {
+    "adaptive_eq.amount": 50,
+    "adaptive_eq.speed": 0,
+    "adaptive_eq.color_db": -1.5,
+    "agc2.amount": 100,
+    "agc2.low_offset_db": 2,
+    "multiband.quality": 0,
+    "multiband.ratio_1": 1.8,
+    "multiband.thr_1_ofs_db": 3,
+    "multiband.makeup_1_db": 1.5,
+    "multiband.makeup_2_db": 1,
+    "multiband.makeup_3_db": 1,
+    "out.norm_on": 1,
+    "out.norm_target_lufs": -14,
+    "out.loud_on": 1,
+    "out.loud_bass_db": 6,
+    "out.loud_high_db": 3,
+    "agc2.release_s": 1
+  }
+}
