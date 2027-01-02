@@ -1,0 +1,13 @@
+/* Narrow screens of the web page only: one card under another. The desktop pult does not load this file. */
+@media (max-width: 700px) {
+  html.web-view #app .topbar { flex-wrap: wrap; height: auto; gap: 6px; padding: 6px; overflow: visible; }
+  html.web-view #app .topbar .port-block { display: none; }
+  html.web-view #app .topbar .pr-row { order: 9; flex: 1 0 100%; gap: 6px; }
+  html.web-view #app .topbar .pr-row .pr-name { flex: 1; width: auto; }
+  html.web-view #app #strips.studio {
+    display: flex !important; flex-direction: column; gap: 8px; padding: 8px; overflow: hidden auto;
+  }
+  html.web-view #app #strips.studio > .strip { flex: none; width: auto; margin: 0; height: 330px; }
+  html.web-view #app #strips.studio > .strip.absent { display: none; }
+  html.web-view #app #strips.studio > .sg-editor { position: fixed; inset: 0; height: auto; z-index: 20; overflow: auto; }
+}
